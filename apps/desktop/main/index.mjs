@@ -7,13 +7,14 @@
  * terminal) opens in the full window, on demand.
  *
  * This process owns every agent session (@sochen/engine's fleet), the
- * local store and journal (@sochen/store), the permission relay Claude
- * Code asks through (relay.mjs), the OS notifications (notify.mjs) and
- * the tray icon (tray-icon.mjs). The pages talk to it over IPC only; the
+ * local store and journal (@sochen/store), workflow runs
+ * (@sochen/orchestrator, whose agent steps are sessions in the same
+ * fleet), the permission relay Claude Code asks through (relay.mjs), the
+ * OS notifications (notify.mjs) and the tray icon (tray-icon.mjs). The pages talk to it over IPC only; the
  * relay is the single loopback HTTP listener, guarded by a per-run token.
  * Nothing here opens an outbound connection.
  */
-import { app, BrowserWindow, Menu, Tray, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, screen, session as electronSession, shell } from "electron";
+import { app, BrowserWindow, Menu, Tray, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, screen, session as electronSession, shell } from "electron";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -26,9 +27,11 @@ import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
 import { sweepWorktrees } from "@sochen/engine/worktree.mjs";
 import { Journal, digest, today } from "@sochen/engine/journal.mjs";
+import { FleetRunner, Orchestrator, formatError } from "@sochen/orchestrator";
 import { openStore } from "@sochen/store";
 import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
+import { createKeepAwake } from "./keep-awake.mjs";
 import { createNotifier } from "./notify.mjs";
 import { startRelay } from "./relay.mjs";
 import { Settings } from "./settings.mjs";
@@ -51,6 +54,10 @@ let store;
 let fleet;
 let external;
 let journal;
+let orchestrator = null; // null when the store could not open
+let workflowRunner = null;
+let keepAwake = null;
+let onBattery = false;
 let awayFrom = null; // when the panel was last put away
 let away = null; // the digest shown after a while away, until dismissed
 let hookServer = null;
@@ -71,7 +78,9 @@ const log = (line) => console.log(`[sochen] ${line}`);
 
 function snapshot() {
   const sessions = rank([...fleet.list(), ...external.list()], seen);
-  const needs = sessions.filter((s) => s.attention.tier <= 1).length;
+  const runs = orchestrator && !orchestrator.stopped ? orchestrator.list({ limit: 20 }) : [];
+  // A run waiting on an answer needs you as much as a task does.
+  const needs = sessions.filter((s) => s.attention.tier <= 1).length + runs.filter((r) => r.waiting.length).length;
   const working = sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
   return {
     sessions,
@@ -81,6 +90,7 @@ function snapshot() {
     settings: { ...settings.get(), hookToken: undefined },
     hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
     today: digest(today(journal.events)),
+    runs,
     away,
     counts: { needs, working },
     platform: process.platform,
@@ -508,6 +518,24 @@ function registerIpc() {
     fleet.close(id);
     journal.add({ type: "discarded", id });
   });
+  handle("workflows:list", async (repo) => {
+    if (!orchestrator) throw new Error("workflows need the local store, which could not open");
+    if (!repo || !existsSync(repo)) throw new Error("pick a folder that exists");
+    const { workflows, errors } = await orchestrator.loadRepo(repo);
+    return {
+      workflows: workflows.map(({ id, name, version, description, inputs }) => ({ id, name, version, description, inputs })),
+      errors: errors.map(formatError),
+    };
+  });
+  handle("run:start", ({ repo, workflow, inputs = {} } = {}) => {
+    if (!orchestrator) throw new Error("workflows need the local store, which could not open");
+    return { runId: orchestrator.startRun({ repo, workflow, inputs }) };
+  });
+  handle("run:answer", (runId, step, approve, text) => {
+    orchestrator?.answer({ runId, step, approve: approve !== false, text: text ?? null });
+  });
+  handle("run:cancel", (runId) => orchestrator?.cancel(runId));
+  handle("run:retry", (runId) => orchestrator?.retry(runId));
   handle("repo:pick", async () => {
     const pick = await dialog.showOpenDialog(panel?.isVisible() ? panel : full, { properties: ["openDirectory"] });
     if (pick.canceled || !pick.filePaths[0]) return { picked: null };
@@ -596,6 +624,42 @@ function openLocalStore(file) {
   }
 }
 
+/**
+ * Workflow runs: their agent steps are sessions in the fleet, so they
+ * show on the board and ask for permissions like any task. They start and
+ * resume only on mains power when the setting says so, and the computer
+ * stays awake only while one is working.
+ */
+function startOrchestrator() {
+  if (typeof store.transaction !== "function") return;
+  onBattery = powerMonitor.isOnBatteryPower();
+  powerMonitor.on("on-battery", () => {
+    onBattery = true;
+  });
+  powerMonitor.on("on-ac", () => {
+    onBattery = false;
+    orchestrator?.kick();
+  });
+  keepAwake = createKeepAwake(powerSaveBlocker, { log });
+  workflowRunner = new FleetRunner(fleet);
+  orchestrator = new Orchestrator({
+    store,
+    runner: workflowRunner,
+    canStart: () => !(onBattery && settings.get().pauseRunsOnBattery),
+    log,
+  });
+  orchestrator.on("change", () => {
+    keepAwake.sync(orchestrator.busyRuns() > 0);
+    pushState();
+  });
+  try {
+    orchestrator.start();
+  } catch (err) {
+    log(`workflows: ${err.message}`);
+    orchestrator = null;
+  }
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -627,6 +691,7 @@ if (!app.requestSingleInstanceLock()) {
     fleet = new Fleet({ log, defaults: { verify: true } });
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
+    startOrchestrator();
     agents = fleetAgentCatalog();
     editors = installedEditors();
     // Folders an editor held open past Merge or Discard, last time.
@@ -643,12 +708,16 @@ if (!app.requestSingleInstanceLock()) {
     });
     // A finished turn carries the agent's reply into the store, for search.
     fleet.on("event", (event) => {
+      // A workflow step's session: its run records the turn itself.
+      if (workflowRunner?.owns(event.id)) return;
       const reply = event.type === "turn" ? fleet.get(event.id)?.snapshot().lastReply : null;
       journal.add(reply ? { ...event, reply } : event);
     });
     for (const source of [fleet, external]) {
       source.on("change", (s) => {
-        notify(s);
+        // A workflow's sessions come and go with its steps; only their
+        // permission asks are worth interrupting the person for.
+        if (!(s && workflowRunner?.owns(s.id) && s.status !== "blocked")) notify(s);
         pushState();
       });
     }
@@ -675,6 +744,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     quitting = true;
     globalShortcut.unregisterAll();
+    // Runs stop listening before their agents are closed: quitting is not
+    // a failure, and the next start finds what was running and resumes it.
+    orchestrator?.stop({ quitting: true });
+    keepAwake?.release();
     fleet?.closeAll();
   });
   app.on("will-quit", () => store?.close());

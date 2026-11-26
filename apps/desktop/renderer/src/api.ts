@@ -71,6 +71,38 @@ export interface Agent {
   reason: string | null;
 }
 
+/** One workflow run, as the orchestrator describes it. */
+export interface Run {
+  id: string;
+  workflow: string | null;
+  version: number | null;
+  repo: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "canceled";
+  reason: string | null;
+  worktree: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+  steps: {
+    name: string;
+    kind: "agent" | "gate" | "person" | "fanout" | "join" | "merge" | "wait";
+    parent: string | null;
+    status: "pending" | "running" | "waiting" | "succeeded" | "failed" | "canceled";
+    reason: string | null;
+    strikes: number;
+  }[];
+  /** Person steps waiting on an answer. */
+  waiting: { step: string; ask: string; answer: "approve" | "text" }[];
+}
+
+/** A workflow found in a repo's .sochen/workflows. */
+export interface WorkflowInfo {
+  id: number;
+  name: string;
+  version: number;
+  description: string | null;
+  inputs: Record<string, { description: string | null; required: boolean; default: string | null }>;
+}
+
 export interface Settings {
   repos: { path: string; name: string }[];
   defaultAgent: string;
@@ -81,6 +113,7 @@ export interface Settings {
   theme: "system" | "dark" | "light";
   pill: boolean;
   shortcut: string;
+  pauseRunsOnBattery: boolean;
 }
 
 export interface Digest {
@@ -107,6 +140,7 @@ export interface AppState {
   settings: Settings;
   hooks: { on: boolean; error: string | null };
   today: Digest;
+  runs: Run[];
   away: (Digest & { minutes: number }) | null;
   counts: { needs: number; working: number };
   platform: string;
@@ -132,6 +166,11 @@ export interface Bridge {
   openPreview(id: string): Result;
   merge(id: string): Result<{ sha: string }>;
   discard(id: string): Result;
+  workflows(repo: string): Result<{ workflows: WorkflowInfo[]; errors: string[] }>;
+  startRun(spec: { repo: string; workflow: number; inputs: Record<string, string> }): Result<{ runId: string }>;
+  answerRun(runId: string, step: string, approve: boolean, text?: string): Result;
+  cancelRun(runId: string): Result;
+  retryRun(runId: string): Result;
   pickRepo(): Result<{ picked: string | null }>;
   setSettings(patch: Partial<Settings>): Result;
   refreshAgents(): Result;

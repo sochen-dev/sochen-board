@@ -190,6 +190,9 @@ importers:
       '@sochen/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@sochen/orchestrator':
+        specifier: workspace:*
+        version: link:../../packages/orchestrator
       '@sochen/store':
         specifier: workspace:*
         version: link:../../packages/store

@@ -142,6 +142,17 @@ code.cmd { align-self: flex-start; font-family: var(--mono); font-size: 12px; pa
 .then input { height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); font-size: 12px; }
 .error { font-size: 12px; color: var(--failed); }
 
+/* Workflow runs */
+.runs { border-top: 1px solid var(--line); padding-bottom: 8px; }
+.run-list { margin: 0; padding: 0 16px; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.run { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.run-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.run-name { font-size: 13px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.run-ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 6px; background: var(--raised); }
+.run-ask p { margin: 0; font-size: 13px; line-height: 19px; color: var(--ink); white-space: pre-wrap; }
+.run-ask input { height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); font-size: 12px; }
+.run-start { display: flex; flex-direction: column; gap: 6px; padding: 0 16px 10px; }
+
 .foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
 .foot .right { display: flex; gap: 4px; align-items: center; }
 .foot kbd { font-family: var(--mono); font-size: 12px; color: var(--ink-3); }

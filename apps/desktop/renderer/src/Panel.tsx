@@ -6,6 +6,7 @@ import { Composer } from "./Composer";
 import { Bell, BellOff, Expand, Gear, Sheet } from "./icons";
 import { TerminalSessionsSetting } from "./Terminal";
 import { Orbit } from "./Orbit";
+import { Runs } from "./Runs";
 
 export const yourMove = (sessions: Session[]) => sessions.filter((s) => s.attention.tier <= 1);
 export const agentsMove = (sessions: Session[]) => sessions.filter((s) => s.attention.tier >= 2);
@@ -89,6 +90,14 @@ export function SettingsSheet({ settings, hooks }: { settings: Settings; hooks: 
       <label className="row">
         <span>Notifications</span>
         <input type="checkbox" checked={settings.notify} onChange={(e) => set({ notify: e.target.checked })} />
+      </label>
+      <label className="row">
+        <span>
+          Hold workflow runs on battery
+          <br />
+          <span className="hint">No run starts or resumes until the computer is plugged in.</span>
+        </span>
+        <input type="checkbox" checked={settings.pauseRunsOnBattery} onChange={(e) => set({ pauseRunsOnBattery: e.target.checked })} />
       </label>
       <label className="row">
         <span>Start with Windows / at login</span>
@@ -234,6 +243,7 @@ export function Panel({ state, focus }: { state: AppState; focus: string | null 
       ) : (
         <Calm state={state} />
       )}
+      <Runs state={state} />
       <Composer state={state} />
       {settingsOpen && <SettingsSheet settings={state.settings} hooks={state.hooks} />}
       <Footer state={state} onFull={() => api().openFull()} />

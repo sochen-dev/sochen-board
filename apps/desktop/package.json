@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@sochen/engine": "workspace:*",
+    "@sochen/orchestrator": "workspace:*",
     "@sochen/store": "workspace:*"
   },
   "devDependencies": {

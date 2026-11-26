@@ -28,6 +28,8 @@ export const DEFAULTS = {
   // The pill: a small live capsule above the taskbar, and where it was dragged to.
   pill: true,
   pillPosition: null,
+  // Workflow runs neither start nor resume while the computer is on battery.
+  pauseRunsOnBattery: true,
 };
 
 export class Settings {

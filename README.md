@@ -47,6 +47,45 @@ It lives in your tray.
   starts. It checkpoints every agent turn, nudges an agent that goes
   quiet, and does not redo a finished step. See
   [packages/orchestrator](packages/orchestrator/README.md).
+- **Context help for long sessions (optional).** If you have the local
+  compaction server installed (`pagefault-server` or `pagefault` on
+  `PATH`, or a path in Settings), see Context help below.
+
+## Context help
+
+An optional local server keeps the file views, command output and errors
+a long agent session still needs when its history is compacted. Sochen
+Board never downloads it; without it, nothing changes.
+
+- **When it runs.** It starts with the first task that needs it, binds
+  `127.0.0.1` with a fresh random port and token, and keeps one SQLite
+  file under the app's data folder (`context/context.db`). Settings shows
+  whether it is off, not found or running, and its version when the
+  binary reports one.
+- **What it gets.** Each task's finished tool calls: commands with their
+  output and exit, file reads, edits, searches and errors.
+- **Claude Code** compacts its own history as always. Its per-task
+  settings file adds a `SessionStart` hook for source `compact`; the
+  hook asks the app, and the server's summary is added as context right
+  after Claude Code's own summary. No summary, no change.
+- **Codex** (`codex exec --json`) and **ACP agents** have no supported way
+  for another program to add to their compaction, so they get context
+  help only at a handoff: when a fresh agent, of whatever kind, takes
+  over a workflow step (a retry, or a resume with no earlier conversation
+  to continue), its first prompt starts with what the last one left. An
+  agent that continues its own conversation keeps the same context.
+- **It does not outlive the app.** It runs under a small watchdog
+  (`apps/desktop/main/context-watchdog.mjs`) whose stdin is a pipe from
+  the app. Quitting stops it; if the app is killed, the pipe closes and
+  the watchdog stops it. If it crashes, it is started again once after
+  two seconds; a second crash leaves it off until the app restarts.
+  The server itself stops only on SIGTERM or Ctrl-C today. To run without
+  the watchdog it would need to exit on its own when its parent goes:
+  exit when stdin reaches end of file (opt in with an environment
+  variable such as `PAGEFAULT_EXIT_ON_STDIN_EOF=1`, since it otherwise
+  runs as a plain service), or watch a parent process id given as
+  `PAGEFAULT_PARENT_PID` and exit when it is gone. For the version in
+  Settings it would need to answer `--version` (it does not yet).
 
 ## Install from source
 
@@ -112,7 +151,8 @@ no account to sign in to.
   another random port, served only to requests carrying a second per-run
   secret (passkeys need a `localhost` page, which a file is not); and,
   only if you turn on terminal sessions, a hook listener on port 47821
-  that needs its own token. The windows themselves may load nothing but
+  that needs its own token. Context help, when installed, adds its server
+  on another random port with its own per-start token. The windows themselves may load nothing but
   those pages and a task's own local dev server, for its preview.
 - Fonts and everything else the window shows ship inside the app; its
   pages may only load files from the app itself. The spellchecker is off,

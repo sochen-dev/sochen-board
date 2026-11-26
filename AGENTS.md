@@ -19,12 +19,16 @@ agent. Read them before your first change.
   server as a child process (`127.0.0.1`, random port and token, SQLite
   under the app's data folder) and fails open: every call resolves to
   `{ available: false, reason }` when it cannot help, and never throws.
-  It never downloads the binary.
+  It never downloads the binary. The session core feeds it through
+  `packages/engine/src/context-link.mjs` (duck-typed, so the engine does
+  not depend on it); the desktop starts it lazily in
+  `apps/desktop/main/context-help.mjs`, under `context-watchdog.mjs`.
 - `apps/desktop` (`@sochen/desktop`): the Electron main process
   (`main/`), the preload bridge (`preload.cjs`) and the React pages
   (`renderer/`, built with Vite). Logic lives in `main/` as small modules
   with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
-  `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`);
+  `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
+  `context-help.mjs`);
   `index.mjs` wires them to Electron, and the pages only render what it
   sends. The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
   icons` writes every icon file from it.

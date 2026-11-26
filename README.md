@@ -9,13 +9,28 @@ It lives in your tray.
 
 ## What it does
 
+- **A timeline of your agents.** The window opens on today: one row per
+  live task under its agent, each turn drawn from the local store's
+  events, what needs you pinned on top, and nothing after "now" except
+  the steps you queued. Click a task for its workspace: the thread, the
+  diff of its worktree (comment on a line and the agent gets it), its dev
+  server's output and a preview. `Ctrl K` switches tasks and says where
+  you left off; `Ctrl Tab` goes back to the last one.
 - **Many agents, one board.** Claude Code and Codex run natively, through
   the CLIs you already have. Any agent that speaks
   [ACP](https://agentclientprotocol.com) (OpenCode, Goose,
   Qwen Code, Kimi CLI, GitHub Copilot CLI, Kiro, and others) works too.
 - **Approvals in one place.** When an agent asks to edit a file or run a
-  command, answer from the tray panel or the notification: Approve, Deny,
-  or type a reply.
+  command, answer from Needs you (J, K, A, D, R), the tray, the pill or
+  the notification: Approve, Deny, or type a reply. Only "your move"
+  interrupts; finished work waits in the tray's digest, with quiet hours
+  and per-project mute in settings.
+- **A passkey for risky actions.** Merging (and approving a workflow step
+  that merges) asks for Windows Hello or a security key. The app checks
+  the signature itself before anything happens, and keeps only the key's
+  public half. Where there is no authenticator at all, it asks you to
+  type the task's name instead, and says plainly that this only stops a
+  stray click.
 - **A test gate.** Give a task its next steps. After every turn, Sochen
   Board runs the repo's own tests itself, outside the agent's sandbox, and
   sends the next prompt only on green: exit code 0 and at least one test
@@ -45,6 +60,7 @@ pnpm install
 pnpm dev                              # the tray app, from source
 pnpm test                             # every package's tests
 pnpm --filter desktop dist:win        # or dist:linux: installers into apps/desktop/release/
+node apps/desktop/scripts/demo.mjs    # the app on invented work, with stand-in agents
 ```
 
 Sochen Board runs the agents you already have, so install and sign in to
@@ -92,14 +108,19 @@ no account to sign in to.
   Picking an agent that runs through `npx` (such as the Claude Code and
   Codex ACP adapters) downloads that adapter from npm.
 - It listens only on `127.0.0.1`: a permission relay on a random port that
-  refuses any request without a per-run secret, and, only if you turn on
-  terminal sessions, a hook listener on port 47821 that needs its own token.
+  refuses any request without a per-run secret; the window's own pages, on
+  another random port, served only to requests carrying a second per-run
+  secret (passkeys need a `localhost` page, which a file is not); and,
+  only if you turn on terminal sessions, a hook listener on port 47821
+  that needs its own token. The windows themselves may load nothing but
+  those pages and a task's own local dev server, for its preview.
 - Fonts and everything else the window shows ship inside the app; its
   pages may only load files from the app itself. The spellchecker is off,
   because Chromium would download its dictionaries.
 - What it keeps stays on your computer: settings and the local store
   (`board.db`, SQLite: task names, prompts, replies and test outcomes, for
-  the board and its search) in the app's data folder, recordings of the
+  the board and its search; where you were in each task; the public key
+  of a passkey you registered) in the app's data folder, recordings of the
   sessions it ran under `~/.sochen/acp`, and task worktrees under your
   local data folder. Workflow runs also keep a checkpoint of each agent
   turn in your repo, as hidden refs under `refs/sochen/checkpoints/`

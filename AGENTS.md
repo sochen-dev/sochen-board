@@ -17,7 +17,12 @@ agent. Read them before your first change.
   clock. Its README is the public schema of `.sochen/workflows/*.yaml`.
 - `apps/desktop` (`@sochen/desktop`): the Electron main process
   (`main/`), the preload bridge (`preload.cjs`) and the React pages
-  (`renderer/`, built with Vite).
+  (`renderer/`, built with Vite). Logic lives in `main/` as small modules
+  with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
+  `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`);
+  `index.mjs` wires them to Electron, and the pages only render what it
+  sends. The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
+  icons` writes every icon file from it.
 
 ## Commands
 
@@ -30,6 +35,7 @@ pnpm --filter orchestrator test
 pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
 pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source
+node apps/desktop/scripts/demo.mjs   # the app on invented repos, with stand-in agents
 ```
 
 Node 22.13 or later. Use the pnpm version pinned in `package.json`
@@ -57,7 +63,13 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
   the Claude Code hooks, backed up before any change. Its own state lives
   in the app's data folder and `~/.sochen`.
 - **Synthetic fixtures only.** Transcripts hold private material. Tests,
-  screenshots and demos use invented sessions, never real ones.
+  screenshots and demos use invented sessions, never real ones
+  (`apps/desktop/scripts/demo/` has stand-in agents for that).
+- **Risky means a passkey.** Anything that changes more than an agent's
+  own worktree (a merge, a workflow approval that merges) goes through
+  `riskyPurpose` and `passkeys.confirm` in `main/index.mjs`, checked in
+  the main process. Never offer it as a one-click button on a
+  notification, the tray or the pill.
 - **The event log is append-only.** Write state as events through the
   store; derive views from them.
 

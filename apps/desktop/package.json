@@ -1,0 +1,100 @@
+{
+  "name": "@sochen/desktop",
+  "productName": "Sochen Board",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sochen Board: run many coding agents on your own subscriptions, with a test gate before the next prompt, approvals, and a tray app.",
+  "license": "Apache-2.0",
+  "author": "N Divij",
+  "homepage": "https://github.com/sochen-dev/sochen-board",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sochen-dev/sochen-board.git",
+    "directory": "apps/desktop"
+  },
+  "type": "module",
+  "main": "main/index.mjs",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build --config renderer/vite.config.ts",
+    "typecheck": "tsc -p renderer/tsconfig.json",
+    "start": "electron .",
+    "test": "node --test \"test/*.test.mjs\"",
+    "dist": "pnpm build && electron-builder",
+    "dist:win": "pnpm build && electron-builder --win",
+    "dist:linux": "pnpm build && electron-builder --linux"
+  },
+  "dependencies": {
+    "@sochen/engine": "workspace:*",
+    "@sochen/store": "workspace:*"
+  },
+  "devDependencies": {
+    "@fontsource/ibm-plex-sans": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "44.7.2",
+    "electron-builder": "26.15.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0"
+  },
+  "build": {
+    "appId": "dev.sochen.board",
+    "productName": "Sochen Board",
+    "copyright": "Copyright © 2026 N Divij",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main/**",
+      "preload.cjs",
+      "dist/renderer/**",
+      "package.json",
+      "!**/*.d.mts",
+      "!**/node_modules/@sochen/*/test/**"
+    ],
+    "asarUnpack": [
+      "**/node_modules/@sochen/engine/src/permission-mcp.mjs"
+    ],
+    "publish": null,
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "Sochen Board",
+      "artifactName": "sochen-board-setup-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb",
+        "rpm"
+      ],
+      "executableName": "sochen-board",
+      "category": "Development",
+      "synopsis": "Many coding agents, one board, a test gate before the next prompt",
+      "maintainer": "N Divij"
+    },
+    "appImage": {
+      "artifactName": "sochen-board-${arch}.${ext}"
+    },
+    "deb": {
+      "artifactName": "sochen-board-${arch}.${ext}"
+    },
+    "rpm": {
+      "artifactName": "sochen-board-${arch}.${ext}"
+    }
+  }
+}

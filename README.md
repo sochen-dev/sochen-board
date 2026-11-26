@@ -88,11 +88,13 @@ no account to sign in to.
   refuses any request without a per-run secret, and, only if you turn on
   terminal sessions, a hook listener on port 47821 that needs its own token.
 - Fonts and everything else the window shows ship inside the app; its
-  pages may only load files from the app itself.
+  pages may only load files from the app itself. The spellchecker is off,
+  because Chromium would download its dictionaries.
 - What it keeps stays on your computer: settings and the local store
-  (`board.db`, SQLite) in the app's data folder, recordings of the sessions
-  it ran under `~/.sochen/acp`, and task worktrees under your local data
-  folder.
+  (`board.db`, SQLite: task names, prompts, replies and test outcomes, for
+  the board and its search) in the app's data folder, recordings of the
+  sessions it ran under `~/.sochen/acp`, and task worktrees under your
+  local data folder.
 
 ## Repository layout
 

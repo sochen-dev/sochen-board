@@ -39,6 +39,8 @@ export const DEFAULTS = {
   // The timeline's zoom and the agent groups folded away.
   zoom: "today", // 1h | today | since
   collapsedAgents: [],
+  // The local context server for long sessions; null looks on PATH. Never downloaded.
+  contextServerPath: null,
 };
 
 export class Settings {

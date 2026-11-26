@@ -161,6 +161,17 @@ export interface Settings {
   defaultPermission: Record<string, Permission>;
   zoom: "1h" | "today" | "since";
   collapsedAgents: string[];
+  contextServerPath: string | null;
+}
+
+/** The local context server, as the main process sees it. */
+export interface ContextStatus {
+  state: "idle" | "missing" | "starting" | "running" | "restarting" | "failed" | "off";
+  reason: string | null;
+  command: string | null;
+  via: "settings" | "path" | null;
+  version: string | null;
+  path: string | null;
 }
 
 export interface Digest {
@@ -242,6 +253,7 @@ export interface AppState {
   editors: Editor[];
   settings: Settings;
   hooks: { on: boolean; error: string | null };
+  context: ContextStatus | null;
   today: Digest;
   usage: { agentMs: number; turns: number; green: number; merged: number; costUsd: number | null };
   runs: Run[];

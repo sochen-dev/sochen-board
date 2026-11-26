@@ -29,6 +29,7 @@
     "icons": "node scripts/icons.mjs"
   },
   "dependencies": {
+    "@sochen/context": "workspace:*",
     "@sochen/engine": "workspace:*",
     "@sochen/orchestrator": "workspace:*",
     "@sochen/store": "workspace:*"
@@ -65,7 +66,8 @@
       "!**/node_modules/@sochen/*/test/**"
     ],
     "asarUnpack": [
-      "**/node_modules/@sochen/engine/src/permission-mcp.mjs"
+      "**/node_modules/@sochen/engine/src/permission-mcp.mjs",
+      "main/context-watchdog.mjs"
     ],
     "publish": null,
     "win": {

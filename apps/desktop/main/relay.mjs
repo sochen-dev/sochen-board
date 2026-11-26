@@ -6,16 +6,34 @@
  * is the app's only HTTP listener: loopback only, and every request must
  * carry this run's random token, so nothing else on the machine can read
  * or answer a prompt.
+ *
+ * Context help uses it too: after Claude Code compacts its history, its
+ * SessionStart hook (source "compact") posts here, and the answer adds the
+ * local context server's summary, or nothing at all.
  */
 import { createServer } from "node:http";
 
 const ROUTE = /^\/api\/fleet\/([\w-]+)\/ask(?:\/([\w-]+))?$/;
+const CONTEXT = /^\/api\/fleet\/([\w-]+)\/context$/;
+
+/** Claude Code's SessionStart hook answer: the summary as added context, or nothing. */
+export function compactAnswer(summary) {
+  return summary ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: summary } } : {};
+}
 
 export function startRelay(fleet, token) {
   const server = createServer(async (req, res) => {
     const json = (status, body) =>
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     if (req.headers["x-sochen-token"] !== token) return json(403, { error: "forbidden" });
+    const c = CONTEXT.exec(req.url ?? "");
+    if (c && req.method === "POST") {
+      for await (const chunk of req) void chunk; // the hook's input says nothing we need
+      const owner = fleet.get(c[1]);
+      // Whatever goes wrong, an empty answer leaves Claude Code's own compaction as it was.
+      const summary = await Promise.resolve(owner?.contextAfterCompaction?.()).catch(() => null);
+      return json(200, compactAnswer(summary));
+    }
     const m = ROUTE.exec(req.url ?? "");
     const session = m && fleet.get(m[1]);
     if (!session) return json(404, { error: "no such session" });

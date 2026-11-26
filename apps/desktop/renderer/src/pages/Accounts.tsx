@@ -5,7 +5,7 @@
  * notifications, approvals, appearance.
  */
 import { useEffect, useRef, useState } from "react";
-import { api, isError, type AgentInfo, type AppState, type Permission, type Settings } from "../api";
+import { api, isError, type AgentInfo, type AppState, type ContextStatus, type Permission, type Settings } from "../api";
 import type { Navigate } from "../Shell";
 import { AgentChip, CopyLine, useAction } from "../ui";
 
@@ -85,6 +85,57 @@ function TerminalSessions({ hooks }: { hooks: AppState["hooks"] }) {
   return (
     <Row label="Claude Code sessions from my terminal" hint="See and answer sessions you start yourself, through hooks you approve first.">
       <button className="btn" disabled={busy} onClick={async () => { const r = await api().hooksPlan(); if (!isError(r)) setPlan(r.plan); }}>Set up…</button>
+    </Row>
+  );
+}
+
+const CONTEXT_STATE: Record<ContextStatus["state"], string> = {
+  idle: "Off until a task needs it",
+  missing: "Not found",
+  starting: "Starting…",
+  running: "Running",
+  restarting: "Restarting after a crash",
+  failed: "Off: it did not start",
+  off: "Off until Sochen Board restarts",
+};
+
+function ContextHelp({ status, path, save }: { status: ContextStatus | null; path: string | null; save: (path: string | null) => void }) {
+  const [draft, setDraft] = useState(path ?? "");
+  useEffect(() => setDraft(path ?? ""), [path]);
+  const commit = () => {
+    const next = draft.trim() || null;
+    if (next !== (path ?? null)) save(next);
+  };
+  const state = status?.state ?? "idle";
+  const detail = state === "running"
+    ? `${status?.command ?? ""} · ${status?.version ? `version ${status.version}` : "version not reported"}`
+    : state === "idle"
+      ? status?.command ?? ""
+      : status?.reason ?? "";
+  return (
+    <Row
+      label="Context help"
+      hint="In long agent sessions, keeps the file views, command output and errors the next steps need when the agent's history is compacted, and passes them to a fresh agent that takes over a task. It runs on this computer, and what it keeps stays here."
+    >
+      <span style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end", minWidth: 260, maxWidth: 360 }}>
+        <span className="row" style={{ gap: 6 }}>
+          {state === "running" && <span className="status-dot" aria-hidden="true" />}
+          <span>{CONTEXT_STATE[state]}</span>
+        </span>
+        {detail && <span className="mono muted ellipsis" style={{ maxWidth: "100%" }} title={detail}>{detail}</span>}
+        <input
+          className="field mono"
+          style={{ width: "100%" }}
+          aria-label="Context server path"
+          placeholder="pagefault-server on PATH"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+          }}
+        />
+      </span>
     </Row>
   );
 }
@@ -176,6 +227,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               <Row label="Hold workflow runs on battery" hint="No run starts or resumes until the computer is plugged in."><Toggle label="Hold workflow runs on battery" checked={s.pauseRunsOnBattery} onChange={(v) => set({ pauseRunsOnBattery: v })} /></Row>
               <Row label="Use my Claude Code settings and CLAUDE.md" hint="Off starts Claude Code with only the repo's own settings."><Toggle label="Use my Claude Code settings" checked={s.useMySettings} onChange={(v) => set({ useMySettings: v })} /></Row>
               <TerminalSessions hooks={state.hooks} />
+              <ContextHelp status={state.context} path={s.contextServerPath ?? null} save={(path) => set({ contextServerPath: path })} />
               <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–6 sections · in Needs you: J K A D R">
                 <span className="mono muted">{s.shortcut.replace("CommandOrControl", "Ctrl")}: the popup</span>
               </Row>

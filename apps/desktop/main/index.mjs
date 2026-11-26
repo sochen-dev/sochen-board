@@ -42,6 +42,7 @@ import { describeAgents, permissionsFor } from "./agents-info.mjs";
 import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
+import { createContextHelp } from "./context-help.mjs";
 import { leftOff } from "./left-off.mjs";
 import { leadsToMerge, needsQueue } from "./needs.mjs";
 import { createNotifier } from "./notify.mjs";
@@ -94,6 +95,7 @@ let sinceLeft = null; // the same, kept for the timeline's "since you left"
 let away = null; // the digest shown after a while away, until dismissed
 let hookServer = null;
 let hookError = null;
+let contextHelp = null; // the local context server, started by the first task that needs it
 let tray = null;
 let panel = null;
 let pill = null;
@@ -177,6 +179,7 @@ function snapshot() {
     // The hook token stays in this process.
     settings: { ...settings.get(), hookToken: undefined },
     hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
+    context: contextHelp?.status() ?? null,
     today: digest(today(journal.events)),
     usage: usage(),
     runs,
@@ -951,7 +954,10 @@ function registerIpc() {
   handle("settings:set", async (input = {}) => {
     // Hooks are switched only through hooks:enable / hooks:disable, after the person has seen the plan.
     const { hookToken, hookPort, terminalSessions, ...patch } = input;
+    if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
+    const contextPath = settings.get().contextServerPath;
     await settings.set(patch);
+    if ("contextServerPath" in patch && patch.contextServerPath !== contextPath) await contextHelp?.setPath();
     applySettings();
     if ("pill" in patch) syncPill();
   });
@@ -1152,6 +1158,14 @@ if (!app.requestSingleInstanceLock()) {
     fleet = new Fleet({ log, defaults: { verify: true } });
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
+    // Context help starts with the first task that asks for it, and fails open.
+    contextHelp = createContextHelp({
+      dataDir: app.getPath("userData"),
+      binaryPath: () => settings.get().contextServerPath,
+      log,
+      onChange: () => pushState(),
+    });
+    fleet.defaults.context = contextHelp.client;
     external = new ExternalSessions({ log });
     notifier = createNotifier({
       gate,
@@ -1231,7 +1245,10 @@ if (!app.requestSingleInstanceLock()) {
     // a failure, and the next start finds what was running and resumes it.
     orchestrator?.stop({ quitting: true });
     keepAwake?.release();
-    fleet?.closeAll();
+    // Sessions end (so the context server learns from them) for at most a
+    // second; the server is stopped either way, and its watchdog stops it
+    // if the app goes down first.
+    contextHelp?.close({ waitFor: fleet?.closeAll(), graceMs: 1_000 });
     pages?.close();
   });
   app.on("will-quit", () => store?.close());

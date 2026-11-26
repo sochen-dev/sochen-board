@@ -98,3 +98,11 @@ test("the sweep takes empty leftover folders and nothing else", async () => {
   assert.equal(existsSync(join(root, "a-file")), true);
   assert.deepEqual(await sweepWorktrees(join(root, "missing")), []);
 });
+
+test("git takes extra variables for one call, such as a temporary index", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-git-env-"));
+  await git(dir, ["init", "-q"]);
+  const index = join(dir, "other-index");
+  assert.equal(await git(dir, ["rev-parse", "--git-path", "index"], { env: { GIT_INDEX_FILE: index } }), index);
+  assert.notEqual(await git(dir, ["rev-parse", "--git-path", "index"]), index);
+});

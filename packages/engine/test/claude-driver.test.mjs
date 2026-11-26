@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Fleet } from "../src/fleet.mjs";
 import { attention } from "../src/attention.mjs";
 import { ClaudeStreamBuilder } from "../src/claude-stream.mjs";
-import { userMemoryExcludes } from "../src/drivers/claude.mjs";
+import { claudePermissionArgs, userMemoryExcludes } from "../src/drivers/claude.mjs";
 
 process.env.SOCHEN_CLAUDE = `node ${join(import.meta.dirname, "fake-claude-stream.mjs")}`;
 
@@ -147,4 +147,33 @@ test("the recording replays into the same document through the claude builder", 
   assert.equal(b.cells.length, live.length);
   assert.equal(b.cells[0].parts.length, live[0].parts.length);
   assert.equal(b.cells[0].stopReason, "end_turn");
+});
+
+test("permission modes map onto Claude Code's own, and ask adds nothing", () => {
+  assert.deepEqual(claudePermissionArgs("read-only"), ["--permission-mode", "plan"]);
+  assert.deepEqual(claudePermissionArgs("edits"), ["--permission-mode", "acceptEdits"]);
+  assert.deepEqual(claudePermissionArgs("ask"), []);
+  assert.deepEqual(claudePermissionArgs(), []);
+  assert.throws(() => claudePermissionArgs("everything"), /unknown permission mode/);
+});
+
+test("a session starts in the permission mode asked for, and resumes the session it is given", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-claude-"));
+  const fleet = new Fleet({ record: false, recordDir: dir });
+  fleets.push(fleet);
+  const snap = fleet.launch({ agent: "claude", cwd: process.cwd(), name: "resumed", permission: "read-only", resume: "sess-from-before", verify: false });
+  const s = fleet.get(snap.id);
+  await until(() => s.status === "idle");
+  s.prompt("show your flags");
+  await until(() => s.status === "done");
+  assert.equal(s.sessionId, "sess-from-before");
+  assert.match(s.snapshot().lastReply, /--permission-mode plan/);
+  assert.match(s.snapshot().lastReply, /--resume sess-from-before/);
+});
+
+test("an ACP agent refuses a permission mode it cannot keep", () => {
+  const fleet = new Fleet({ record: false });
+  const agent = `node ${join(import.meta.dirname, "fake-acp-agent.mjs")}`;
+  assert.throws(() => fleet.launch({ agent, cwd: process.cwd(), permission: "edits" }), /only runs with permission "ask"/);
+  assert.equal(fleet.list().length, 0);
 });

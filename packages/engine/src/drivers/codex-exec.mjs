@@ -30,20 +30,31 @@ export function codexSpec() {
   return { label: "codex", command: found?.command ?? "codex", args: found?.args ?? [] };
 }
 
+/**
+ * Codex's sandbox for each of Sochen Board's permission modes. Headless
+ * Codex has no one to ask, so "ask" cannot be honoured literally: it runs
+ * in the workspace-write sandbox, as "edits" does, and the sandbox is what
+ * keeps it to its folder.
+ */
+export const CODEX_SANDBOX = { "read-only": "read-only", ask: "workspace-write", edits: "workspace-write" };
+
 /** The argv for one turn: a new thread, or a resumed one. */
-export function codexTurnArgs({ threadId = null, cwd, model = null }) {
-  const common = ["--json", "-c", 'sandbox_mode="workspace-write"', ...(model ? ["-m", model] : [])];
+export function codexTurnArgs({ threadId = null, cwd, model = null, permission = "ask" }) {
+  if (!Object.hasOwn(CODEX_SANDBOX, permission)) throw new Error(`unknown permission mode: ${permission}`);
+  const common = ["--json", "-c", `sandbox_mode="${CODEX_SANDBOX[permission]}"`, ...(model ? ["-m", model] : [])];
   return threadId
     ? ["exec", "resume", threadId, ...common, "-"]
     : ["exec", ...common, "-C", cwd, "-"];
 }
 
-export function createCodexExecDriver({ cwd, model = null, env: extraEnv = {}, log, onFrame }) {
+export function createCodexExecDriver({ cwd, model = null, permission = "ask", resume = null, env: extraEnv = {}, log, onFrame }) {
   const spec = codexSpec();
+  codexTurnArgs({ cwd, permission }); // an unknown mode fails now, not at the first turn
   let child = null;
   let onExitOnce = null;
   let lastError = null;
-  const driver = { kind: "codex-exec", sessionId: null };
+  // A thread to resume: the first turn is then `codex exec resume <thread>`.
+  const driver = { kind: "codex-exec", sessionId: resume };
 
   driver.start = async ({ onExit }) => {
     // No long-lived process to start: each prompt is its own run.
@@ -52,7 +63,7 @@ export function createCodexExecDriver({ cwd, model = null, env: extraEnv = {}, l
 
   driver.prompt = (text) =>
     new Promise((resolve, reject) => {
-      const args = [...spec.args, ...codexTurnArgs({ threadId: driver.sessionId, cwd, model })];
+      const args = [...spec.args, ...codexTurnArgs({ threadId: driver.sessionId, cwd, model, permission })];
       lastError = null;
       let buffered = "";
       let settled = false;

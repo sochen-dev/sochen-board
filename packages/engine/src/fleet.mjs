@@ -232,6 +232,8 @@ export class AgentSession extends EventEmitter {
     relay = null,
     settingSources = null,
     codexModel = null,
+    permission = "ask",
+    resume = null,
     verify = true,
     worktree = null,
     portBlocks = null,
@@ -264,13 +266,17 @@ export class AgentSession extends EventEmitter {
     };
     if (this.driverKind === "claude") {
       this.label = entry.label;
-      this.driver = createClaudeDriver({ id, cwd, fleetUrl: relay?.url, fleetToken: relay?.token, settingSources, ...hooks });
+      this.driver = createClaudeDriver({ id, cwd, fleetUrl: relay?.url, fleetToken: relay?.token, settingSources, permission, resume, ...hooks });
       this.builder = new ClaudeStreamBuilder({ cwd });
     } else if (this.driverKind === "codex-exec") {
       this.label = entry.label;
-      this.driver = createCodexExecDriver({ cwd, model: codexModel, ...hooks });
+      this.driver = createCodexExecDriver({ cwd, model: codexModel, permission, resume, ...hooks });
       this.builder = new CodexExecBuilder();
     } else {
+      // ACP has no common way to set a mode, and a mode that is only
+      // claimed is worse than none: these agents ask, through the protocol.
+      if (permission !== "ask") throw new Error(`${entry?.label ?? agent} only runs with permission "ask"`);
+      if (resume) throw new Error(`${entry?.label ?? agent} cannot resume a session here`);
       const spec = resolveAgent(entry?.acp ?? agent);
       this.label = entry?.label ?? spec.label;
       this.driver = createAcpDriver({ spec, cwd, ...hooks });
@@ -712,6 +718,8 @@ export class Fleet extends EventEmitter {
       relay,
       settingSources: opts.settingSources ?? null,
       codexModel: opts.codexModel ?? null,
+      permission: opts.permission ?? "ask",
+      resume: opts.resume ?? null,
       verify: opts.verify ?? true,
       worktree,
       portBlocks: this.portBlocks,

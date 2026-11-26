@@ -40,6 +40,20 @@ export function claudeSpec() {
   return { label: "claude code", command: found?.command ?? "claude", args: found?.args ?? [] };
 }
 
+/**
+ * Sochen Board's permission modes, as Claude Code's own `--permission-mode`:
+ *   read-only  plan mode: it reads and answers, and edits nothing
+ *   ask        Claude Code's default: whatever it would ask comes to you
+ *   edits      file edits in its folder go ahead; anything else still asks
+ */
+export const CLAUDE_PERMISSION = { "read-only": "plan", ask: null, edits: "acceptEdits" };
+
+export function claudePermissionArgs(permission = "ask") {
+  if (!Object.hasOwn(CLAUDE_PERMISSION, permission)) throw new Error(`unknown permission mode: ${permission}`);
+  const mode = CLAUDE_PERMISSION[permission];
+  return mode ? ["--permission-mode", mode] : [];
+}
+
 /** ACP-style kind for Claude Code's tool names, for the queue's labels. */
 function kindOf(name) {
   if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return "edit";
@@ -65,9 +79,13 @@ export function userMemoryExcludes(env = process.env) {
 /**
  * @param {string | null} [opts.settingSources] e.g. "project,local" to start
  *   Claude Code without the user's own settings; null keeps them all.
+ * @param {string} [opts.permission] read-only | ask | edits
+ * @param {string | null} [opts.resume] a session id to continue, with
+ *   Claude Code's own `--resume`
  */
-export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, env: extraEnv = {}, log, onFrame, onPermission }) {
+export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, permission = "ask", resume = null, env: extraEnv = {}, log, onFrame, onPermission }) {
   const spec = claudeSpec();
+  const permissionArgs = claudePermissionArgs(permission);
   let child = null;
   let buffered = "";
   let turn = null; // { resolve, reject } for the in-flight prompt
@@ -100,6 +118,8 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
       "--input-format",
       "stream-json",
       "--verbose",
+      ...permissionArgs,
+      ...(resume ? ["--resume", resume] : []),
     ];
     if (settingSources) {
       args.push("--setting-sources", settingSources);

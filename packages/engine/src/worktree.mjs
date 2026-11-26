@@ -19,12 +19,17 @@ import { copyFile, lstat, mkdir, readdir, readFile, rmdir, symlink, unlink } fro
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const LINKED = ["node_modules", ".venv", "venv"];
+/** The ignored dependency folders a worktree links from the main checkout. */
+export const LINKED = ["node_modules", ".venv", "venv"];
 
-/** Run git and resolve to trimmed stdout; reject with git's own message. */
-export function git(cwd, args, { timeout = 60_000 } = {}) {
+/**
+ * Run git and resolve to trimmed stdout; reject with git's own message.
+ * `env` adds variables for this one call (a temporary index, say).
+ */
+export function git(cwd, args, { timeout = 60_000, env = null } = {}) {
+  const options = { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) };
   return new Promise((resolvePromise, reject) => {
-    execFile("git", ["-C", cwd, ...args], { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile("git", ["-C", cwd, ...args], options, (err, stdout, stderr) => {
       if (err) {
         const message = String(stderr || err.message).trim().split(/\r?\n/).slice(-3).join(" ");
         return reject(new Error(message || `git ${args[0]} failed`));
@@ -88,7 +93,7 @@ async function linkDependencies(repo, path) {
 }
 
 /** The dependency folders Sochen Board linked into this worktree. */
-async function linkedHere(path) {
+export async function linkedHere(path) {
   const names = [];
   for (const name of LINKED) {
     try {

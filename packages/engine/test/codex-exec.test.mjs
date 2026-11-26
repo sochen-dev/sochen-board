@@ -11,6 +11,12 @@ test("the first turn starts a thread in the task folder; later turns resume it",
   ]);
 });
 
+test("read-only runs in Codex's read-only sandbox; ask and edits in workspace-write", () => {
+  assert.ok(codexTurnArgs({ cwd: "/repo", permission: "read-only" }).includes('sandbox_mode="read-only"'));
+  assert.ok(codexTurnArgs({ cwd: "/repo", permission: "edits" }).includes('sandbox_mode="workspace-write"'));
+  assert.throws(() => codexTurnArgs({ cwd: "/repo", permission: "anything" }), /unknown permission mode/);
+});
+
 test("the prompt never goes in argv", () => {
   const args = codexTurnArgs({ cwd: "/repo" });
   assert.equal(args.at(-1), "-");

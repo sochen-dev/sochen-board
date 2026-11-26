@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      # The tests and the renderer build never start Electron.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      # Uses the pnpm version pinned in package.json's packageManager.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Engine tests
+        run: pnpm --filter engine test
+      - name: Store tests
+        run: pnpm --filter store test
+      - name: Desktop tests
+        run: pnpm --filter desktop test
+      - name: Renderer typecheck
+        run: pnpm --filter desktop typecheck
+      - name: Renderer build
+        run: pnpm --filter desktop build

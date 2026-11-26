@@ -592,6 +592,21 @@ export class AgentSession extends EventEmitter {
   }
 
   /**
+   * Interrupt the turn in flight but keep the session, so another prompt
+   * can follow (a workflow's nudge to an agent that went quiet). Unlike
+   * cancel(), the session stays usable. False when no turn is in flight.
+   */
+  interrupt() {
+    if (this.status !== "working" && this.status !== "blocked") return false;
+    const pendingRequestId = this.pendingPermission?.requestId;
+    this.pendingPermission = null;
+    this.blockedSince = null;
+    this.driver.cancel({ pendingRequestId });
+    this.changed();
+    return true;
+  }
+
+  /**
    * Stop means stop. A turn in flight is interrupted through the driver;
    * a session that has not been given one yet is shut down instead, so an
    * agent still booting when you press stop never receives its prompt and

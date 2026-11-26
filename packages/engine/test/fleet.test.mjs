@@ -219,6 +219,19 @@ test("cancel ends a slow turn with stopReason cancelled", async () => {
   assert.equal(s.stopReason, "cancelled");
 });
 
+test("interrupt ends the turn in flight and keeps the session for the next prompt", async () => {
+  const { s } = await one();
+  assert.equal(s.interrupt(), false, "nothing to interrupt while idle");
+  s.prompt("slow one");
+  await until(() => s.status === "working" && s.doc().cells[0].parts.length > 0);
+  assert.equal(s.interrupt(), true);
+  await until(() => s.status === "done");
+  assert.equal(s.stopReason, "cancelled");
+  s.prompt("and now this");
+  await until(() => s.status === "done" && s.turns === 2);
+  assert.equal(s.stopReason, "end_turn");
+});
+
 test("prompting while a turn is running is refused", async () => {
   const { s } = await one();
   s.prompt("slow");

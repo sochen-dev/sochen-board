@@ -1,0 +1,20 @@
+{
+  "name": "@sochen/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The session core of Sochen Board: agent drivers, the test gate, worktrees, ports and the journal.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "exports": {
+    "./*": "./src/*"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}

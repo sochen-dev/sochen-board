@@ -1,0 +1,233 @@
+/**
+ * Fleet driver: Claude Code, natively.
+ *
+ * No adapter, no download: `claude -p --input-format stream-json
+ * --output-format stream-json` is Claude Code's own multi-turn protocol.
+ * We write one user message per turn to stdin and read its stream back
+ * — the same message shapes it keeps in its session logs.
+ *
+ * Permissions: print mode has no terminal to ask on, so Claude Code's
+ * `--permission-prompt-tool` calls an MCP tool and treats the JSON that
+ * comes back as the decision. Sochen Board registers a tiny stdio MCP
+ * server (permission-mcp.mjs) per session; it posts the question to the
+ * fleet, which marks the session blocked — top of the queue — and polls
+ * until the person answers. Deny by default if the fleet vanishes.
+ *
+ * `SOCHEN_CLAUDE="…"` overrides the binary (a pinned version, a
+ * wrapper, or the fake used in tests).
+ */
+import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnAgent } from "../acp.mjs";
+import { agentEnv, resolveAgentBinary } from "../agent-bin.mjs";
+import { terminateProcessTree } from "./process.mjs";
+import { titleOf } from "../claude-stream.mjs";
+
+// In a packaged app this file sits inside app.asar; the relay is a
+// separate process, so it runs from the unpacked copy beside it.
+const MCP_SERVER = fileURLToPath(new URL("../permission-mcp.mjs", import.meta.url))
+  .replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
+
+export function claudeSpec() {
+  const override = process.env.SOCHEN_CLAUDE;
+  if (override) {
+    const parts = override.trim().split(/\s+/);
+    return { label: "claude code", command: parts[0], args: parts.slice(1) };
+  }
+  const found = resolveAgentBinary("claude");
+  return { label: "claude code", command: found?.command ?? "claude", args: found?.args ?? [] };
+}
+
+/** ACP-style kind for Claude Code's tool names, for the queue's labels. */
+function kindOf(name) {
+  if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return "edit";
+  if (name === "Read") return "read";
+  if (/^(Bash|PowerShell)$/.test(name)) return "execute";
+  if (/^(Glob|Grep)$/.test(name)) return "search";
+  if (/^Web(Fetch|Search)$/.test(name)) return "fetch";
+  return "other";
+}
+
+/**
+ * The person's own memory files. `--setting-sources` does not cover them:
+ * on 18 Oct a session started with "project,local" still read
+ * ~/.claude/CLAUDE.md (instructions to file every task on a work board).
+ * Claude Code's claudeMdExcludes keeps them out, while the repo's own
+ * CLAUDE.md and .claude/CLAUDE.md still load.
+ */
+export function userMemoryExcludes(env = process.env) {
+  const dir = (env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")).replace(/\\/g, "/").replace(/\/$/, "");
+  return [`${dir}/CLAUDE.md`, `${dir}/rules/**`];
+}
+
+/**
+ * @param {string | null} [opts.settingSources] e.g. "project,local" to start
+ *   Claude Code without the user's own settings; null keeps them all.
+ */
+export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, env: extraEnv = {}, log, onFrame, onPermission }) {
+  const spec = claudeSpec();
+  let child = null;
+  let buffered = "";
+  let turn = null; // { resolve, reject } for the in-flight prompt
+  const decisions = new Map(); // requestId → null | boolean
+  const mcpFile = join(homedir(), ".sochen", `mcp-${id}.json`);
+  const settingsFile = join(homedir(), ".sochen", `settings-${id}.json`);
+  const driver = { kind: "claude", sessionId: null };
+
+  function receive(msg) {
+    onFrame("a2c", msg);
+    if (msg.type === "system" && msg.subtype === "init") {
+      driver.sessionId = msg.session_id ?? null;
+    }
+    if (msg.type === "result" && turn) {
+      const t = turn;
+      turn = null;
+      let stopReason = "end_turn";
+      if (msg.is_error) stopReason = "error";
+      else if (msg.subtype && msg.subtype !== "success") stopReason = msg.subtype;
+      t.resolve({ stopReason });
+    }
+  }
+
+  driver.start = async ({ onExit }) => {
+    const args = [
+      ...spec.args,
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--verbose",
+    ];
+    if (settingSources) {
+      args.push("--setting-sources", settingSources);
+      if (!settingSources.split(",").includes("user")) {
+        await mkdir(join(homedir(), ".sochen"), { recursive: true });
+        await writeFile(settingsFile, JSON.stringify({ claudeMdExcludes: userMemoryExcludes() }));
+        args.push("--settings", settingsFile);
+      }
+    }
+    if (fleetUrl) {
+      // The permission relay is registered as an MCP server; the config
+      // goes through a file because inline JSON does not survive shells.
+      await mkdir(join(homedir(), ".sochen"), { recursive: true });
+      await writeFile(
+        mcpFile,
+        JSON.stringify({
+          mcpServers: {
+            sochen: {
+              command: process.execPath,
+              args: [MCP_SERVER],
+              env: {
+                SOCHEN_FLEET: fleetUrl,
+                SOCHEN_SESSION: id,
+                ...(fleetToken ? { SOCHEN_TOKEN: fleetToken } : {}),
+                // Inside the desktop app execPath is Electron, which runs
+                // the relay as plain Node only when asked to.
+                ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+              },
+            },
+          },
+        }),
+      );
+      args.push("--permission-prompt-tool", "mcp__sochen__permission", "--mcp-config", mcpFile);
+    }
+
+    // No API keys (they would bill the API, not the subscription) and no
+    // nesting marker (Claude Code refuses to start inside a session).
+    // `extraEnv` is the task's own, such as its PORT.
+    const env = agentEnv(process.env, extraEnv);
+
+    child = spawnAgent({ ...spec, args }, cwd, env);
+    child.stdout.on("data", (chunk) => {
+      buffered += chunk.toString("utf8");
+      let nl;
+      while ((nl = buffered.indexOf("\n")) !== -1) {
+        const line = buffered.slice(0, nl).trim();
+        buffered = buffered.slice(nl + 1);
+        if (!line) continue;
+        try {
+          receive(JSON.parse(line));
+        } catch {
+          // not protocol
+        }
+      }
+    });
+    child.stderr.on("data", (c) => log(c.toString().trim()));
+    child.on("error", (err) => {
+      turn?.reject(err);
+      turn = null;
+      onExit(null, err);
+    });
+    child.on("exit", (code) => {
+      turn?.reject(new Error("agent exited"));
+      turn = null;
+      onExit(code);
+    });
+    // No handshake: the first message starts the conversation.
+  };
+
+  driver.prompt = (text) =>
+    new Promise((resolve, reject) => {
+      turn = { resolve, reject };
+      const msg = {
+        type: "user",
+        message: { role: "user", content: [{ type: "text", text }] },
+      };
+      onFrame("c2a", msg);
+      child?.stdin.write(JSON.stringify(msg) + "\n");
+    });
+
+  /** Called by the permission relay: register the question, block. */
+  driver.ask = ({ tool_name = "tool", input = {}, tool_use_id } = {}) => {
+    const requestId = tool_use_id || `perm-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+    decisions.set(requestId, null);
+    onPermission({
+      requestId,
+      toolCall: {
+        toolCallId: requestId,
+        title: titleOf(tool_name, input, cwd) || tool_name,
+        kind: kindOf(tool_name),
+      },
+      options: [
+        { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+        { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+      ],
+    });
+    return requestId;
+  };
+
+  driver.decision = (requestId) => {
+    if (!decisions.has(requestId)) return { decided: true, allow: false };
+    const d = decisions.get(requestId);
+    return { decided: d !== null, allow: d === true };
+  };
+
+  driver.answerPermission = (requestId, optionId) => {
+    decisions.set(requestId, /allow/i.test(optionId));
+  };
+
+  driver.cancel = ({ pendingRequestId } = {}) => {
+    if (pendingRequestId !== undefined) decisions.set(pendingRequestId, false);
+    // Claude Code's stream-json control channel; ignored by older builds.
+    const msg = {
+      type: "control_request",
+      request_id: `cancel-${Date.now()}`,
+      request: { subtype: "interrupt" },
+    };
+    onFrame("c2a", msg);
+    child?.stdin.write(JSON.stringify(msg) + "\n");
+  };
+
+  driver.close = () => {
+    terminateProcessTree(child);
+    turn?.reject(new Error("session closed"));
+    turn = null;
+    unlink(mcpFile).catch(() => {});
+    unlink(settingsFile).catch(() => {});
+  };
+
+  return driver;
+}

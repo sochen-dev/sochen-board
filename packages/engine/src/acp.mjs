@@ -2,7 +2,7 @@
  * Agents that speak ACP, the Agent Client Protocol, over stdio.
  *
  * ACP is the universal connector: one client implementation drives any
- * agent that speaks it — coding agents (OpenCode, Gemini CLI, Goose…)
+ * agent that speaks it — coding agents (OpenCode, Goose, Kiro…)
  * and personal assistants alike (Hermes and OpenClaw both ship an `acp`
  * mode whose permission requests carry real approvals). This module
  * knows how to launch them and how to record what they said.

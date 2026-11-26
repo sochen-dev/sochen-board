@@ -11,7 +11,7 @@ It lives in your tray.
 
 - **Many agents, one board.** Claude Code and Codex run natively, through
   the CLIs you already have. Any agent that speaks
-  [ACP](https://agentclientprotocol.com) (OpenCode, Gemini CLI, Goose,
+  [ACP](https://agentclientprotocol.com) (OpenCode, Goose,
   Qwen Code, Kimi CLI, GitHub Copilot CLI, Kiro, and others) works too.
 - **Approvals in one place.** When an agent asks to edit a file or run a
   command, answer from the tray panel or the notification: Approve, Deny,

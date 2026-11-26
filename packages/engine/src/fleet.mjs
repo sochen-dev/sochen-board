@@ -14,7 +14,7 @@
  *   claude      Claude Code natively (stream-json; permissions via an MCP
  *               relay), the user's own CLI on their own login
  *   codex-exec  Codex natively (`codex exec --json`, one run per turn)
- *   acp         any agent that speaks ACP over stdio: Gemini CLI,
+ *   acp         any agent that speaks ACP over stdio: Kiro,
  *               OpenCode, Goose, Hermes, OpenClaw, or a command you name
  *
  * Whatever the driver, every frame is recorded, the document is built

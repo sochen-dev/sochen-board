@@ -1,0 +1,80 @@
+# Working on Sochen Board
+
+These are the conventions for anyone changing this repo, person or coding
+agent. Read them before your first change.
+
+## Layout
+
+- `packages/engine` (`@sochen/engine`): the session core, plain Node ESM
+  (`.mjs`) with hand-written `.d.mts` types next to the modules that need
+  them. Drivers live in `src/drivers/`, one per transport.
+- `packages/store` (`@sochen/store`): the local store on `node:sqlite`.
+  Schema changes are new files in `migrations/` (`NNNN_name.sql`); never
+  edit a migration that has shipped.
+- `apps/desktop` (`@sochen/desktop`): the Electron main process
+  (`main/`), the preload bridge (`preload.cjs`) and the React pages
+  (`renderer/`, built with Vite).
+
+## Commands
+
+```sh
+pnpm install
+pnpm test                       # every package: node --test, no network, no keys, no real agents
+pnpm --filter engine test
+pnpm --filter store test
+pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
+pnpm --filter desktop typecheck
+pnpm dev                        # the tray app from source
+```
+
+Node 22.13 or later. Use the pnpm version pinned in `package.json`
+(`corepack enable` picks it up).
+
+## Rules that keep it trustworthy
+
+- **No telemetry.** No analytics, usage IDs, crash reporters or update
+  pings. The app makes no outbound connections of its own; anything that
+  would add one needs an issue and an explicit decision first.
+- **Never touch anyone's login.** Agents run as the user's own,
+  unmodified CLIs. Never read, store or forward their tokens. Launched
+  agents never inherit `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `OPENAI_API_KEY` or `CODEX_API_KEY` (`agentEnv` in
+  `packages/engine/src/agent-bin.mjs`); every new spawn of an agent goes
+  through it.
+- **Local by default.** Pages talk to the main process over IPC. Any
+  listener binds to `127.0.0.1` and refuses requests without its token.
+- **Green means green.** The queue moves only on a test run with exit code
+  0 and at least one test that ran. Unclear is never green. A change to
+  `test-run.mjs`, `outcome.mjs` or `verify.mjs` comes with a test for the
+  false positive it guards against.
+- **Read-only against other tools' files.** Sochen Board never writes into
+  another tool's directories, with one exception the user approves first:
+  the Claude Code hooks, backed up before any change. Its own state lives
+  in the app's data folder and `~/.sochen`.
+- **Synthetic fixtures only.** Transcripts hold private material. Tests,
+  screenshots and demos use invented sessions, never real ones.
+- **The event log is append-only.** Write state as events through the
+  store; derive views from them.
+
+## Tests
+
+- `node --test`, with fakes (`packages/engine/test/fake-*.mjs`) standing in
+  for agents. Tests make temp directories with `mkdtemp` and never depend
+  on the network, API keys or an installed agent.
+- Every behaviour change comes with a test. Keep tests passing on both
+  Linux and Windows: no shell-specific quoting, no hard-coded `/`.
+
+## Style
+
+- Match what's around you. Comments say why, not what. Names are plain
+  words. Functions are small enough to test.
+- Spawn processes with an argument array and no shell, unless the line is
+  the repo's own command (tests, dev server).
+- Commits are conventional-ish (`feat:`, `fix:`, `docs:`, `test:`,
+  `chore:`) with a body that says what changed and why.
+- Docs change in the same PR as the behaviour they describe.
+
+## License
+
+Apache-2.0. By contributing you agree your contribution is licensed the
+same way.

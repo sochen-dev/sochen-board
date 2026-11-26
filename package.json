@@ -1,0 +1,22 @@
+{
+  "name": "sochen-board",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An agent development environment for Windows and Linux: many coding agents on your own subscriptions, a test gate before the next prompt, approvals, and a tray app.",
+  "license": "Apache-2.0",
+  "author": "N Divij",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sochen-dev/sochen-board.git"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "test": "pnpm -r test",
+    "build": "pnpm --filter desktop build",
+    "dev": "pnpm --filter desktop dev"
+  }
+}

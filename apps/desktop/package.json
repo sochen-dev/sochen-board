@@ -25,7 +25,8 @@
     "test": "node --test \"test/*.test.mjs\"",
     "dist": "pnpm build && electron-builder",
     "dist:win": "pnpm build && electron-builder --win",
-    "dist:linux": "pnpm build && electron-builder --linux"
+    "dist:linux": "pnpm build && electron-builder --linux",
+    "icons": "node scripts/icons.mjs"
   },
   "dependencies": {
     "@sochen/engine": "workspace:*",
@@ -57,6 +58,7 @@
     "files": [
       "main/**",
       "preload.cjs",
+      "assets/**",
       "dist/renderer/**",
       "package.json",
       "!**/*.d.mts",
@@ -69,7 +71,8 @@
     "win": {
       "target": [
         "nsis"
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": true,
@@ -86,7 +89,8 @@
       "executableName": "sochen-board",
       "category": "Development",
       "synopsis": "Many coding agents, one board, a test gate before the next prompt",
-      "maintainer": "N Divij"
+      "maintainer": "N Divij",
+      "icon": "build/icons"
     },
     "appImage": {
       "artifactName": "sochen-board-${arch}.${ext}"

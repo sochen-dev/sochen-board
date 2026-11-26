@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 32 32">
+<title>Sochen Board</title>
+<rect x="0.5" y="0.5" width="31" height="31" rx="7" fill="#3A342C"/>
+<rect x="1.25" y="1.25" width="29.5" height="29.5" rx="6.25" fill="#1F1B17"/>
+<line x1="8.2" y1="11.2" x2="16.6" y2="11.2" stroke="#CFC7BB" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="11.8" y1="16" x2="20.2" y2="16" stroke="#CFC7BB" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="8.2" y1="20.8" x2="14.2" y2="20.8" stroke="#CFC7BB" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="23.2" y1="8.2" x2="23.2" y2="23.8" stroke="#F2ECE2" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

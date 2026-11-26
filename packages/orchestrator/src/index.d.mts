@@ -110,7 +110,7 @@ export type AgentHooks = {
 
 export type Runner = {
   start(
-    spec: { key: string; name: string; agent: string; cwd: string; prompt: string; permission: Permission; resume: string | null },
+    spec: { key: string; name: string; agent: string; cwd: string; prompt: string; permission: Permission; resume: string | null; handoff?: string | null },
     hooks: AgentHooks,
   ): { nudge(text: string): void; stop(): void };
 };

@@ -13,6 +13,12 @@
  * fleet, which marks the session blocked — top of the queue — and polls
  * until the person answers. Deny by default if the fleet vanishes.
  *
+ * Context help: Claude Code compacts its own history. With context help
+ * on, a SessionStart hook for source "compact" (an http hook, in the
+ * per-session `--settings` file) asks the fleet for the local context
+ * server's summary, which Claude Code adds as context right after its own
+ * summary. An empty answer leaves its compaction as it was.
+ *
  * `SOCHEN_CLAUDE="…"` overrides the binary (a pinned version, a
  * wrapper, or the fake used in tests).
  */
@@ -77,6 +83,29 @@ export function userMemoryExcludes(env = process.env) {
 }
 
 /**
+ * The hooks for context help: after Claude Code compacts, it posts to the
+ * fleet's relay, which answers with `additionalContext` or nothing.
+ */
+export function contextHooks({ fleetUrl, fleetToken = null, id }) {
+  return {
+    SessionStart: [
+      {
+        matcher: "compact",
+        hooks: [
+          {
+            type: "http",
+            url: `${fleetUrl}/api/fleet/${id}/context`,
+            // Compaction on the context server may take up to 20 s.
+            timeout: 30,
+            ...(fleetToken ? { headers: { "x-sochen-token": fleetToken } } : {}),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
  * @param {string | null} [opts.settingSources] e.g. "project,local" to start
  *   Claude Code without the user's own settings; null keeps them all.
  * @param {string | null} [opts.model] a model name or alias for `--model`;
@@ -84,8 +113,9 @@ export function userMemoryExcludes(env = process.env) {
  * @param {string} [opts.permission] read-only | ask | edits
  * @param {string | null} [opts.resume] a session id to continue, with
  *   Claude Code's own `--resume`
+ * @param {boolean} [opts.contextHook] add the context help hook (needs fleetUrl)
  */
-export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, model = null, permission = "ask", resume = null, env: extraEnv = {}, log, onFrame, onPermission }) {
+export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, model = null, permission = "ask", resume = null, contextHook = false, env: extraEnv = {}, log, onFrame, onPermission }) {
   const spec = claudeSpec();
   const permissionArgs = claudePermissionArgs(permission);
   let child = null;
@@ -124,13 +154,16 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
       ...(model ? ["--model", model] : []),
       ...(resume ? ["--resume", resume] : []),
     ];
+    const extraSettings = {};
     if (settingSources) {
       args.push("--setting-sources", settingSources);
-      if (!settingSources.split(",").includes("user")) {
-        await mkdir(join(homedir(), ".sochen"), { recursive: true });
-        await writeFile(settingsFile, JSON.stringify({ claudeMdExcludes: userMemoryExcludes() }));
-        args.push("--settings", settingsFile);
-      }
+      if (!settingSources.split(",").includes("user")) extraSettings.claudeMdExcludes = userMemoryExcludes();
+    }
+    if (contextHook && fleetUrl) extraSettings.hooks = contextHooks({ fleetUrl, fleetToken, id });
+    if (Object.keys(extraSettings).length) {
+      await mkdir(join(homedir(), ".sochen"), { recursive: true });
+      await writeFile(settingsFile, JSON.stringify(extraSettings));
+      args.push("--settings", settingsFile);
     }
     if (fleetUrl) {
       // The permission relay is registered as an MCP server; the config

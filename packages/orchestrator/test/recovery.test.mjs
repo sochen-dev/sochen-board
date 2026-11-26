@@ -48,6 +48,8 @@ test("after a restart the running attempt is unknown, and resumes once, told to 
   assert.match(spec.prompt, /Before repeating anything, check what is already done in this worktree/);
   assert.match(spec.prompt, /The task:\nbuild the thing$/);
   assert.equal(spec.resume, "sess-before", "the agent's own conversation continues");
+  assert.equal(spec.handoff, before.runner.starts[0].spec.handoff, "every attempt at a step is one task for context help");
+  assert.match(spec.handoff, new RegExp(`^run-${before.id}-step-\\d+$`));
   assert.equal(stepRow(store, before.id, "build").strikes, 1, "a lost attempt is a strike");
 
   runner.finish(runner.starts[0]);

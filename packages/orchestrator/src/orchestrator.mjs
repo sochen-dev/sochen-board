@@ -942,6 +942,9 @@ export class Orchestrator extends EventEmitter {
         prompt,
         permission: step.spec.permission ?? "ask",
         resume,
+        // Every attempt at a step is the same task: a fresh agent on a retry
+        // or a resume picks up what context help kept from the one before.
+        handoff: `run-${run.id}-step-${step.id}`,
       }, hooks);
     } catch (err) {
       this.live.delete(a.id);

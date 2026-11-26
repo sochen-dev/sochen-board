@@ -36,6 +36,7 @@ import { AGENTS, Recorder, acpArchiveDir, resolveAgent } from "./acp.mjs";
 import { TranscriptBuilder } from "./acp-doc.mjs";
 import { resolveAgentBinary } from "./agent-bin.mjs";
 import { ClaudeStreamBuilder } from "./claude-stream.mjs";
+import { ContextLink, handoffPrompt } from "./context-link.mjs";
 import { CodexExecBuilder } from "./codex-exec-doc.mjs";
 import { commandOf, validationKey } from "./outcome.mjs";
 import { claudeExitCode, readTestRun } from "./test-run.mjs";
@@ -240,6 +241,8 @@ export class AgentSession extends EventEmitter {
     portBlocks = null,
     record = true,
     recordDir = acpArchiveDir(),
+    context = null,
+    handoffFrom = null,
     log = () => {},
   }) {
     super();
@@ -260,6 +263,16 @@ export class AgentSession extends EventEmitter {
     this.taskEnv = {};
     this.devRun = null; // the task's dev server, once Run is pressed
     this.permission = permission;
+    // Context help: a client for the local context server, or a link a
+    // resumed agent carries on with. Null leaves the agent on its own.
+    this.context = context instanceof ContextLink
+      ? context
+      : context
+        ? new ContextLink({ client: context, repo: worktree?.repo ?? cwd, root: cwd, harness: entry ? agent : "acp", model: model ?? "", log: this.log })
+        : null;
+    // The link of an earlier agent on this task, when a fresh one takes over.
+    this.handoffFrom = handoffFrom;
+    this.handoffText = null;
     const hooks = {
       env: this.taskEnv,
       log: this.log,
@@ -268,7 +281,7 @@ export class AgentSession extends EventEmitter {
     };
     if (this.driverKind === "claude") {
       this.label = entry.label;
-      this.driver = createClaudeDriver({ id, cwd, fleetUrl: relay?.url, fleetToken: relay?.token, settingSources, model, permission, resume, ...hooks });
+      this.driver = createClaudeDriver({ id, cwd, fleetUrl: relay?.url, fleetToken: relay?.token, settingSources, model, permission, resume, contextHook: Boolean(this.context), ...hooks });
       this.builder = new ClaudeStreamBuilder({ cwd });
     } else if (this.driverKind === "codex-exec") {
       this.label = entry.label;
@@ -340,6 +353,9 @@ export class AgentSession extends EventEmitter {
         startedAt: this.startedAt,
       });
     }
+    this.context?.start();
+    // A fresh agent taking over: what the last one left, asked for while this one boots.
+    const handoff = this.takeHandoff();
     try {
       await this.driver.start({
         onExit: (code, err) => {
@@ -354,11 +370,35 @@ export class AgentSession extends EventEmitter {
           this.changed();
         },
       });
+      await handoff;
       if (this.status === "starting") this.status = "idle";
       this.changed();
     } catch (err) {
       this.fail(err.message);
     }
+  }
+
+  async takeHandoff() {
+    const from = this.handoffFrom;
+    if (!from) return;
+    this.handoffFrom = null;
+    try {
+      this.handoffText = await from.summary();
+    } finally {
+      await from.end({ resolved: false });
+    }
+  }
+
+  /**
+   * The agent compacted its own history (Claude Code's SessionStart hook
+   * with source "compact" asks here). The context server's summary goes
+   * in after it, or null leaves the agent's own compaction alone.
+   */
+  async contextAfterCompaction() {
+    if (!this.context) return null;
+    const summary = await this.context.summary();
+    if (summary) this.log("context help: summary added after compaction");
+    return summary;
   }
 
   fail(message) {
@@ -373,6 +413,7 @@ export class AgentSession extends EventEmitter {
   onFrame(dir, msg) {
     this.recorder?.frame(dir, msg);
     this.builder.feed(dir, msg, now());
+    this.context?.see(this.builder.current);
     const report = evidenceReportFor(this.builder.current);
     this.evidence = report.evidence;
     this.validations = report.validations;
@@ -391,6 +432,10 @@ export class AgentSession extends EventEmitter {
     if (this.cancelled) throw new Error("session was stopped");
     if (this.status !== "idle" && this.status !== "done") {
       throw new Error(`session is ${this.status}`);
+    }
+    if (this.handoffText) {
+      text = handoffPrompt(this.handoffText, text);
+      this.handoffText = null;
     }
     this.status = "working";
     this.turnStartedAt = now();
@@ -443,6 +488,7 @@ export class AgentSession extends EventEmitter {
     if (!["checking", "working", "blocked"].includes(this.status)) return;
     this.status = "done";
     this.doneAt = now();
+    this.context?.flush();
     this.emit("event", {
       type: "turn",
       verdict: this.verified?.verdict ?? null,
@@ -732,11 +778,13 @@ export class Fleet extends EventEmitter {
     this.sessions = new Map();
     this.counter = 0;
     this.portBlocks = new PortBlocks();
+    // Context links of closed sessions, by handoff key, for the next agent on the task.
+    this.parked = new Map();
   }
 
   /** Spawn a session; returns at once — the agent boots in the background.
       A `prompt` is sent as soon as it is up; `queue` lines up the ones after. */
-  launch({ agent = "claude", cwd = process.cwd(), name, prompt, queue = [], fleetUrl, id: givenId, worktree = null, ...options } = {}) {
+  launch({ agent = "claude", cwd = process.cwd(), name, prompt, queue = [], fleetUrl, id: givenId, worktree = null, handoff = null, ...options } = {}) {
     const opts = { ...this.defaults, ...options };
     const relay = opts.relay ?? (fleetUrl ? { url: fleetUrl } : null);
     const capability = this.agents().find((entry) => entry.id === agent);
@@ -746,6 +794,11 @@ export class Fleet extends EventEmitter {
       WRITER_ACTIVE.has(session.status) && checkoutKey(session.cwd) === key);
     if (occupant) throw new Error(`workspace is busy with ${occupant.name || occupant.agent || "another agent"}`);
     const id = givenId ?? randomBytes(6).toString("hex");
+    // `handoff` names the task across agents. A resumed agent keeps the
+    // earlier context session; a fresh one gets its summary, then it ends.
+    const parked = handoff ? this.parked.get(handoff) : null;
+    const client = opts.context ?? null;
+    const resumes = Boolean(opts.resume);
     const s = new AgentSession({
       id,
       name: name?.trim() || nameFromPrompt(prompt) || `${basename(worktree?.repo ?? cwd) || "agent"}-${++this.counter}`,
@@ -762,8 +815,15 @@ export class Fleet extends EventEmitter {
       portBlocks: this.portBlocks,
       record: this.record,
       recordDir: this.recordDir,
+      context: client ? (resumes && parked ? parked : client) : null,
+      handoffFrom: client && parked && !resumes ? parked : null,
       log: this.log,
     });
+    if (parked) {
+      this.parked.delete(handoff);
+      if (!client) parked.end();
+    }
+    s.handoffKey = handoff;
     s.queue.push(...queue.map((q) => String(q).trim()).filter(Boolean));
     s.on("change", () => this.emit("change", s));
     s.on("event", (event) => this.emit("event", { ...event, id, name: s.name, agent: s.label }));
@@ -807,14 +867,31 @@ export class Fleet extends EventEmitter {
     const s = this.sessions.get(id);
     if (!s) return false;
     s.close();
+    this.releaseContext(s);
     this.portBlocks.release(s.ports);
     this.sessions.delete(id);
     this.emit("change");
     return true;
   }
 
+  /** A closed session's context: kept for the next agent on its task, or ended. */
+  releaseContext(s) {
+    if (!s.context) return;
+    const resolved = Boolean(s.merged) || s.verified?.verdict === "green";
+    // Closed before it booted: the earlier agent's context was never read.
+    if (s.handoffFrom) s.handoffFrom.end({ resolved: false });
+    if (!s.handoffKey) return void s.context.end({ resolved });
+    const before = this.parked.get(s.handoffKey);
+    if (before && before !== s.context) before.end({ resolved: before.resolved });
+    s.context.resolved = resolved;
+    this.parked.set(s.handoffKey, s.context);
+  }
+
   async closeAll() {
     for (const id of [...this.sessions.keys()]) this.close(id);
+    const parked = [...this.parked.values()];
+    this.parked.clear();
+    await Promise.all(parked.map((link) => link.end({ resolved: link.resolved })));
   }
 }
 

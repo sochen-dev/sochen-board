@@ -234,6 +234,8 @@ importers:
         specifier: ^7.0.0
         version: 7.3.8(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1)
 
+  packages/context: {}
+
   packages/engine:
     dependencies:
       '@sochen/store':

@@ -15,6 +15,11 @@ agent. Read them before your first change.
   on the store. Every state change and the side effects it implies are
   written in one transaction (the `outbox`); time comes from an injectable
   clock. Its README is the public schema of `.sochen/workflows/*.yaml`.
+- `packages/context` (`@sochen/context`): runs the local compaction
+  server as a child process (`127.0.0.1`, random port and token, SQLite
+  under the app's data folder) and fails open: every call resolves to
+  `{ available: false, reason }` when it cannot help, and never throws.
+  It never downloads the binary.
 - `apps/desktop` (`@sochen/desktop`): the Electron main process
   (`main/`), the preload bridge (`preload.cjs`) and the React pages
   (`renderer/`, built with Vite).
@@ -27,6 +32,7 @@ pnpm test                       # every package: node --test, no network, no key
 pnpm --filter engine test
 pnpm --filter store test
 pnpm --filter orchestrator test
+pnpm --filter context test
 pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
 pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source

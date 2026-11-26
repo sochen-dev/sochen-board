@@ -1,0 +1,93 @@
+/**
+ * The Needs-you queue: live tasks, workflow person steps and the store's
+ * needs_you view, in one order, each with what can be done about it.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { CODEX_NOTE, failingLines, leadsToMerge, needsQueue, taskItem } from "../main/needs.mjs";
+
+const live = (over = {}) => ({
+  id: "t1",
+  name: "Webhooks v2",
+  agent: "claude",
+  agentLabel: "Claude Code",
+  cwd: "/work/api",
+  status: "done",
+  queue: [],
+  evidence: { testsFailed: 0 },
+  attention: { tier: 1, reason: "turn ended", since: "2026-11-26T09:00:00Z" },
+  ...over,
+});
+
+test("a permission ask is answered in one click; merging is the risky one", () => {
+  const ask = taskItem(live({ status: "blocked", pendingPermission: { requestId: "r", toolCall: { title: "npm ci", kind: "execute" }, options: [{ optionId: "yes", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }] }, attention: { tier: 0, reason: "waiting for permission", since: "x" } }));
+  assert.equal(ask.kind, "permission");
+  assert.equal(ask.title, "Claude Code wants to run a command");
+  assert.equal(ask.command, "npm ci");
+  assert.deepEqual(ask.actions.map((a) => [a.id, a.option, Boolean(a.risky)]), [["approve", "yes", false], ["deny", "no", false]]);
+  const ready = taskItem(live({ worktree: { repo: "/work/api", branch: "b" }, verified: { verdict: "green", counts: { passed: 18, total: 18 } }, changes: { files: 2, added: 38, removed: 6 } }));
+  assert.equal(ready.kind, "ready");
+  assert.equal(ready.actions[0].id, "merge");
+  assert.equal(ready.actions[0].risky, true);
+  assert.deepEqual(ready.chips.map((c) => c.text), ["18/18 tests · checked by Sochen Board", "+38 −6 · 2 files"]);
+  assert.equal(taskItem(live({ attention: { tier: 2, reason: "working" } })), null);
+});
+
+test("a held step shows the failing tests and, for Codex, why it could not ask", () => {
+  const held = taskItem(live({
+    agent: "codex",
+    agentLabel: "Codex",
+    held: { reason: "tests red: 2 failed" },
+    queue: ["Document the signature check"],
+    verified: { verdict: "red", counts: { passed: 31, total: 33 }, outputTail: "✔ ok one\n✖ webhooks/retry › backs off after a 429\nnot ok 3 - rejects an old timestamp\n" },
+    attention: { tier: 0, reason: "next prompt held", since: "x" },
+  }));
+  assert.equal(held.kind, "held");
+  assert.equal(held.title, "Next step held: tests red");
+  assert.equal(held.note, CODEX_NOTE);
+  assert.deepEqual(held.failing, ["webhooks/retry › backs off after a 429", "rejects an old timestamp"]);
+  assert.deepEqual(held.queue, ["Document the signature check"]);
+  assert.deepEqual(held.actions.map((a) => a.id), ["sendNext", "dropNext"]);
+  assert.deepEqual(failingLines(""), []);
+});
+
+test("approving a workflow step that leads to a merge is risky; one that does not is not", () => {
+  const run = {
+    id: "run1",
+    workflow: "ship",
+    repo: "/work/web",
+    status: "running",
+    createdAt: "2026-11-26T08:00:00Z",
+    steps: [
+      { name: "review", kind: "agent", needs: [], status: "succeeded" },
+      { name: "approve", kind: "person", needs: ["review"], status: "waiting", attempt: { id: 7 } },
+      { name: "notify", kind: "agent", needs: ["approve"], status: "pending" },
+      { name: "merge", kind: "merge", needs: ["notify"], status: "pending" },
+      { name: "ask", kind: "person", needs: [], status: "waiting" },
+    ],
+    waiting: [{ step: "approve", ask: "Merge it?", answer: "approve" }, { step: "ask", ask: "Which name?", answer: "text" }],
+  };
+  assert.equal(leadsToMerge(run, "approve"), true);
+  assert.equal(leadsToMerge(run, "ask"), false);
+  const items = needsQueue({ runs: [run] });
+  assert.deepEqual(items.map((i) => [i.step, i.actions[0].id, Boolean(i.actions[0].risky)]), [["approve", "runApprove", true], ["ask", "runAnswer", false]]);
+  assert.equal(items[0].actions[0].label, "Approve and merge");
+  assert.equal(items[0].title, "Merge it?");
+});
+
+test("one queue: blocked first, then the longest waiting; stored rows only for tasks not running", () => {
+  const items = needsQueue({
+    sessions: [
+      live({ id: "a", attention: { tier: 1, reason: "turn ended", since: "2026-11-26T09:00:00Z" } }),
+      live({ id: "b", status: "error", error: "boom", attention: { tier: 0, reason: "boom", since: "2026-11-26T09:30:00Z" } }),
+    ],
+    stored: [
+      { id: "a", title: "dup", tier: 1, since: "2026-11-26T08:00:00Z" },
+      { id: "old", title: "Docs", agent: "Codex", project: "/work/docs", tier: 0, reason: "tests failing", since: "2026-11-26T08:00:00Z" },
+      { id: "run1", title: "a run", tier: 0, since: "2026-11-26T07:00:00Z" },
+    ],
+    runs: [{ id: "run1", status: "succeeded", steps: [], waiting: [] }],
+  });
+  assert.deepEqual(items.map((i) => i.key), ["stored:old", "task:b", "task:a"]);
+  assert.deepEqual(items[0].actions.map((a) => a.id), ["dismiss"]);
+});

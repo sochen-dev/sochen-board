@@ -1,0 +1,227 @@
+/**
+ * The "Needs you" queue: everything waiting on the person, from three
+ * places, in one order (blocked first, then whoever waited longest):
+ *
+ *   - live tasks (a permission, a question, a held step, red tests, a
+ *     stopped agent, work ready to read or merge);
+ *   - workflow steps that ask the person (the orchestrator's person steps);
+ *   - the store's needs_you view, for tasks that are no longer running
+ *     (after a restart, say), which can be opened or dismissed.
+ *
+ * Each item says what can be done and whether doing it is risky (it
+ * changes more than the agent's own worktree), in which case the main
+ * process asks for a passkey before it runs.
+ */
+
+const allowOf = (p) => p?.options?.find((o) => /allow/i.test(o.kind ?? o.optionId))?.optionId ?? "allow_once";
+const rejectOf = (p) => p?.options?.find((o) => /reject/i.test(o.kind ?? o.optionId))?.optionId ?? "reject_once";
+const base = (path) => String(path ?? "").split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+
+export const CODEX_NOTE =
+  "Codex runs headless in its own sandbox, so it can't stop to ask you mid-run. Sochen Board runs your tests after each turn instead, and holds the next step when they fail.";
+
+/** The failing test lines Sochen Board's own run printed, at most `max`. */
+export function failingLines(output, max = 6) {
+  const lines = String(output ?? "").split(/\r?\n/);
+  const hits = lines.filter((l) => /^\s*(not ok\b|✖|×|✕|FAIL\b|FAILED\b|failed:)/i.test(l) || /^\s*-\s+.*\(\d+ms\)$/.test(l));
+  return [...new Set(hits.map((l) => l.trim().replace(/^(not ok \d+ - |✖ |× |✕ )/, "")))].filter(Boolean).slice(0, max);
+}
+
+function chipsOf(s) {
+  const chips = [];
+  const v = s.verified;
+  if (v?.verdict === "green") chips.push({ text: `${v.counts ? `${v.counts.passed}/${v.counts.total} tests` : "tests green"} · checked by Sochen Board`, tone: "pass" });
+  if (v?.verdict === "red") chips.push({ text: `${v.counts ? `${v.counts.passed}/${v.counts.total} tests` : "tests red"} · checked by Sochen Board`, tone: "failed" });
+  if (v && v.verdict === "unknown") chips.push({ text: `tests unclear: ${v.reason}`, tone: "plain" });
+  if (s.changes?.files) chips.push({ text: `+${s.changes.added} −${s.changes.removed} · ${s.changes.files} file${s.changes.files === 1 ? "" : "s"}`, tone: "plain" });
+  if (s.queue?.length) chips.push({ text: `${s.queue.length} queued`, tone: "plain" });
+  return chips;
+}
+
+/** One live task as a queue item, or null when it does not wait on the person. */
+export function taskItem(s) {
+  if (s.attention.tier > 1) return null;
+  const meta = `${s.agentLabel} · ${base(s.worktree?.repo ?? s.cwd)}${s.external ? " · from your terminal" : ""}`;
+  const item = {
+    key: `task:${s.id}`,
+    source: "task",
+    id: s.id,
+    name: s.name,
+    tier: s.attention.tier,
+    since: s.attention.since,
+    meta,
+    agent: s.agent,
+    project: s.worktree?.repo ?? s.cwd,
+    chips: chipsOf(s),
+    detail: null,
+    actions: [],
+    reply: true,
+    note: null,
+    failing: [],
+    queue: s.queue ?? [],
+  };
+  const p = s.pendingPermission;
+  if (s.status === "blocked" && p?.answer === "text") {
+    return { ...item, kind: "question", title: `${s.name}: ${s.agentLabel} asks`, detail: p.toolCall?.title ?? "A question for you", state: "asks", reply: false, actions: [{ id: "answer", label: "Send", primary: true, needsText: true }] };
+  }
+  if (s.status === "blocked" && p) {
+    const verb = p.toolCall?.kind === "execute" ? "run a command" : p.toolCall?.kind === "edit" ? "edit a file" : p.toolCall?.kind === "fetch" ? "fetch from the web" : "use a tool";
+    return {
+      ...item,
+      kind: "permission",
+      title: `${s.agentLabel} wants to ${verb}`,
+      command: p.toolCall?.title ?? "Permission requested",
+      detail: `In ${s.worktree ? `its own worktree, on ${s.worktree.branch}` : base(s.cwd)}.${s.worktree ? " Your checkout is not touched." : ""}`,
+      state: "asks",
+      reply: false,
+      actions: [
+        { id: "approve", label: "Allow once", primary: true, option: allowOf(p) },
+        { id: "deny", label: "Deny", option: rejectOf(p) },
+      ],
+    };
+  }
+  if (s.status === "error" || s.status === "exited") {
+    return { ...item, kind: "stopped", title: `${s.name} stopped`, detail: s.error ?? "The agent exited.", state: "stopped", reply: false, actions: [{ id: "close", label: "Close task" }] };
+  }
+  const codex = s.agent === "codex" ? CODEX_NOTE : null;
+  if (s.held) {
+    return {
+      ...item,
+      kind: "held",
+      title: `Next step held: ${s.verified?.verdict === "red" ? "tests red" : s.held.reason}`,
+      detail: s.held.reason,
+      state: "held",
+      note: codex,
+      failing: failingLines(s.verified?.outputTail),
+      actions: [
+        { id: "sendNext", label: "Send anyway", primary: true },
+        { id: "dropNext", label: "Drop it" },
+      ],
+    };
+  }
+  if (s.verified?.verdict === "red" || s.evidence?.testsFailed > 0 || s.stopReason === "error") {
+    return {
+      ...item,
+      kind: "red",
+      title: s.stopReason === "error" ? `${s.name}: the turn ended with an error` : `${s.name}: tests red`,
+      detail: s.attention.reason,
+      state: "red",
+      note: codex,
+      failing: failingLines(s.verified?.outputTail),
+      actions: [{ id: "seen", label: "Mark read" }],
+    };
+  }
+  if (s.worktree && s.verified?.verdict === "green") {
+    return {
+      ...item,
+      kind: "ready",
+      title: `${s.name} is ready to merge`,
+      detail: s.lastReply,
+      state: "ready",
+      actions: [
+        { id: "merge", label: "Merge as one commit", primary: true, risky: true },
+        { id: "seen", label: "Not yet" },
+      ],
+    };
+  }
+  return {
+    ...item,
+    kind: "review",
+    title: `${s.name} finished`,
+    detail: s.lastReply,
+    state: s.attention.tier === 0 ? "needs" : "review",
+    actions: [{ id: "seen", label: "Mark read", primary: true }],
+  };
+}
+
+/** The question's first sentence, short enough for a heading. */
+const firstLine = (text) => {
+  const line = String(text ?? "").split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
+  const sentence = line.split(/(?<=[.?!])\s/)[0];
+  return sentence.length > 90 ? `${sentence.slice(0, 89).replace(/\s+\S*$/, "")}…` : sentence;
+};
+
+/** Whether approving `stepName` lets a merge step run (directly or further down). */
+export function leadsToMerge(run, stepName) {
+  const byName = new Map(run.steps.map((s) => [s.name, s]));
+  const after = (name) => run.steps.filter((s) => (s.needs ?? []).includes(name));
+  const seen = new Set();
+  const stack = after(stepName);
+  while (stack.length) {
+    const s = stack.pop();
+    if (seen.has(s.name)) continue;
+    seen.add(s.name);
+    if (s.kind === "merge" && byName.get(s.name)?.status === "pending") return true;
+    stack.push(...after(s.name));
+  }
+  return false;
+}
+
+/** The workflow steps that ask the person, as queue items. */
+export function runItems(run) {
+  return run.waiting.map((w) => {
+    const step = run.steps.find((s) => s.name === w.step);
+    const risky = leadsToMerge(run, w.step);
+    return {
+      key: `run:${run.id}:${w.step}`,
+      source: "run",
+      id: run.id,
+      name: run.workflow ?? "workflow",
+      step: w.step,
+      attempt: step?.attempt?.id ?? 0,
+      tier: 0,
+      since: run.startedAt ?? run.createdAt,
+      kind: "person",
+      title: firstLine(w.ask) || `${run.workflow ?? "A workflow"} asks you`,
+      meta: `Workflow · ${base(run.repo)}`,
+      project: run.repo,
+      detail: w.ask,
+      state: "asks",
+      chips: risky ? [{ text: "then it merges", tone: "plain" }] : [],
+      reply: false,
+      note: null,
+      failing: [],
+      queue: [],
+      actions:
+        w.answer === "text"
+          ? [{ id: "runAnswer", label: "Send", primary: true, needsText: true }, { id: "runReject", label: "Reject" }]
+          : [{ id: "runApprove", label: risky ? "Approve and merge" : "Approve", primary: true, risky }, { id: "runReject", label: "Reject" }],
+    };
+  });
+}
+
+/** A task that waits on the person in the store, but is no longer running. */
+export function storedItem(row) {
+  return {
+    key: `stored:${row.id}`,
+    source: "stored",
+    id: row.id,
+    name: row.title,
+    tier: row.tier,
+    since: row.since,
+    kind: "stored",
+    title: row.title,
+    meta: `${row.agent ?? "Agent"} · ${base(row.project)} · not running now`,
+    project: row.project,
+    detail: row.reason,
+    state: row.tier === 0 ? "needs" : "review",
+    chips: [],
+    reply: false,
+    note: "This task ended when Sochen Board last closed. Its thread and diff are kept; start a new task to carry on.",
+    failing: [],
+    queue: [],
+    actions: [{ id: "dismiss", label: "Dismiss", primary: true }],
+  };
+}
+
+/** Everything that waits on the person, in order. */
+export function needsQueue({ sessions = [], runs = [], stored = [] }) {
+  const live = new Set(sessions.map((s) => s.id));
+  const items = [
+    ...sessions.map(taskItem).filter(Boolean),
+    ...runs.filter((r) => r.status === "running" || r.status === "queued").flatMap(runItems),
+    // A run's id is in the store too (its steps append events under it).
+    ...stored.filter((r) => !live.has(r.id) && !runs.some((run) => run.id === r.id)).map(storedItem),
+  ];
+  return items.sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
+}

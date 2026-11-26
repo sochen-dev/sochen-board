@@ -1287,6 +1287,8 @@ export class Orchestrator extends EventEmitter {
         name: s.name,
         kind: s.kind,
         parent: s.parent,
+        needs: s.needs,
+        attempts: this.sql("SELECT count(*) AS n FROM attempts WHERE step_id = ?").get(s.id).n,
         status: s.status,
         reason: s.reason,
         strikes: s.strikes,

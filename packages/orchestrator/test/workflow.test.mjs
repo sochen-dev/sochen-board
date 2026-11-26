@@ -47,6 +47,10 @@ test("the example workflow, end to end: implement, gate, review, approve, merge"
   assert.deepEqual(run.steps.map((s) => [s.name, s.status]), [
     ["implement", "succeeded"], ["test", "succeeded"], ["review", "succeeded"], ["approve", "waiting"], ["merge", "pending"],
   ]);
+  assert.deepEqual(run.steps.map((s) => [s.name, s.needs]), [
+    ["implement", []], ["test", ["implement"]], ["review", ["test"]], ["approve", ["review"]], ["merge", ["approve"]],
+  ], "each step names the steps it waits on, for drawing the graph");
+  assert.deepEqual(run.steps.map((s) => s.attempts), [1, 1, 1, 1, 0]);
   assert.equal(byName.test.output.verdict, "green", "the repo's own tests, run by Sochen Board");
   assert.equal(byName.test.output.command, "npm test");
   assert.equal(byName.review.output.reply, "All green.");

@@ -83,6 +83,10 @@ export type RunView = {
     name: string;
     kind: Step["kind"];
     parent: string | null;
+    /** The steps this one waits on: the edges of the run's graph. */
+    needs: string[];
+    /** How many times the step has been tried, retries and resumes included. */
+    attempts: number;
     status: StepStatus;
     reason: string | null;
     strikes: number;

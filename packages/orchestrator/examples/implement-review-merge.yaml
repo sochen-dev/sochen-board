@@ -1,0 +1,52 @@
+# Implement a change, test it, have a second agent review it, and merge it
+# once you approve. Copy this file into your repo's .sochen/workflows/.
+name: implement-review-merge
+description: One agent implements, the repo's tests gate it, a second agent reviews, you approve, it merges.
+
+inputs:
+  task:
+    description: What to build or fix, as you would tell an agent.
+
+budget:
+  time: 4h        # the whole run, from start to merge
+  attempts: 12    # tries across all steps, retries included
+
+defaults:
+  agent: claude
+  permission: edits
+  silence: 10m    # nudge an agent this quiet, then retry it from its last checkpoint
+
+steps:
+  - id: implement
+    prompt: |
+      {{inputs.task}}
+
+      Work in this worktree. Add or update tests for what you change.
+
+  - id: test
+    needs: [implement]
+    gate:
+      fix: implement    # on red, implement gets the failures and tries again (3 strikes)
+
+  - id: review
+    needs: [test]
+    agent: codex
+    permission: read-only
+    prompt: |
+      Review the changes in this worktree (git status, git diff HEAD) against this task:
+
+      {{inputs.task}}
+
+      List real problems only: bugs, missing tests, unclear names. Change nothing.
+
+  - id: approve
+    needs: [review]
+    person:
+      ask: |
+        Merge "{{inputs.task}}"? The tests are green. The review said:
+
+        {{steps.review.reply}}
+
+  - id: merge
+    needs: [approve]
+    merge: {}

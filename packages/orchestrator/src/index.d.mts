@@ -1,0 +1,189 @@
+import type { EventEmitter } from "node:events";
+import type { Store } from "@sochen/store";
+
+export type Clock = {
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(timer: unknown): void;
+};
+
+export declare const systemClock: Clock;
+
+export declare class ManualClock implements Clock {
+  constructor(start?: number);
+  now(): number;
+  setTimeout(fn: () => void, ms: number): number;
+  clearTimeout(id: number): void;
+  /** Move time forward, firing every timer that falls due, earliest first. */
+  advance(ms: number): void;
+}
+
+// ── Definitions ────────────────────────────────────────────────────────
+
+export type Permission = "read-only" | "ask" | "edits";
+
+type StepBase = { id: string; needs: string[] };
+type AgentFields = { agent: string; permission: Permission; silenceMs: number | null };
+
+export type Step =
+  | (StepBase & AgentFields & { kind: "agent"; prompt: string })
+  | (StepBase & { kind: "gate"; command: string | null; timeoutMs: number | null; fix: string | null })
+  | (StepBase & { kind: "person"; ask: string; answer: "approve" | "text" })
+  | (StepBase & AgentFields & { kind: "fanout"; each: string[]; prompt: string; require: "all" | "any" })
+  | (StepBase & { kind: "join"; from: string })
+  | (StepBase & { kind: "merge"; message: string | null })
+  | (StepBase & { kind: "wait"; forMs?: number; until?: string; days?: string[] });
+
+export type Workflow = {
+  name: string;
+  description: string | null;
+  inputs: Record<string, { description: string | null; required: boolean; default: string | null }>;
+  budget: { timeMs: number; attempts: number };
+  steps: Step[];
+};
+
+/** One problem in a definition, at the line and column to fix. */
+export type DefinitionError = { file: string | null; line: number; col: number; message: string };
+
+export declare const WORKFLOW_DIR: string;
+export declare function parseWorkflow(source: string, options?: { file?: string | null; agents?: Record<string, string> }): { workflow: Workflow | null; errors: DefinitionError[] };
+export declare function loadWorkflows(repo: string, options?: { agents?: Record<string, string> }): Promise<{ workflows: { file: string; workflow: Workflow }[]; errors: DefinitionError[] }>;
+export declare function formatError(error: DefinitionError): string;
+export declare function parseDuration(text: string): number | null;
+export declare function digestOf(workflow: Workflow): string;
+export declare function knownAgents(): Record<string, string>;
+export declare class WorkflowError extends Error {
+  constructor(errors: DefinitionError[]);
+  errors: DefinitionError[];
+}
+
+// ── Runs ───────────────────────────────────────────────────────────────
+
+export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
+export type StepStatus = "pending" | "running" | "waiting" | "succeeded" | "failed" | "canceled";
+export type AttemptStatus = "pending" | "running" | "unknown" | "waiting_person" | "succeeded" | "failed" | "canceled";
+
+export type RunView = {
+  id: string;
+  workflow: string | null;
+  version: number | null;
+  repo: string;
+  inputs: Record<string, string>;
+  status: RunStatus;
+  reason: string | null;
+  worktree: string | null;
+  branch: string | null;
+  attemptsUsed: number;
+  maxAttempts: number;
+  deadlineAt: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  steps: {
+    name: string;
+    kind: Step["kind"];
+    parent: string | null;
+    status: StepStatus;
+    reason: string | null;
+    strikes: number;
+    attempt: { id: number; generation: number; status: AttemptStatus; cause: "start" | "retry" | "resume" | "fix"; reason: string | null } | null;
+    ask?: string;
+    answer?: "approve" | "text";
+    wakeAt?: string;
+    output: Record<string, unknown> | null;
+  }[];
+  /** Person steps waiting on an answer. */
+  waiting: { step: string; ask: string; answer: "approve" | "text" }[];
+};
+
+export type AgentHooks = {
+  event(): void;
+  session(id: string): void;
+  blocked(on: boolean, detail: { title: string | null } | null): void;
+  turn(result: { stopReason: string; reply: string | null; error: string | null }): void;
+  exit(message: string): void;
+};
+
+export type Runner = {
+  start(
+    spec: { key: string; name: string; agent: string; cwd: string; prompt: string; permission: Permission; resume: string | null },
+    hooks: AgentHooks,
+  ): { nudge(text: string): void; stop(): void };
+};
+
+export declare class FleetRunner implements Runner {
+  constructor(fleet: unknown);
+  /** Whether a fleet session is one this runner started for a workflow step. */
+  owns(sessionId: string): boolean;
+  start(spec: Parameters<Runner["start"]>[0], hooks: AgentHooks): ReturnType<Runner["start"]>;
+}
+
+export type OrchestratorOptions = {
+  store: Store;
+  runner?: Runner | null;
+  clock?: Clock;
+  /** The test gate's runner; the engine's verifyRepo by default. */
+  verify?: (cwd: string, options: { command: string; timeoutMs?: number }) => Promise<Record<string, unknown> | null>;
+  agents?: Record<string, string>;
+  accountOf?: (agent: string) => string;
+  limits?: { agents?: Record<string, number>; accounts?: Record<string, number> };
+  /** Quiet this long, an agent is nudged; this long again, it is retried. Default 10 min. */
+  silenceMs?: number;
+  /** After a restart: at most `max` runs waking at once, `staggerMs` apart. Default 2 and 5 s. */
+  wake?: { max?: number; staggerMs?: number };
+  backoff?: { baseMs?: number; capMs?: number; tries?: number };
+  leaseMs?: number;
+  strikes?: number;
+  tickMs?: number;
+  /** Where run worktrees go; the engine's worktree root by default. */
+  worktrees?: string | null;
+  /** False holds new and resumed runs, such as while on battery. */
+  canStart?: () => boolean;
+  faults?: { afterPerform?: (row: object, result: object) => unknown };
+  log?: (line: string) => void;
+};
+
+export declare const RESUME_PROMPT: string;
+export declare const NUDGE_PROMPT: string;
+export declare function nextTimeOfDay(from: number, until: string, days?: string[]): number;
+export declare class PermanentError extends Error {
+  permanent: true;
+}
+
+export declare class Orchestrator extends EventEmitter {
+  constructor(options: OrchestratorOptions);
+  /** Recover what the last session left running, then start ticking. */
+  start(): this;
+  /** `quitting`: the person quit the app; what was running is not held against its steps. */
+  stop(options?: { quitting?: boolean }): void;
+  kick(): void;
+  tick(): void;
+  idle(options?: { timeoutMs?: number }): Promise<void>;
+  recover(): number;
+  register(workflow: Workflow, options?: { source?: string | null }): { id: number; name: string; version: number; added: boolean };
+  loadRepo(repo: string): Promise<{
+    workflows: { id: number; name: string; version: number; added: boolean; description: string | null; inputs: Workflow["inputs"]; file: string }[];
+    errors: DefinitionError[];
+  }>;
+  startRun(request: { workflow: string | number; repo: string; inputs?: Record<string, string>; requestId?: string | null }): string;
+  answer(request: { runId: string; step: string; approve?: boolean; text?: string | null; requestId?: string | null }): { message: number; duplicate?: true };
+  cancel(runId: string, options?: { requestId?: string | null }): { message: number; duplicate?: true };
+  retry(runId: string, options?: { requestId?: string | null }): { message: number; duplicate?: true };
+  nudge(runId: string, step: string, options?: { requestId?: string | null }): { message: number; duplicate?: true };
+  rollback(runId: string, step: string, options?: { seq?: number | null }): Promise<{ restored: Checkpoint; saved: { seq: number; ref: string; commit: string; tree: string } }>;
+  checkpoints(runId: string, step?: string | null): Checkpoint[];
+  list(options?: { limit?: number }): RunView[];
+  get(runId: string): RunView | null;
+  /** Runs with work under way: worth keeping the machine awake for. */
+  busyRuns(): number;
+}
+
+export type Checkpoint = { step: string; seq: number; label: string; ref: string; commit: string; tree: string; createdAt: string };
+
+// ── Git ────────────────────────────────────────────────────────────────
+
+export declare const CHECKPOINT_PREFIX: string;
+export declare function checkpointRef(run: string, step: string, seq: number): string;
+export declare function treeOf(cwd: string): Promise<string>;
+export declare function saveCheckpoint(cwd: string, ref: string, options?: { message?: string }): Promise<{ ref: string; commit: string; tree: string }>;
+export declare function restoreCheckpoint(cwd: string, commit: string): Promise<{ tree: string }>;

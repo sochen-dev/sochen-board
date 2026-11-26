@@ -1,0 +1,376 @@
+/**
+ * The step kinds: a person's approval or answer, fan-out and join, the
+ * test gate with its tree-hash cache and its fix loop, and waits.
+ */
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { git } from "@sochen/engine/worktree.mjs";
+import { nextTimeOfDay } from "../src/orchestrator.mjs";
+import { ScriptedRunner, attempts, cleanupAll, kinds, reopen, settle, setup, stepRow, tempRepo, workflow } from "./helpers.mjs";
+
+after(cleanupAll);
+
+const MIN = 60_000;
+const GREEN = { verdict: "green", reason: "1/1 passed", counts: { total: 1, passed: 1, failed: 0 }, outputTail: "ok" };
+
+// ── Person ─────────────────────────────────────────────────────────────
+
+const ASK = workflow(`name: ask
+steps:
+  - id: build
+    prompt: build it
+  - id: approve
+    needs: [build]
+    person: "Ship it? The agent said: {{steps.build.reply}}"
+  - id: after
+    needs: [approve]
+    prompt: "go on"
+`);
+
+async function waitingForPerson() {
+  const repo = await tempRepo();
+  const ctx = await setup();
+  ctx.orch.register(ASK);
+  ctx.orch.start();
+  const id = ctx.orch.startRun({ workflow: "ask", repo });
+  await settle(ctx.orch, () => ctx.runner.starts.length === 1);
+  ctx.runner.finish(ctx.runner.starts[0], { reply: "all done, tests pass" });
+  await settle(ctx.orch, () => ctx.orch.get(id).waiting.length === 1);
+  return { ...ctx, id };
+}
+
+test("a person step waits in the store's needs-you list until approved, then the run goes on", async () => {
+  const { orch, store, runner, id } = await waitingForPerson();
+  assert.deepEqual(orch.get(id).waiting, [{ step: "approve", ask: "Ship it? The agent said: all done, tests pass", answer: "approve" }]);
+  const needs = store.needsYou().find((n) => n.id === id);
+  assert.deepEqual([needs.tier, needs.reason, needs.title], [0, "approve: Ship it? The agent said: all done, tests pass", `ask · ${needs.project.split(/[\\/]/).pop()}`]);
+  assert.equal(attempts(store, id)[1].status, "waiting_person");
+
+  orch.answer({ runId: id, step: "approve" });
+  await settle(orch, () => runner.starts.length === 2);
+  assert.equal(store.needsYou().some((n) => n.id === id), false);
+  assert.deepEqual(JSON.parse(stepRow(store, id, "approve").output), { answer: "approved", approved: true });
+});
+
+test("rejecting a person step stops the run, and says so where the person looks", async () => {
+  const { orch, store, id } = await waitingForPerson();
+  orch.answer({ runId: id, step: "approve", approve: false, text: "not like this" });
+  await settle(orch, () => orch.run(id).status === "failed");
+  assert.equal(orch.run(id).reason, "approve: rejected: not like this");
+  assert.equal(stepRow(store, id, "after").status, "canceled");
+  assert.match(store.needsYou().find((n) => n.id === id).reason, /^workflow stopped: approve: rejected/);
+});
+
+test("a question that wants words is not settled by a bare approval", async () => {
+  const repo = await tempRepo();
+  const { orch, store, runner } = await setup();
+  orch.register(workflow(`name: words
+steps:
+  - id: which
+    person: { ask: "Which database?", answer: text }
+  - id: build
+    needs: [which]
+    prompt: "use {{steps.which.answer}}"
+`));
+  orch.start();
+  const id = orch.startRun({ workflow: "words", repo });
+  await settle(orch, () => orch.get(id).waiting.length === 1);
+  orch.answer({ runId: id, step: "which" });
+  await orch.idle();
+  assert.equal(orch.get(id).waiting.length, 1);
+  assert.ok(kinds(store, id).includes("mail.ignored"));
+  orch.answer({ runId: id, step: "which", text: "SQLite" });
+  await settle(orch, () => runner.starts.length === 1);
+  assert.equal(runner.starts[0].spec.prompt, "use SQLite");
+});
+
+// ── Fan-out and join ───────────────────────────────────────────────────
+
+const writeItem = (e) => {
+  const item = /write the (\w+) part/.exec(e.spec.prompt)?.[1] ?? "base";
+  writeFileSync(join(e.spec.cwd, `${item}.txt`), `${item}\n`);
+};
+
+test("a fan-out runs 3 children at once, each in its own worktree, and the join brings their work together", async () => {
+  const repo = await tempRepo();
+  const runner = new ScriptedRunner({ onStart: writeItem });
+  const { orch, store } = await setup({ runner, limits: { agents: { default: 3 } } });
+  orch.register(workflow(`name: spread
+steps:
+  - id: base
+    prompt: lay the groundwork
+  - id: try
+    needs: [base]
+    fanout:
+      each: [alpha, beta, gamma]
+      prompt: "write the {{item}} part"
+  - id: gather
+    join: try
+`));
+  orch.start();
+  const id = orch.startRun({ workflow: "spread", repo });
+  await settle(orch, () => runner.starts.length === 1);
+  runner.finish(runner.starts[0]);
+  await settle(orch, () => runner.starts.length === 4);
+
+  const children = runner.starts.slice(1);
+  const runPath = orch.run(id).worktree.path;
+  const cwds = children.map((c) => c.spec.cwd);
+  assert.equal(new Set(cwds).size, 3, "three worktrees");
+  assert.ok(!cwds.includes(runPath));
+  for (const cwd of cwds) assert.ok(existsSync(join(cwd, "base.txt")), "each child starts from the work so far");
+  assert.deepEqual(children.map((c) => c.spec.prompt).sort(), ["write the alpha part", "write the beta part", "write the gamma part"]);
+  assert.deepEqual(store.db.prepare("SELECT name, parent FROM steps WHERE run_id = ? AND parent IS NOT NULL ORDER BY ord").all(id).map((r) => [r.name, r.parent]), [
+    ["try.1", "try"], ["try.2", "try"], ["try.3", "try"],
+  ]);
+  assert.equal(stepRow(store, id, "gather").status, "pending", "the join waits for every child");
+
+  for (const child of children) runner.finish(child, { reply: `${child.spec.prompt}: done` });
+  await settle(orch, () => orch.run(id).status === "succeeded");
+  for (const name of ["base", "alpha", "beta", "gamma"]) assert.equal(readFileSync(join(runPath, `${name}.txt`), "utf8"), `${name}\n`);
+  for (const cwd of cwds) assert.equal(existsSync(cwd), false, "a joined child's worktree is removed");
+  const gathered = JSON.parse(stepRow(store, id, "gather").output);
+  assert.deepEqual(gathered.merged, ["try.1", "try.2", "try.3"]);
+  assert.equal(gathered.replies.length, 3);
+  assert.equal(JSON.parse(stepRow(store, id, "try").output).replies.length, 3);
+});
+
+test("with require: any, a fan-out succeeds on the children that did, and the join takes only theirs", async () => {
+  const repo = await tempRepo();
+  const runner = new ScriptedRunner({ onStart: writeItem });
+  const { orch, store } = await setup({ runner, limits: { agents: { default: 3 } } });
+  orch.register(workflow(`name: some
+steps:
+  - id: try
+    fanout:
+      each: [left, right]
+      prompt: "write the {{item}} part"
+      require: any
+  - id: gather
+    join: try
+`));
+  orch.start();
+  const id = orch.startRun({ workflow: "some", repo });
+  await settle(orch, () => runner.starts.length === 2);
+  const [left, right] = [...runner.starts].sort((x, y) => x.spec.prompt.localeCompare(y.spec.prompt));
+  left.hooks.turn({ stopReason: "cancelled" });
+  runner.finish(right);
+  await settle(orch, () => orch.run(id).status === "succeeded");
+  const runPath = orch.run(id).worktree.path;
+  assert.ok(existsSync(join(runPath, "right.txt")));
+  assert.equal(existsSync(join(runPath, "left.txt")), false);
+  assert.deepEqual(JSON.parse(stepRow(store, id, "gather").output).merged, ["try.2"]);
+});
+
+// ── The gate ───────────────────────────────────────────────────────────
+
+const GATED = workflow(`name: gated
+steps:
+  - id: build
+    prompt: build it
+  - id: test
+    needs: [build]
+    gate: {}
+`);
+
+test("the gate keys results on the tree hash: the same tree is never tested twice", async () => {
+  const repo = await tempRepo();
+  let content = "one\n";
+  let verdict = GREEN;
+  const calls = [];
+  const runner = new ScriptedRunner({ onStart: (e) => writeFileSync(join(e.spec.cwd, "work.txt"), content) });
+  const verify = async (cwd, options) => (calls.push({ cwd, options }), verdict);
+  const { orch, store } = await setup({ runner, verify });
+  orch.register(GATED);
+  orch.start();
+  const go = async () => {
+    const id = orch.startRun({ workflow: "gated", repo });
+    await settle(orch, () => runner.starts.some((s) => s.spec.key.startsWith(id)));
+    runner.finish(runner.starts.find((s) => s.spec.key.startsWith(id)));
+    await settle(orch, () => ["succeeded", "failed"].includes(orch.run(id).status));
+    return { id, gate: JSON.parse(stepRow(store, id, "test").output) };
+  };
+
+  const first = await go();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].options, { command: "npm test" });
+  assert.equal(first.gate.cached, false);
+  assert.match(first.gate.tree, /^[0-9a-f]{40}$/);
+
+  // A second run that ends on exactly the same files: the result is reused.
+  const second = await go();
+  assert.equal(calls.length, 1, "not tested again");
+  assert.deepEqual([second.gate.cached, second.gate.tree, second.gate.verdict], [true, first.gate.tree, "green"]);
+
+  // Different files are a different tree.
+  content = "two\n";
+  verdict = { verdict: "red", reason: "1 of 1 failed", counts: { total: 1, passed: 0, failed: 1 }, outputTail: "not ok 1" };
+  const third = await go();
+  assert.equal(calls.length, 2);
+  assert.equal(orch.run(third.id).status, "failed");
+  assert.match(orch.run(third.id).reason, /^test: tests red: 1 of 1 failed/);
+  // Red is an answer too, and stands for that tree.
+  verdict = GREEN;
+  const fourth = await go();
+  assert.equal(calls.length, 2);
+  assert.deepEqual([fourth.gate.verdict, fourth.gate.cached], ["red", true]);
+
+  assert.deepEqual(store.db.prepare("SELECT verdict, suite FROM gate_results ORDER BY created_at").all().map((r) => [r.verdict, r.suite]), [
+    ["green", "test:npm test"],
+    ["red", "test:npm test"],
+  ]);
+});
+
+test("an unclear result is not an answer: the same tree is tested again", async () => {
+  const repo = await tempRepo();
+  let calls = 0;
+  const runner = new ScriptedRunner();
+  const { orch } = await setup({ runner, verify: async () => (calls++, { verdict: "unknown", reason: "no result after 10 min" }) });
+  orch.register(GATED);
+  orch.start();
+  for (const n of [1, 2]) {
+    const id = orch.startRun({ workflow: "gated", repo });
+    await settle(orch, () => runner.starts.length === n);
+    runner.finish(runner.starts[n - 1]);
+    await settle(orch, () => orch.run(id).status === "failed");
+    assert.match(orch.run(id).reason, /tests unknown: no result after 10 min/, "unclear is never green");
+  }
+  assert.equal(calls, 2);
+});
+
+test("a red gate with a fix step sends the failure back to it, continuing its conversation", async () => {
+  const repo = await tempRepo();
+  let n = 0;
+  const runner = new ScriptedRunner({ onStart: (e) => writeFileSync(join(e.spec.cwd, "impl.txt"), `version ${++n}\n`) });
+  const verdicts = [
+    { verdict: "red", reason: "1 of 3 failed", outputTail: "not ok 2 - adds negative numbers" },
+    GREEN,
+  ];
+  const { orch, store } = await setup({ runner, verify: async () => verdicts.shift() });
+  orch.register(workflow(`name: fixing
+steps:
+  - id: build
+    prompt: add numbers
+  - id: lint
+    needs: [build]
+    prompt: tidy up
+  - id: test
+    needs: [lint]
+    gate: { fix: build }
+`));
+  orch.start();
+  const id = orch.startRun({ workflow: "fixing", repo });
+  await settle(orch, () => runner.starts.length === 1);
+  runner.starts[0].hooks.session("sess-build");
+  runner.finish(runner.starts[0]);
+  await settle(orch, () => runner.starts.length === 2);
+  runner.finish(runner.starts[1]);
+  await settle(orch, () => runner.starts.length === 3);
+
+  const fix = runner.starts[2];
+  assert.equal(fix.spec.resume, "sess-build");
+  assert.match(fix.spec.prompt, /^The repo's own tests are failing after your change \(1 of 3 failed\)/);
+  assert.match(fix.spec.prompt, /not ok 2 - adds negative numbers/);
+  assert.match(fix.spec.prompt, /The task was:\nadd numbers$/);
+  assert.equal(stepRow(store, id, "lint").status, "pending", "steps between the fix and the gate run again");
+  assert.equal(stepRow(store, id, "test").strikes, 1);
+
+  runner.finish(fix);
+  await settle(orch, () => runner.starts.length === 4); // lint again
+  runner.finish(runner.starts[3]);
+  await settle(orch, () => orch.run(id).status === "succeeded");
+  assert.deepEqual(attempts(store, id).filter((a) => a.step === "build").map((a) => a.cause), ["start", "fix"]);
+});
+
+// ── Waits ──────────────────────────────────────────────────────────────
+
+test("a wait holds its step until the time comes, and a restart neither moves the time nor counts a strike", async () => {
+  const repo = await tempRepo();
+  const ctx = await setup();
+  ctx.orch.register(workflow(`name: later
+steps:
+  - id: nap
+    wait: { for: 30m }
+  - id: build
+    needs: [nap]
+    prompt: build
+`));
+  ctx.orch.start();
+  const id = ctx.orch.startRun({ workflow: "later", repo });
+  await settle(ctx.orch, () => stepRow(ctx.store, id, "nap").status === "waiting");
+  const wakeAt = stepRow(ctx.store, id, "nap").wake_at;
+  ctx.clock.advance(20 * MIN);
+  ctx.orch.stop();
+
+  const next = reopen(ctx);
+  next.orch.start();
+  await next.orch.idle();
+  const nap = stepRow(next.store, id, "nap");
+  assert.deepEqual([nap.status, nap.wake_at, nap.strikes], ["waiting", wakeAt, 0]);
+  ctx.clock.advance(10 * MIN - 1);
+  await next.orch.idle();
+  assert.equal(next.runner.starts.length, 0);
+  ctx.clock.advance(1);
+  await settle(next.orch, () => next.runner.starts.length === 1);
+});
+
+test("until a time of day: the next one on an allowed day, in local time", () => {
+  const at = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime();
+  const friday = at(2026, 11, 27, 22, 0); // a Friday evening
+  assert.equal(nextTimeOfDay(friday, "02:30"), at(2026, 11, 28, 2, 30));
+  assert.equal(nextTimeOfDay(friday, "23:15"), at(2026, 11, 27, 23, 15));
+  assert.equal(nextTimeOfDay(friday, "02:30", ["mon", "tue", "wed", "thu", "fri"]), at(2026, 11, 30, 2, 30), "the weekend is skipped");
+});
+
+test("git notes nothing on the person's branch while a run works", async () => {
+  const repo = await tempRepo();
+  const before = await git(repo, ["log", "--oneline"]);
+  const runner = new ScriptedRunner({ onStart: (e) => writeFileSync(join(e.spec.cwd, "x.txt"), "x\n") });
+  const { orch } = await setup({ runner, verify: async () => GREEN });
+  orch.register(GATED);
+  orch.start();
+  const id = orch.startRun({ workflow: "gated", repo });
+  await settle(orch, () => runner.starts.length === 1);
+  runner.finish(runner.starts[0]);
+  await settle(orch, () => orch.run(id).status === "succeeded");
+  assert.equal(await git(repo, ["log", "--oneline"]), before);
+  assert.equal(await git(repo, ["status", "--porcelain"]), "");
+  assert.ok((await git(repo, ["for-each-ref", "--format=%(refname)", "refs/sochen/checkpoints"])).includes(`refs/sochen/checkpoints/${id}/build/1`));
+});
+
+// ── Merge, and the person's retry ──────────────────────────────────────
+
+test("a merge your dirty checkout refuses stops the run without retrying; your retry finishes it", async () => {
+  const repo = await tempRepo();
+  const runner = new ScriptedRunner({ onStart: (e) => writeFileSync(join(e.spec.cwd, "feature.txt"), "new\n") });
+  const { orch, store } = await setup({ runner });
+  orch.register(workflow(`name: ship
+inputs:
+  task: {}
+steps:
+  - id: build
+    prompt: "{{inputs.task}}"
+  - id: merge
+    needs: [build]
+    merge: {}
+`));
+  orch.start();
+  const id = orch.startRun({ workflow: "ship", repo, inputs: { task: "add the feature" } });
+  await settle(orch, () => runner.starts.length === 1);
+  writeFileSync(join(repo, "package.json"), "{}"); // the person is mid-edit
+  runner.finish(runner.starts[0]);
+  await settle(orch, () => orch.run(id).status === "failed");
+  assert.match(orch.run(id).reason, /^merge: your checkout has uncommitted changes/);
+  assert.equal(attempts(store, id).filter((a) => a.step === "merge").length, 1, "nothing a retry could fix is retried");
+  assert.ok(existsSync(join(orch.run(id).worktree.path, "feature.txt")), "the work is kept");
+
+  await git(repo, ["checkout", "--", "package.json"]);
+  orch.retry(id);
+  await settle(orch, () => orch.run(id).status === "succeeded");
+  assert.equal(readFileSync(join(repo, "feature.txt"), "utf8"), "new\n");
+  assert.equal(await git(repo, ["log", "-1", "--format=%s"]), "ship: add the feature");
+  assert.equal(stepRow(store, id, "build").generation, 1, "what succeeded is not redone");
+  assert.equal(store.listTasks().find((t) => t.id === id).status, "merged");
+});

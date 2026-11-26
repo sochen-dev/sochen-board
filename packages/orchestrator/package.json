@@ -1,0 +1,30 @@
+{
+  "name": "@sochen/orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Durable workflow runs for Sochen Board: a DAG of agent turns, test gates, approvals and merges that survives restarts.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    },
+    "./*": "./src/*"
+  },
+  "files": [
+    "src",
+    "examples"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "@sochen/engine": "workspace:*",
+    "@sochen/store": "workspace:*",
+    "yaml": "2.9.1"
+  }
+}

@@ -47,6 +47,15 @@ export declare function ftsQuery(text: string): string;
 export interface Store {
   readonly path: string;
   readonly version: number;
+  /** The underlying connection (node:sqlite DatabaseSync). */
+  readonly db: import("node:sqlite").DatabaseSync;
+  /** A prepared statement, cached per store. */
+  sql(text: string): import("node:sqlite").StatementSync;
+  /**
+   * Run `fn` as one write transaction; nested calls become savepoints.
+   * `fn` must be synchronous.
+   */
+  transaction<T>(fn: () => T): T;
   appendEvent(event: NewEvent): StoredEvent;
   events(options?: { since?: string | null; taskId?: string | null; limit?: number }): StoredEvent[];
   listTasks(options?: { status?: TaskStatus | null; project?: string | null; limit?: number }): Task[];

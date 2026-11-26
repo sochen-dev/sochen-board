@@ -191,3 +191,65 @@ test("opening a store prints no ExperimentalWarning for node:sqlite", async () =
   assert.equal(run.status, 0, run.stderr);
   assert.doesNotMatch(run.stderr, /ExperimentalWarning/);
 });
+
+test("a transaction commits everything it wrote, or nothing", async (t) => {
+  const { store, cleanup } = await tempStore({ now: ticking() });
+  t.after(cleanup);
+  const id = store.transaction(() => {
+    store.appendEvent({ kind: "started", taskId: "t1", payload: { name: "one" } });
+    return store.appendEvent({ kind: "note", taskId: "t1" }).id;
+  });
+  assert.ok(id > 0);
+  assert.throws(
+    () =>
+      store.transaction(() => {
+        store.appendEvent({ kind: "started", taskId: "t2", payload: { name: "two" } });
+        throw new Error("crash before commit");
+      }),
+    /crash before commit/,
+  );
+  assert.deepEqual(store.events().map((e) => e.taskId), ["t1", "t1"]);
+  assert.deepEqual(store.listTasks().map((task) => task.id), ["t1"]);
+});
+
+test("a nested transaction is a savepoint: a failure inside it undoes only its own writes", async (t) => {
+  const { store, cleanup } = await tempStore({ now: ticking() });
+  t.after(cleanup);
+  store.transaction(() => {
+    store.appendEvent({ kind: "note", payload: { n: 1 } });
+    try {
+      store.transaction(() => {
+        store.appendEvent({ kind: "note", payload: { n: 2 } });
+        throw new Error("inner");
+      });
+    } catch {
+      // the caller decides the outer work still stands
+    }
+    store.appendEvent({ kind: "note", payload: { n: 3 } });
+  });
+  assert.deepEqual(store.events().map((e) => e.payload.n), [1, 3]);
+  assert.equal(store.depth, 0);
+});
+
+test("a transaction refuses an async function, and writes nothing", async (t) => {
+  const { store, cleanup } = await tempStore();
+  t.after(cleanup);
+  assert.throws(() => store.transaction(async () => store.appendEvent({ kind: "note" })), /synchronous/);
+  assert.equal(store.events().length, 0);
+});
+
+test("the orchestrator's tables exist and check their states", async (t) => {
+  const { store, cleanup } = await tempStore();
+  t.after(cleanup);
+  const tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
+  for (const name of ["workflows", "runs", "steps", "attempts", "outbox", "receipts", "mailbox", "checkpoints", "gate_results"]) {
+    assert.ok(tables.includes(name), `missing table ${name}`);
+  }
+  store.db.exec("INSERT INTO workflows (name, version, digest, definition, created_at) VALUES ('w', 1, 'd', '{}', 'now')");
+  store.db.exec("INSERT INTO runs (id, workflow_id, repo, wall_ms, max_attempts, created_at, updated_at) VALUES ('r', 1, '/repo', 1000, 5, 'now', 'now')");
+  store.db.exec("INSERT INTO steps (run_id, name, kind, spec, ord, updated_at) VALUES ('r', 'build', 'agent', '{}', 0, 'now')");
+  assert.throws(() => store.db.exec("INSERT INTO attempts (step_id, run_id, generation, status, created_at) VALUES (1, 'r', 1, 'maybe', 'now')"), /CHECK/);
+  store.db.exec("INSERT INTO attempts (step_id, run_id, generation, status, created_at) VALUES (1, 'r', 1, 'unknown', 'now')");
+  assert.throws(() => store.db.exec("INSERT INTO attempts (step_id, run_id, generation, created_at) VALUES (1, 'r', 1, 'now')"), /UNIQUE/);
+  assert.throws(() => store.db.exec("INSERT INTO mailbox (to_address, type, created_at) VALUES ('run:r', 'shout', 'now')"), /CHECK/);
+});

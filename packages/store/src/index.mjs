@@ -7,6 +7,11 @@
  * migrations/0001_init.sql), so every row shown can be traced back to the
  * events behind it.
  *
+ * The workflow tables (runs, steps, attempts, the outbox and the rest, in
+ * migrations/0002_orchestrator.sql) belong to @sochen/orchestrator. It
+ * changes them only inside `transaction()`, and appends an event in the
+ * same transaction for every change, so the log still explains each row.
+ *
  * Built on Node's own SQLite (`node:sqlite`, DatabaseSync): no native
  * module to compile, nothing to download. Nothing here opens a network
  * connection.
@@ -117,6 +122,7 @@ class Store {
     this.now = now;
     this.statements = new Map();
     this.closed = false;
+    this.depth = 0; // how deep in transaction() we are
   }
 
   /** A prepared statement, made once per store. */
@@ -127,6 +133,36 @@ class Store {
       this.statements.set(text, statement);
     }
     return statement;
+  }
+
+  /**
+   * Run `fn` as one write transaction: everything it writes commits
+   * together, or none of it does. A call inside another joins it as a
+   * savepoint, so an inner failure the caller catches undoes only its own
+   * writes. `fn` must be synchronous: node:sqlite is, and an await inside
+   * would let other writes in between.
+   */
+  transaction(fn) {
+    const outer = this.depth === 0;
+    const savepoint = `sp${this.depth}`;
+    const undo = () => this.db.exec(outer ? "ROLLBACK" : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
+    this.db.exec(outer ? "BEGIN IMMEDIATE" : `SAVEPOINT ${savepoint}`);
+    this.depth++;
+    try {
+      const result = fn();
+      if (result && typeof result.then === "function") throw new Error("a transaction must be synchronous");
+      this.db.exec(outer ? "COMMIT" : `RELEASE ${savepoint}`);
+      return result;
+    } catch (err) {
+      try {
+        undo();
+      } catch {
+        // a failed COMMIT has already ended the transaction
+      }
+      throw err;
+    } finally {
+      this.depth--;
+    }
   }
 
   /** The schema version this database is at. */

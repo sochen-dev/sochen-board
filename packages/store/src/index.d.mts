@@ -1,0 +1,59 @@
+export declare const hasSqlite: boolean;
+
+/** One row of the append-only log. */
+export type StoredEvent = {
+  id: number;
+  ts: string;
+  taskId: string | null;
+  kind: string;
+  payload: Record<string, unknown>;
+};
+
+export type NewEvent = {
+  kind: string;
+  taskId?: string | null;
+  payload?: Record<string, unknown>;
+  /** ISO time; defaults to now. */
+  ts?: string | null;
+};
+
+export type TaskStatus = "open" | "working" | "done" | "merged" | "discarded" | "closed";
+
+export type Task = {
+  id: string;
+  title: string;
+  agent: string | null;
+  status: TaskStatus;
+  verdict: "green" | "red" | "unknown" | null;
+  project: string | null;
+  lastPrompt: string | null;
+  lastReply: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type NeedsYou = Task & { tier: 0 | 1; reason: string; since: string };
+
+export type Project = { path: string; firstSeen: string; lastSeen: string };
+
+export type SearchHit = { task: Task; field: "title" | "prompt" | "reply"; snippet: string };
+
+export type Migration = { version: number; name: string; sql: string };
+
+export declare function migrations(dir?: URL): Migration[];
+
+export declare function ftsQuery(text: string): string;
+
+export interface Store {
+  readonly path: string;
+  readonly version: number;
+  appendEvent(event: NewEvent): StoredEvent;
+  events(options?: { since?: string | null; taskId?: string | null; limit?: number }): StoredEvent[];
+  listTasks(options?: { status?: TaskStatus | null; project?: string | null; limit?: number }): Task[];
+  listProjects(): Project[];
+  needsYou(): NeedsYou[];
+  search(text: string, options?: { limit?: number; mark?: [string, string] }): SearchHit[];
+  close(): void;
+}
+
+export declare function openStore(path: string, options?: { now?: () => number }): Store;

@@ -1,40 +1,45 @@
 /**
  * What happened, kept as an append-only log on this computer.
  *
- * Each line is one event: a task started, a turn ended (with Sochen Board's
- * own test verdict and how long it took), a queued prompt went out or
- * was held, a task was merged, a permission was answered. The digest
- * and the "today" line are computed from it, so every number shown can
- * be traced back to lines in a file. No prompts or code are stored,
- * only task names, outcomes and times.
+ * Each entry is one event: a task started, a turn ended (with Sochen
+ * Board's own test verdict and how long it took), a queued prompt went out
+ * or was held, a task was merged, a permission was answered. The digest
+ * and the "today" line are computed from it, so every number shown can be
+ * traced back to rows in the log.
+ *
+ * The log lives in the local store (@sochen/store): each journal entry is
+ * one row of its `events` table, which also feeds the store's task list,
+ * its "needs you" list and its search. An entry is
+ * `{ at, type, id?, ...fields }`; `id` is the task's id.
  */
-import { appendFile, readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 
 const KEEP_DAYS = 30;
 
+/** A store event as a journal entry. */
+const entryOf = (event) => ({
+  at: event.ts,
+  type: event.kind,
+  ...event.payload,
+  ...(event.taskId === null ? {} : { id: event.taskId }),
+});
+
 export class Journal {
-  constructor(file, { now = () => Date.now() } = {}) {
-    this.file = file;
+  /** @param {import("@sochen/store").Store} store */
+  constructor(store, { now = () => Date.now(), log = () => {} } = {}) {
+    this.store = store;
     this.now = now;
+    this.log = log;
     this.events = [];
-    this.writing = Promise.resolve();
   }
 
+  /** Read the last 30 days back from the store. */
   async load() {
+    const cutoff = new Date(this.now() - KEEP_DAYS * 86_400_000).toISOString();
     try {
-      const cutoff = this.now() - KEEP_DAYS * 86_400_000;
-      this.events = (await readFile(this.file, "utf8"))
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map((line) => {
-          try {
-            return JSON.parse(line);
-          } catch {
-            return null;
-          }
-        })
-        .filter((e) => e && Date.parse(e.at) >= cutoff);
-    } catch {
+      this.events = this.store.events({ since: cutoff }).map(entryOf);
+    } catch (err) {
+      this.log(`journal: could not read the store (${err.message})`);
       this.events = [];
     }
     return this;
@@ -43,15 +48,50 @@ export class Journal {
   add(event) {
     const entry = { at: new Date(this.now()).toISOString(), ...event };
     this.events.push(entry);
-    const line = `${JSON.stringify(entry)}\n`;
-    // One bad write must never poison the ones after it.
-    this.writing = this.writing.then(() => appendFile(this.file, line)).catch(() => {});
+    const { at, type, id, ...payload } = entry;
+    // One bad write must never stop the work it records.
+    try {
+      this.store.appendEvent({ ts: at, kind: String(type), taskId: id ?? null, payload });
+    } catch (err) {
+      this.log(`journal: could not write ${type} (${err.message})`);
+    }
     return entry;
   }
 
   since(iso) {
     const from = Date.parse(iso);
     return this.events.filter((e) => Date.parse(e.at) >= from);
+  }
+
+  /**
+   * Bring in a journal kept as JSON lines (one entry per line), then set
+   * the file aside as `<file>.imported` so it is read only once. Returns
+   * how many entries came in; a missing file is 0.
+   */
+  async importJsonl(file) {
+    let text;
+    try {
+      text = await readFile(file, "utf8");
+    } catch {
+      return 0;
+    }
+    let count = 0;
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!entry || typeof entry.type !== "string" || Number.isNaN(Date.parse(entry.at))) continue;
+      const { at, type, id, ...payload } = entry;
+      this.store.appendEvent({ ts: new Date(at).toISOString(), kind: type, taskId: id ?? null, payload });
+      count++;
+    }
+    await rename(file, `${file}.imported`);
+    await this.load();
+    return count;
   }
 }
 

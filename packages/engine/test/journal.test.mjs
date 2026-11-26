@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openStore } from "@sochen/store";
 import { Journal, digest, today } from "../src/journal.mjs";
 
 test("the digest counts only what the log shows", () => {
@@ -32,14 +34,70 @@ test("the digest counts only what the log shows", () => {
 
 test("events survive a restart, and old ones are dropped", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sochen-journal-"));
+  const file = join(dir, "board.db");
   let clock = Date.parse("2026-10-15T10:00:00Z");
-  const j = new Journal(join(dir, "journal.jsonl"), { now: () => clock });
-  j.add({ type: "turn", verdict: "green" });
+  const store = openStore(file);
+  const j = new Journal(store, { now: () => clock });
+  j.add({ type: "turn", verdict: "green", id: "t1", name: "api" });
   clock += 40 * 86_400_000;
-  j.add({ type: "merged" });
-  await j.writing;
-  const again = await new Journal(j.file, { now: () => clock }).load();
-  assert.deepEqual(again.events.map((e) => e.type), ["merged"]);
+  j.add({ type: "merged", id: "t1" });
+  store.close();
+  const reopened = openStore(file);
+  const again = await new Journal(reopened, { now: () => clock }).load();
+  assert.deepEqual(again.events.map((e) => [e.type, e.id]), [["merged", "t1"]]);
+  // Both are still in the store: the journal only reads the last 30 days.
+  assert.equal(reopened.events().length, 2);
+  reopened.close();
+});
+
+test("the journal writes through the store, so its tasks and needs-you follow", async () => {
+  const store = openStore(":memory:");
+  const j = new Journal(store);
+  j.add({ type: "turn", id: "t1", name: "web", agent: "Codex", verdict: "red", stopReason: "end_turn", ms: 10 });
+  j.add({ type: "held", id: "t1", name: "web", agent: "Codex", reason: "tests red: exit code 1" });
+  assert.deepEqual(store.listTasks().map((t) => [t.id, t.title, t.agent, t.verdict]), [["t1", "web", "Codex", "red"]]);
+  assert.deepEqual(store.needsYou().map((t) => t.reason), ["next prompt held: tests red: exit code 1"]);
+  const [event] = store.events();
+  assert.deepEqual(event.payload, { name: "web", agent: "Codex", verdict: "red", stopReason: "end_turn", ms: 10 });
+  store.close();
+});
+
+test("a write the store refuses is logged, and the work goes on", () => {
+  const store = openStore(":memory:");
+  const lines = [];
+  const j = new Journal(store, { log: (line) => lines.push(line) });
+  store.close();
+  const entry = j.add({ type: "turn", verdict: "green" });
+  assert.equal(entry.type, "turn");
+  assert.equal(j.events.length, 1);
+  assert.match(lines[0], /could not write turn/);
+});
+
+test("an old JSON-lines journal is imported once, then set aside", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-journal-"));
+  const legacy = join(dir, "journal.jsonl");
+  const now = Date.parse("2026-10-20T12:00:00Z");
+  await writeFile(
+    legacy,
+    [
+      JSON.stringify({ at: "2026-10-19T09:00:00.000Z", type: "turn", id: "t1", name: "api", verdict: "green", ms: 5 }),
+      "not json",
+      JSON.stringify({ at: "2026-10-19T09:01:00.000Z", type: "merged", id: "t1", sha: "abc1234" }),
+      "",
+    ].join("\n"),
+  );
+  const store = openStore(join(dir, "board.db"));
+  const j = new Journal(store, { now: () => now });
+  assert.equal(await j.importJsonl(legacy), 2);
+  assert.equal(existsSync(legacy), false);
+  assert.equal(existsSync(`${legacy}.imported`), true);
+  assert.deepEqual(j.events.map((e) => [e.at, e.type, e.id]), [
+    ["2026-10-19T09:00:00.000Z", "turn", "t1"],
+    ["2026-10-19T09:01:00.000Z", "merged", "t1"],
+  ]);
+  assert.equal(digest(j.events).merged, 1);
+  assert.equal(await j.importJsonl(legacy), 0);
+  store.close();
 });
 
 test("today means since local midnight", () => {

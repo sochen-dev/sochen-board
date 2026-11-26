@@ -69,7 +69,7 @@ export async function createWorktree({ cwd, id, root = worktreeRoot() }) {
 }
 
 /** Link the main checkout's installed dependencies into a new worktree. */
-async function linkDependencies(repo, path) {
+export async function linkDependencies(repo, path) {
   for (const name of LINKED) {
     const from = join(repo, name);
     const to = join(path, name);

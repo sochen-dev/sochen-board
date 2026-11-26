@@ -25,6 +25,13 @@ It lives in your tray.
   Discard throws it away.
 - **Ports per task.** Every task gets its own block of ten ports from
   4100 up (`PORT` and `SOCHEN_PORTS`), and Run starts its dev server.
+- **Workflows that outlast the app.** Put a workflow in
+  `.sochen/workflows/` (implement, test, have a second agent review, ask
+  you, merge) and start it from the panel. A run survives the app
+  closing, a crash or a reboot, and carries on when Sochen Board next
+  starts. It checkpoints every agent turn, nudges an agent that goes
+  quiet, and does not redo a finished step. See
+  [packages/orchestrator](packages/orchestrator/README.md).
 
 ## Install from source
 
@@ -94,7 +101,9 @@ no account to sign in to.
   (`board.db`, SQLite: task names, prompts, replies and test outcomes, for
   the board and its search) in the app's data folder, recordings of the
   sessions it ran under `~/.sochen/acp`, and task worktrees under your
-  local data folder.
+  local data folder. Workflow runs also keep a checkpoint of each agent
+  turn in your repo, as hidden refs under `refs/sochen/checkpoints/`
+  that no branch or log shows.
 
 ## Repository layout
 
@@ -103,6 +112,8 @@ no account to sign in to.
 - `packages/store`: the local store, an append-only event log on Node's
   built-in SQLite, with tasks, "needs you" and full-text search derived
   from it.
+- `packages/orchestrator`: durable workflow runs on the store, with
+  their YAML schema.
 - `apps/desktop`: the Electron tray app and its React pages.
 
 See [AGENTS.md](AGENTS.md) for how to work on it.

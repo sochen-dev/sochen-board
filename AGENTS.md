@@ -11,6 +11,10 @@ agent. Read them before your first change.
 - `packages/store` (`@sochen/store`): the local store on `node:sqlite`.
   Schema changes are new files in `migrations/` (`NNNN_name.sql`); never
   edit a migration that has shipped.
+- `packages/orchestrator` (`@sochen/orchestrator`): durable workflow runs
+  on the store. Every state change and the side effects it implies are
+  written in one transaction (the `outbox`); time comes from an injectable
+  clock. Its README is the public schema of `.sochen/workflows/*.yaml`.
 - `apps/desktop` (`@sochen/desktop`): the Electron main process
   (`main/`), the preload bridge (`preload.cjs`) and the React pages
   (`renderer/`, built with Vite).
@@ -22,6 +26,7 @@ pnpm install
 pnpm test                       # every package: node --test, no network, no keys, no real agents
 pnpm --filter engine test
 pnpm --filter store test
+pnpm --filter orchestrator test
 pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
 pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source

@@ -32,6 +32,8 @@ jobs:
         run: pnpm --filter engine test
       - name: Store tests
         run: pnpm --filter store test
+      - name: Orchestrator tests
+        run: pnpm --filter orchestrator test
       - name: Desktop tests
         run: pnpm --filter desktop test
       - name: Renderer typecheck

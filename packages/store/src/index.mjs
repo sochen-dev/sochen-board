@@ -270,6 +270,37 @@ class Store {
     return hits;
   }
 
+  /** Where the person was in a task (see migrations/0003_desktop.sql), or null. */
+  taskUi(taskId) {
+    const row = this.sql("SELECT state, visited_at FROM task_ui WHERE task_id = ?").get(String(taskId));
+    return row ? { taskId: String(taskId), state: parse(row.state), visitedAt: row.visited_at } : null;
+  }
+
+  /** The tasks the person was last in, most recent first. */
+  recentTaskUi({ limit = 20 } = {}) {
+    return this.sql("SELECT task_id, state, visited_at FROM task_ui ORDER BY visited_at DESC, rowid DESC LIMIT ?")
+      .all(limit)
+      .map((r) => ({ taskId: r.task_id, state: parse(r.state), visitedAt: r.visited_at }));
+  }
+
+  /** The local credentials registered for confirming risky actions. */
+  passkeys() {
+    return this.sql("SELECT * FROM passkeys ORDER BY created_at").all().map((r) => ({
+      credentialId: r.credential_id,
+      publicKey: r.public_key,
+      alg: r.alg,
+      signCount: r.sign_count,
+      user: r.user_name,
+      createdAt: r.created_at,
+      usedAt: r.used_at,
+    }));
+  }
+
+  /** Whether the OS was already told about this item. */
+  wasNotified(key) {
+    return Boolean(this.sql("SELECT 1 AS hit FROM notified WHERE key = ?").get(String(key)));
+  }
+
   close() {
     if (this.closed) return;
     this.closed = true;

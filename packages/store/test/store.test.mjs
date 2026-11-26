@@ -253,3 +253,49 @@ test("the orchestrator's tables exist and check their states", async (t) => {
   assert.throws(() => store.db.exec("INSERT INTO attempts (step_id, run_id, generation, created_at) VALUES (1, 'r', 1, 'now')"), /UNIQUE/);
   assert.throws(() => store.db.exec("INSERT INTO mailbox (to_address, type, created_at) VALUES ('run:r', 'shout', 'now')"), /CHECK/);
 });
+
+test("where the person was in a task comes from its latest ui event, without touching the task list", async (t) => {
+  const { store, cleanup } = await tempStore({ now: ticking() });
+  t.after(cleanup);
+  store.appendEvent({ kind: "started", taskId: "t1", payload: { name: "fix add" } });
+  const before = store.listTasks()[0].updatedAt;
+  store.appendEvent({ kind: "ui", payload: { task: "t1", state: { tab: "diff", scroll: 120 } } });
+  store.appendEvent({ kind: "ui", payload: { task: "t2", state: { tab: "terminal" } } });
+  store.appendEvent({ kind: "ui", payload: { task: "t1", state: { tab: "preview" } } });
+  assert.deepEqual(store.taskUi("t1").state, { tab: "preview" });
+  assert.equal(store.taskUi("nope"), null);
+  assert.deepEqual(store.recentTaskUi().map((u) => u.taskId), ["t1", "t2"]);
+  // No task row was made for t2, and t1 kept its time.
+  assert.deepEqual(store.listTasks().map((task) => task.id), ["t1"]);
+  assert.equal(store.listTasks()[0].updatedAt, before);
+  // A state that is not an object is kept as an empty one.
+  store.appendEvent({ kind: "ui", payload: { task: "t3", state: "scrolled" } });
+  assert.deepEqual(store.taskUi("t3").state, {});
+});
+
+test("a passkey keeps only its public key, and its counter only moves forward", async (t) => {
+  const { store, cleanup } = await tempStore({ now: ticking() });
+  t.after(cleanup);
+  store.appendEvent({ kind: "passkey-registered", payload: { credentialId: "c1", publicKey: "MFkw", alg: -7, signCount: 0, user: "ada" } });
+  // A second registration of the same credential changes nothing.
+  store.appendEvent({ kind: "passkey-registered", payload: { credentialId: "c1", publicKey: "other", alg: -257 } });
+  store.appendEvent({ kind: "passkey-used", payload: { credentialId: "c1", signCount: 7 } });
+  store.appendEvent({ kind: "passkey-used", payload: { credentialId: "c1", signCount: 3 } });
+  const [key] = store.passkeys();
+  assert.equal(store.passkeys().length, 1);
+  assert.equal(key.publicKey, "MFkw");
+  assert.equal(key.alg, -7);
+  assert.equal(key.signCount, 7);
+  assert.equal(key.user, "ada");
+  assert.ok(key.usedAt);
+});
+
+test("an item the OS was told about is remembered", async (t) => {
+  const { store, cleanup } = await tempStore();
+  t.after(cleanup);
+  assert.equal(store.wasNotified("ask:t1:r1"), false);
+  store.appendEvent({ kind: "notified", payload: { key: "ask:t1:r1" } });
+  store.appendEvent({ kind: "notified", payload: { key: "ask:t1:r1" } });
+  assert.equal(store.wasNotified("ask:t1:r1"), true);
+  assert.equal(store.db.prepare("SELECT count(*) AS n FROM notified").get().n, 1);
+});

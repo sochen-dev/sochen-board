@@ -38,7 +38,20 @@ export type Project = { path: string; firstSeen: string; lastSeen: string };
 
 export type SearchHit = { task: Task; field: "title" | "prompt" | "reply"; snippet: string };
 
-export type Migration = { version: number; name: string; sql: string };
+export type TaskUi = { taskId: string; state: Record<string, unknown>; visitedAt: string };
+
+/** A local WebAuthn credential: its public key only (SPKI DER, base64url). */
+export type Passkey = {
+  credentialId: string;
+  publicKey: string;
+  alg: number;
+  signCount: number;
+  user: string | null;
+  createdAt: string;
+  usedAt: string | null;
+};
+
+export type Migration ={ version: number; name: string; sql: string };
 
 export declare function migrations(dir?: URL): Migration[];
 
@@ -62,6 +75,11 @@ export interface Store {
   listProjects(): Project[];
   needsYou(): NeedsYou[];
   search(text: string, options?: { limit?: number; mark?: [string, string] }): SearchHit[];
+  /** Where the person was in a task, from its latest "ui" event. */
+  taskUi(taskId: string): TaskUi | null;
+  recentTaskUi(options?: { limit?: number }): TaskUi[];
+  passkeys(): Passkey[];
+  wasNotified(key: string): boolean;
   close(): void;
 }
 

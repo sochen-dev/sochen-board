@@ -135,6 +135,9 @@ no account to sign in to.
   from it.
 - `packages/orchestrator`: durable workflow runs on the store, with
   their YAML schema.
+- `packages/context`: optional context help. Runs a local compaction
+  server you install yourself on `127.0.0.1`, and falls back to the
+  agent's own compaction whenever it is missing or fails.
 - `apps/desktop`: the Electron tray app and its React pages.
 
 See [AGENTS.md](AGENTS.md) for how to work on it.

@@ -1,0 +1,23 @@
+{
+  "name": "@sochen/context",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local context help for Sochen Board: runs a compaction server on 127.0.0.1 and fails open to the agent's own compaction.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}

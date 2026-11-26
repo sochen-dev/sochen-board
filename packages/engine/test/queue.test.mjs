@@ -79,3 +79,18 @@ test("the person can override a hold", async () => {
   await settle();
   assert.deepEqual(sent, ["try the fix", "ship it anyway"]);
 });
+
+test("a queued prompt can be rewritten and moved, and an empty one is refused", () => {
+  const { s } = sessionWith();
+  s.status = "working";
+  s.enqueue("one");
+  s.enqueue("two");
+  s.enqueue("three");
+  s.editQueued(1, "  second  ");
+  assert.deepEqual(s.queue, ["one", "second", "three"]);
+  s.moveQueued(2, 0);
+  assert.deepEqual(s.queue, ["three", "one", "second"]);
+  assert.throws(() => s.editQueued(0, "  "), /a prompt is required/);
+  assert.throws(() => s.editQueued(5, "x"), /no such queued prompt/);
+  assert.throws(() => s.moveQueued(0, 3), /no such queued prompt/);
+});

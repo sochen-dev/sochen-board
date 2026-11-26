@@ -3,7 +3,8 @@ import type { AcpActivity, TranscriptBuilder } from "./acp-doc.mjs";
 export declare class ClaudeStreamBuilder {
   cells: TranscriptBuilder["cells"];
   entryCount: number;
-  plan: null;
+  /** The latest TodoWrite list, as the turn's plan. */
+  plan: Array<{ content: string; status: string }> | null;
   activity: AcpActivity | null;
   model: string | null;
   sessionId: string | null;

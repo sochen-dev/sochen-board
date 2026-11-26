@@ -79,11 +79,13 @@ export function userMemoryExcludes(env = process.env) {
 /**
  * @param {string | null} [opts.settingSources] e.g. "project,local" to start
  *   Claude Code without the user's own settings; null keeps them all.
+ * @param {string | null} [opts.model] a model name or alias for `--model`;
+ *   null leaves Claude Code's own choice
  * @param {string} [opts.permission] read-only | ask | edits
  * @param {string | null} [opts.resume] a session id to continue, with
  *   Claude Code's own `--resume`
  */
-export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, permission = "ask", resume = null, env: extraEnv = {}, log, onFrame, onPermission }) {
+export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, model = null, permission = "ask", resume = null, env: extraEnv = {}, log, onFrame, onPermission }) {
   const spec = claudeSpec();
   const permissionArgs = claudePermissionArgs(permission);
   let child = null;
@@ -119,6 +121,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
       "stream-json",
       "--verbose",
       ...permissionArgs,
+      ...(model ? ["--model", model] : []),
       ...(resume ? ["--resume", resume] : []),
     ];
     if (settingSources) {

@@ -134,6 +134,12 @@ export class ClaudeStreamBuilder {
             };
             this.toolsById.set(b.id, tool);
             cell.parts.push({ kind: "tool", tool, at });
+            // Claude Code's own to-do list is its plan for the turn.
+            if (b.name === "TodoWrite" && Array.isArray(input.todos)) {
+              this.plan = input.todos
+                .filter((t) => t && typeof t.content === "string")
+                .map((t) => ({ content: t.content, status: typeof t.status === "string" ? t.status : "pending" }));
+            }
             this.activity = { kind: "tool", text: tool.input.title || tool.name };
           }
         }

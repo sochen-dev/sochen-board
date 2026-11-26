@@ -232,6 +232,7 @@ export class AgentSession extends EventEmitter {
     relay = null,
     settingSources = null,
     codexModel = null,
+    model = null,
     permission = "ask",
     resume = null,
     verify = true,
@@ -258,6 +259,7 @@ export class AgentSession extends EventEmitter {
     this.ports = null; // { base, last } once start() has taken a block
     this.taskEnv = {};
     this.devRun = null; // the task's dev server, once Run is pressed
+    this.permission = permission;
     const hooks = {
       env: this.taskEnv,
       log: this.log,
@@ -266,11 +268,11 @@ export class AgentSession extends EventEmitter {
     };
     if (this.driverKind === "claude") {
       this.label = entry.label;
-      this.driver = createClaudeDriver({ id, cwd, fleetUrl: relay?.url, fleetToken: relay?.token, settingSources, permission, resume, ...hooks });
+      this.driver = createClaudeDriver({ id, cwd, fleetUrl: relay?.url, fleetToken: relay?.token, settingSources, model, permission, resume, ...hooks });
       this.builder = new ClaudeStreamBuilder({ cwd });
     } else if (this.driverKind === "codex-exec") {
       this.label = entry.label;
-      this.driver = createCodexExecDriver({ cwd, model: codexModel, permission, resume, ...hooks });
+      this.driver = createCodexExecDriver({ cwd, model: model ?? codexModel, permission, resume, ...hooks });
       this.builder = new CodexExecBuilder();
     } else {
       // ACP has no common way to set a mode, and a mode that is only
@@ -283,6 +285,7 @@ export class AgentSession extends EventEmitter {
       this.builder = new TranscriptBuilder();
     }
 
+    this.requestedModel = model ?? (this.driverKind === "codex-exec" ? codexModel : null);
     this.assistant = Boolean(entry?.assistant);
     this.verifyEnabled = verify && !this.assistant;
     this.queue = []; // next prompts, sent one per green turn
@@ -492,6 +495,23 @@ export class AgentSession extends EventEmitter {
     this.changed();
   }
 
+  /** Rewrite a queued prompt in place. */
+  editQueued(index, text) {
+    const prompt = String(text ?? "").trim();
+    if (index < 0 || index >= this.queue.length) throw new Error("no such queued prompt");
+    if (!prompt) throw new Error("a prompt is required");
+    this.queue[index] = prompt;
+    this.changed();
+  }
+
+  /** Move a queued prompt to another place in the line. */
+  moveQueued(from, to) {
+    if (from < 0 || from >= this.queue.length || to < 0 || to >= this.queue.length) throw new Error("no such queued prompt");
+    const [prompt] = this.queue.splice(from, 1);
+    this.queue.splice(to, 0, prompt);
+    this.changed();
+  }
+
   /** Drop a queued prompt by position. */
   dequeue(index) {
     if (index < 0 || index >= this.queue.length) throw new Error("no such queued prompt");
@@ -667,7 +687,8 @@ export class AgentSession extends EventEmitter {
       merged: this.merged ?? null,
       lastPrompt: this.builder.current?.prompt ?? null,
       lastReply: lastText(this.builder.current),
-      model: this.builder.model ?? null,
+      model: this.builder.model ?? this.requestedModel ?? null,
+      permission: this.permission,
       outputTokens: this.builder.totalOutputTokens ?? 0,
       costUsd: typeof this.builder.costUsd === "number" ? this.builder.costUsd : null,
       turns: this.turns,
@@ -733,6 +754,7 @@ export class Fleet extends EventEmitter {
       relay,
       settingSources: opts.settingSources ?? null,
       codexModel: opts.codexModel ?? null,
+      model: opts.model ?? null,
       permission: opts.permission ?? "ask",
       resume: opts.resume ?? null,
       verify: opts.verify ?? true,
@@ -757,10 +779,10 @@ export class Fleet extends EventEmitter {
 
   /** Launch, in the task's own git worktree when asked and the folder is a
       repo, so several agents can work on one repo at once. */
-  async launchTask({ worktree = false, cwd = process.cwd(), ...rest } = {}) {
+  async launchTask({ worktree = false, branch = null, cwd = process.cwd(), ...rest } = {}) {
     if (!worktree || !(await repoRoot(cwd))) return this.launch({ cwd, ...rest });
     const id = randomBytes(6).toString("hex");
-    const wt = await createWorktree({ cwd, id });
+    const wt = await createWorktree({ cwd, id, branch });
     try {
       return this.launch({ ...rest, cwd: wt.path, id, worktree: wt });
     } catch (err) {

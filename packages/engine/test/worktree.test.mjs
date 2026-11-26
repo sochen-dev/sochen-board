@@ -9,7 +9,8 @@ import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createWorktree, git, mergeWorktree, removeWorktree, sweepWorktrees, worktreeChanges } from "../src/worktree.mjs";
+import { taskDiff, parseDiff } from "../src/diff.mjs";
+import { checkBranchName, createWorktree, git, mergeWorktree, removeWorktree, sweepWorktrees, worktreeChanges } from "../src/worktree.mjs";
 
 async function repo() {
   const dir = await mkdtemp(join(tmpdir(), "sochen-repo-"));
@@ -105,4 +106,66 @@ test("git takes extra variables for one call, such as a temporary index", async 
   const index = join(dir, "other-index");
   assert.equal(await git(dir, ["rev-parse", "--git-path", "index"], { env: { GIT_INDEX_FILE: index } }), index);
   assert.notEqual(await git(dir, ["rev-parse", "--git-path", "index"]), index);
+});
+
+test("a task's branch can carry the name the person gave it, if git accepts it", async () => {
+  const { dir, root } = await repo();
+  const wt = await createWorktree({ cwd: dir, id: "t9", root, branch: "feat/date-range" });
+  assert.equal(wt.branch, "feat/date-range");
+  await assert.rejects(checkBranchName(dir, "feat/date-range"), /already exists/);
+  await assert.rejects(checkBranchName(dir, "two words"), /not a branch name git accepts/);
+  await assert.rejects(checkBranchName(dir, " "), /needs a name/);
+  await removeWorktree(wt);
+});
+
+test("a task's diff shows edits, new files and deletions with their line numbers", async () => {
+  const { dir, root } = await repo();
+  const wt = await createWorktree({ cwd: dir, id: "d1", root });
+  await writeFile(join(wt.path, "a.txt"), "one\ntwo\n");
+  await writeFile(join(wt.path, "b.txt"), "new\n");
+  const diff = await taskDiff({ cwd: wt.path, worktree: wt });
+  const byPath = Object.fromEntries(diff.files.map((f) => [f.path, f]));
+  assert.deepEqual(Object.keys(byPath).sort(), ["a.txt", "b.txt"], "the linked node_modules is never part of the work");
+  assert.equal(byPath["b.txt"].status, "added");
+  assert.deepEqual(byPath["a.txt"].hunks[0].lines.map((l) => [l.kind, l.text, l.old, l.new]), [
+    ["ctx", "one", 1, 1],
+    ["add", "two", null, 2],
+  ]);
+  assert.equal(byPath["a.txt"].added, 1);
+  await removeWorktree(wt);
+
+  // In the person's own checkout: compared with HEAD, untracked files listed too.
+  await writeFile(join(dir, "c.txt"), "made here\n");
+  await writeFile(join(dir, "a.txt"), "uno\n");
+  const own = await taskDiff({ cwd: dir });
+  assert.deepEqual(own.files.map((f) => [f.path, f.status, f.added, f.removed]), [
+    ["a.txt", "modified", 1, 1],
+    ["c.txt", "added", 1, 0],
+  ]);
+  assert.equal(await taskDiff({ cwd: root }), null, "not a repo: no diff");
+});
+
+test("parseDiff reads renames, deletions and binary files", () => {
+  const files = parseDiff([
+    "diff --git a/old.txt b/new.txt",
+    "similarity index 90%",
+    "rename from old.txt",
+    "rename to new.txt",
+    "diff --git a/gone.txt b/gone.txt",
+    "deleted file mode 100644",
+    "--- a/gone.txt",
+    "+++ /dev/null",
+    "@@ -1,2 +0,0 @@",
+    "-x",
+    "-y",
+    "\\ No newline at end of file",
+    "diff --git a/img.png b/img.png",
+    "new file mode 100644",
+    "Binary files /dev/null and b/img.png differ",
+  ].join("\n"));
+  assert.deepEqual(files.map((f) => [f.path, f.oldPath, f.status, f.binary, f.removed]), [
+    ["new.txt", "old.txt", "renamed", false, 0],
+    ["gone.txt", null, "deleted", false, 2],
+    ["img.png", null, "added", true, 0],
+  ]);
 });

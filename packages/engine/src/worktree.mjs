@@ -55,12 +55,32 @@ export async function repoRoot(cwd) {
   }
 }
 
-/** Create the task's worktree. Returns `{ repo, path, branch, base }`. */
-export async function createWorktree({ cwd, id, root = worktreeRoot() }) {
+/**
+ * A branch name the person typed, checked by git itself; throws with a
+ * sentence when git would refuse it or the branch already exists.
+ */
+export async function checkBranchName(repo, name) {
+  const branch = String(name ?? "").trim();
+  if (!branch) throw new Error("a branch needs a name");
+  try {
+    await git(repo, ["check-ref-format", "--branch", branch]);
+  } catch {
+    throw new Error(`"${branch}" is not a branch name git accepts`);
+  }
+  const taken = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
+  if (taken) throw new Error(`a branch called "${branch}" already exists`);
+  return branch;
+}
+
+/**
+ * Create the task's worktree. Returns `{ repo, path, branch, base }`.
+ * `branch` names the task's branch; `sochen/<id>` when not given.
+ */
+export async function createWorktree({ cwd, id, root = worktreeRoot(), branch: wanted = null }) {
   const repo = await repoRoot(cwd);
   if (!repo) throw new Error("this folder is not a git repo, so it cannot have a worktree");
   const base = await git(repo, ["rev-parse", "HEAD"]);
-  const branch = `sochen/${id}`;
+  const branch = wanted ? await checkBranchName(repo, wanted) : `sochen/${id}`;
   const path = join(root, id);
   await mkdir(root, { recursive: true });
   await git(repo, ["worktree", "add", "-b", branch, path, base]);

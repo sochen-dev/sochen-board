@@ -171,6 +171,34 @@ test("a session starts in the permission mode asked for, and resumes the session
   assert.match(s.snapshot().lastReply, /--resume sess-from-before/);
 });
 
+test("a model picked for the task goes to Claude Code as --model, and shows on the task", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-claude-"));
+  const fleet = new Fleet({ record: false, recordDir: dir });
+  fleets.push(fleet);
+  const snap = fleet.launch({ agent: "claude", cwd: process.cwd(), name: "picked", model: "model-from-the-form", permission: "edits", verify: false });
+  const s = fleet.get(snap.id);
+  await until(() => s.status === "idle");
+  s.prompt("show your flags");
+  await until(() => s.status === "done");
+  assert.match(s.snapshot().lastReply, /--model model-from-the-form/);
+  assert.equal(s.snapshot().permission, "edits");
+});
+
+test("Claude Code's to-do list is the turn's plan", () => {
+  const b = new ClaudeStreamBuilder();
+  b.feed("c2a", { type: "user", message: { content: [{ type: "text", text: "fix it" }] } });
+  b.feed("a2c", {
+    type: "assistant",
+    message: {
+      content: [{ type: "tool_use", id: "t1", name: "TodoWrite", input: { todos: [{ content: "Read the test", status: "completed" }, { content: "Fix the wait", status: "in_progress" }, { nope: 1 }] } }],
+    },
+  });
+  assert.deepEqual(b.plan, [
+    { content: "Read the test", status: "completed" },
+    { content: "Fix the wait", status: "in_progress" },
+  ]);
+});
+
 test("an ACP agent refuses a permission mode it cannot keep", () => {
   const fleet = new Fleet({ record: false });
   const agent = `node ${join(import.meta.dirname, "fake-acp-agent.mjs")}`;

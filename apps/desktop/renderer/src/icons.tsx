@@ -1,114 +1,70 @@
-/** Stroke icons on a 16 px grid, plus the status glyphs: each state is a shape. */
-import type { Session } from "./api";
+/** Stroke icons on a 24 px grid, drawn at 14 to 16 px; every one is decorative (aria-hidden). */
+import type { ReactNode } from "react";
 
-const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
-
-export const Sheet = ({ size = 18 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden="true" {...stroke}>
-    <path d="M4 2.5h7l3 3v10H4z" />
-    <path d="M11 2.5v3h3" />
-    <path d="M6.5 9h5M6.5 12h3.5" stroke="var(--ink-3)" />
+const Svg = ({ size = 15, children, sw = 2 }: { size?: number; children: ReactNode; sw?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {children}
   </svg>
 );
 
-export const Gear = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <circle cx="8" cy="8" r="2.25" />
-    <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" />
+/** The Sochen Board mark: three lanes and the now line (main/mark.mjs). */
+export const Mark = ({ size = 20 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+    <rect x="0.5" y="0.5" width="31" height="31" rx="7" fill="var(--hover)" />
+    <g stroke="var(--ink-2)" strokeWidth="2.88" strokeLinecap="round">
+      <line x1="6.64" y1="10.24" x2="16.72" y2="10.24" />
+      <line x1="10.96" y1="16" x2="21.04" y2="16" />
+      <line x1="6.64" y1="21.76" x2="13.84" y2="21.76" />
+    </g>
+    <line x1="24.64" y1="6.64" x2="24.64" y2="25.36" stroke="var(--ink)" strokeWidth="2.88" strokeLinecap="round" />
   </svg>
 );
 
-export const BellOff = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <path d="M4 11.5V7a4 4 0 0 1 6.9-2.8M12 7v4.5H4M6.5 13.5h3M2.5 2.5l11 11" />
+export const Search = () => <Svg size={14}><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></Svg>;
+export const Plus = ({ size = 14 }: { size?: number }) => <Svg size={size} sw={2.2}><path d="M12 5v14M5 12h14" /></Svg>;
+export const TimelineIcon = () => <Svg><path d="M3 6h10M3 12h16M3 18h7" /></Svg>;
+export const NeedsIcon = () => <Svg><circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 16.5v.5" /></Svg>;
+export const ThreadsIcon = () => <Svg><path d="M4 5h16v11H8l-4 4z" /></Svg>;
+export const WorkflowIcon = () => <Svg><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="12" r="2.5" /><path d="M8.5 6h3a3 3 0 0 1 3 3v.5M8.5 18h3a3 3 0 0 0 3-3v-.5" /></Svg>;
+export const RepoIcon = () => <Svg><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M5 17a3 3 0 0 1 3-3h11" /></Svg>;
+export const AgentsIcon = () => <Svg><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></Svg>;
+export const SettingsIcon = () => <Svg><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></Svg>;
+export const Minimize = () => <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" /></svg>;
+export const Maximize = () => <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" /></svg>;
+export const Restore = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" fill="none" stroke="currentColor">
+    <rect x="0.5" y="2.5" width="7" height="7" rx="1.2" />
+    <path d="M2.5 2.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1" />
   </svg>
 );
-
-export const Bell = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <path d="M4 11.5V7a4 4 0 0 1 8 0v4.5H4zM6.5 13.5h3" />
+export const Close = ({ size = 10 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" /></svg>;
+export const Caret = () => <svg className="caret" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5z" fill="currentColor" /></svg>;
+export const Chevron = ({ open }: { open: boolean }) => (
+  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style={{ transform: open ? "rotate(90deg)" : undefined, transition: "transform 120ms" }}>
+    <path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
+export const Check = () => <Svg size={14} sw={2.4}><path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>;
+export const Code = () => <Svg size={14}><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" /></Svg>;
+export const Play = () => <Svg size={13}><path d="M7 5l12 7-12 7z" /></Svg>;
+export const Stop = () => <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><rect x="1" y="1" width="8" height="8" rx="1.5" fill="currentColor" /></svg>;
+export const Merge = () => <Svg size={14}><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 6 3h4" /></Svg>;
+export const Key = () => <Svg size={14}><circle cx="8" cy="15" r="4" /><path d="M11 12l8-8M16 7l2 2M14 9l2 2" /></Svg>;
+export const Clip = () => <Svg size={14}><path d="M20 11.5 12 19.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7.5" /></Svg>;
+export const Copy = () => <Svg size={13}><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></Svg>;
+export const Lock = () => <Svg size={13}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></Svg>;
+export const Folder = () => <Svg size={14}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></Svg>;
+export const External = () => <Svg size={13}><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></Svg>;
+export const Up = () => <Svg size={13}><path d="M12 19V5M6 11l6-6 6 6" /></Svg>;
+export const Down = () => <Svg size={13}><path d="M12 5v14M6 13l6 6 6-6" /></Svg>;
+export const Bell = () => <Svg size={15}><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4" /></Svg>;
+export const BellOff = () => <Svg size={15}><path d="M6 16V11a6 6 0 0 1 9.6-4.8M18 11v5l1.5 2H7M10 20.5h4M3 3l18 18" /></Svg>;
 
-export const Expand = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" />
+/** The passkey glyph for the confirmation dialog. */
+export const Fingerprint = () => (
+  <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+    <path d="M7.5 4.5A8 8 0 0 1 20 11v2M4 11a8 8 0 0 1 1.3-4.4M4 15v-4" />
+    <path d="M8 11a4 4 0 0 1 8 0v3a12 12 0 0 1-1.5 5.5M8 11v2.5a10 10 0 0 1-1.3 5" />
+    <path d="M12 11v3a14 14 0 0 1-2 7" />
   </svg>
 );
-
-export const Folder = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <path d="M2 4.5h4l1.5 1.5H14v7H2z" />
-  </svg>
-);
-
-export const Play = () => (
-  <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <path d="M5 3.5v9l7-4.5z" />
-  </svg>
-);
-
-export const Square = () => (
-  <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <rect x="4" y="4" width="8" height="8" rx="1" />
-  </svg>
-);
-
-export const Out = () => (
-  <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <path d="M6 3.5h6.5V10M12.5 3.5 4 12" />
-  </svg>
-);
-
-export const Next = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <path d="M3 8h9M9 4.5 12.5 8 9 11.5" />
-  </svg>
-);
-
-export const Cross = () => (
-  <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" {...stroke}>
-    <path d="M4 4l8 8M12 4l-8 8" />
-  </svg>
-);
-
-/** The glyph for a session's state. Never colour alone. */
-export function StatusMark({ s }: { s: Session }) {
-  const red = s.verified?.verdict === "red" || s.status === "error" || Boolean(s.held) || s.evidence.testsFailed > 0;
-  if (s.status === "blocked" || (s.attention.tier === 0 && !red)) {
-    return (
-      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-        <circle cx="10" cy="10" r="5" fill="var(--accent)" />
-      </svg>
-    );
-  }
-  if (s.attention.tier === 0 && red) {
-    return (
-      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="var(--failed)" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round">
-        <path d="M10 4l6.5 11.5h-13z" />
-        <path d="M10 9v3" />
-        <circle cx="10" cy="13.6" r="0.9" fill="var(--failed)" stroke="none" />
-      </svg>
-    );
-  }
-  if (s.status === "working" || s.status === "checking" || s.status === "starting") {
-    return (
-      <svg className="pulse" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="var(--ink-2)" strokeWidth="1.5" strokeLinecap="round">
-        <path d="M15.5 10a5.5 5.5 0 1 1-5.5-5.5" />
-      </svg>
-    );
-  }
-  if (s.status === "done") {
-    return (
-      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="var(--ink-2)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="10" cy="10" r="6.25" />
-        <path d="M7.4 10.2l1.8 1.8 3.4-3.6" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="var(--ink-3)" strokeWidth="1.5">
-      <circle cx="10" cy="10" r="5.25" />
-    </svg>
-  );
-}

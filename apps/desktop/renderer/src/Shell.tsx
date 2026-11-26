@@ -1,0 +1,234 @@
+/**
+ * The desktop window: our own title bar (mark, breadcrumb, Ctrl K, the
+ * window buttons), a 232 px sidebar on every screen, and the page.
+ * Keyboard: Ctrl K switch, Ctrl N new task, Ctrl Tab the last task,
+ * Ctrl 1 to 6 the sections.
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, duration, folderName, isError, type AppState, type Go, type Route } from "./api";
+import { ConfirmHost } from "./Confirm";
+import {
+  AgentsIcon, Close, Mark, Maximize, Minimize, NeedsIcon, Plus, RepoIcon, Restore, Search, ThreadsIcon, TimelineIcon, WorkflowIcon,
+} from "./icons";
+import { Accounts } from "./pages/Accounts";
+import { NeedsYou } from "./pages/NeedsYou";
+import { NewTask } from "./pages/NewTask";
+import { Repos } from "./pages/Repos";
+import { Threads } from "./pages/Threads";
+import { TimelinePage } from "./pages/Timeline";
+import { Workflows } from "./pages/Workflows";
+import { Workspace } from "./pages/Workspace";
+import { Switcher } from "./Switcher";
+import { StateMark } from "./ui";
+
+export type Nav = { route: Route; taskId?: string | null; runId?: string | null; prefill?: string };
+export type Navigate = (to: Nav) => void;
+
+const SECTIONS: { route: Route; label: string; icon: () => React.ReactElement; key: string }[] = [
+  { route: "timeline", label: "Timeline", icon: TimelineIcon, key: "1" },
+  { route: "needs", label: "Needs you", icon: NeedsIcon, key: "2" },
+  { route: "threads", label: "Threads", icon: ThreadsIcon, key: "3" },
+  { route: "workflows", label: "Workflows", icon: WorkflowIcon, key: "4" },
+  { route: "repos", label: "Repos", icon: RepoIcon, key: "5" },
+  { route: "accounts", label: "Agents and settings", icon: AgentsIcon, key: "6" },
+];
+
+function TitleBar({ state, nav, onJump }: { state: AppState; nav: Nav; onJump: () => void }) {
+  const [maximized, setMaximized] = useState(state.window.maximized);
+  useEffect(() => api().onWindow((w) => setMaximized(w.maximized)), []);
+  const task = nav.taskId ? state.sessions.find((s) => s.id === nav.taskId) ?? state.history.find((h) => h.id === nav.taskId) : null;
+  const here =
+    nav.route === "task" && task
+      ? ["name" in task ? task.name : task.title]
+      : nav.route === "timeline"
+        ? []
+        : [SECTIONS.find((s) => s.route === nav.route)?.label ?? (nav.route === "new" ? "New task" : "Settings")];
+  const repo = nav.route === "task" && task ? folderName("worktree" in task ? (task.worktree?.repo ?? task.cwd) : task.project) : null;
+  return (
+    <header className="titlebar">
+      <div className="brand">
+        <Mark />
+        <span>Sochen Board</span>
+      </div>
+      <nav className="crumbs" aria-label="Breadcrumb">
+        {here.length ? (
+          <>
+            <button onClick={() => window.dispatchEvent(new CustomEvent("sochen:go", { detail: { route: "timeline" } }))}>Timeline</button>
+            {repo && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span className="mono">{repo}</span>
+              </>
+            )}
+            <span aria-hidden="true">/</span>
+            <span className="here ellipsis" aria-current="page">{here[0]}</span>
+          </>
+        ) : (
+          <span className="here">Timeline</span>
+        )}
+      </nav>
+      <button className="jump" onClick={onJump} aria-label="Jump to a task, or start one (Ctrl K)">
+        <Search />
+        <span className="grow">Jump to a task, or start one</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+      <span className="user" title="The account on this computer">{state.user}</span>
+      <div className="winctl">
+        <button aria-label="Minimize" title="Minimize" onClick={() => api().minimize()}><Minimize /></button>
+        <button aria-label={maximized ? "Restore" : "Maximize"} title={maximized ? "Restore" : "Maximize"} onClick={() => api().maximize()}>
+          {maximized ? <Restore /> : <Maximize />}
+        </button>
+        <button className="close" aria-label="Close to the tray" title="Close to the tray" onClick={() => api().closeWindow()}><Close /></button>
+      </div>
+    </header>
+  );
+}
+
+function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }) {
+  const live = state.sessions.length;
+  const running = state.runs.filter((r) => r.status === "running" || r.status === "queued").length;
+  const counts: Partial<Record<Route, number>> = { threads: live, workflows: running, repos: state.repos.length };
+  const showTasks = nav.route === "task" || nav.route === "threads";
+  const byRepo = useMemo(() => {
+    const groups = new Map<string, AppState["sessions"]>();
+    for (const s of state.sessions) {
+      const repo = folderName(s.worktree?.repo ?? s.cwd);
+      groups.set(repo, [...(groups.get(repo) ?? []), s]);
+    }
+    return [...groups];
+  }, [state.sessions]);
+  const u = state.usage;
+  return (
+    <nav className="sidebar" aria-label="Sidebar">
+      <button className="new-task" onClick={() => go({ route: "new" })}>
+        <Plus />
+        <span className="grow">New task</span>
+        <kbd className="muted">Ctrl N</kbd>
+      </button>
+      <div className="nav">
+        {SECTIONS.map(({ route, label, icon: Icon }) => (
+          <button key={route} aria-current={nav.route === route || (route === "threads" && nav.route === "task") ? "page" : undefined} onClick={() => go({ route })}>
+            <Icon />
+            <span className="grow">{label}</span>
+            {route === "needs" && state.counts.needs > 0 && <span className="badge" aria-label={`${state.counts.needs} need you`}>{state.counts.needs}</span>}
+            {route !== "needs" && counts[route] ? <span className="count">{counts[route]}</span> : null}
+          </button>
+        ))}
+      </div>
+      {showTasks &&
+        byRepo.map(([repo, sessions]) => (
+          <div key={repo} className="side-list" aria-label={`Tasks in ${repo}`}>
+            <span className="nav-head mono">{repo}</span>
+            {sessions.map((s) => (
+              <button key={s.id} aria-current={nav.taskId === s.id ? "true" : undefined} onClick={() => go({ route: "task", taskId: s.id })}>
+                <StateMark s={s} />
+                <span className="grow ellipsis">{s.name}</span>
+                {s.verified?.verdict === "red" ? <span className="error" style={{ whiteSpace: "nowrap" }}>red</span> : <span className="count mono">{s.agent === "codex" ? "CX" : s.agent === "claude" ? "CC" : ""}</span>}
+              </button>
+            ))}
+          </div>
+        ))}
+      <div className="usage" aria-label="Today">
+        <span>Today, from the journal</span>
+        <span className="line"><span>Agent time</span><span className="mono">{u.agentMs ? duration(u.agentMs) : "none yet"}</span></span>
+        <span className="line"><span>Turns · green</span><span className="mono">{u.turns} · {u.green}</span></span>
+        <span className="line"><span>Merged</span><span className="mono">{u.merged}</span></span>
+        {u.costUsd !== null && (
+          <span className="line"><span>Cost, as Claude Code reports it</span><span className="mono">${u.costUsd.toFixed(2)}</span></span>
+        )}
+      </div>
+    </nav>
+  );
+}
+
+export function Shell({ state }: { state: AppState }) {
+  const [nav, setNav] = useState<Nav>({ route: "timeline" });
+  const [switching, setSwitching] = useState(false);
+
+  const go = useCallback<Navigate>((to) => {
+    setSwitching(false);
+    setNav(to);
+  }, []);
+
+  // Where the main process sends the window: a notification, the tray.
+  useEffect(() => {
+    const off = api().onGo((g: Go) => {
+      if (g.taskId) go({ route: "task", taskId: g.taskId });
+      else if (g.runId) go({ route: "workflows", runId: g.runId });
+      else if (g.route) go({ route: g.route });
+    });
+    const onCrumb = (e: Event) => go((e as CustomEvent).detail);
+    window.addEventListener("sochen:go", onCrumb);
+    return () => {
+      off();
+      window.removeEventListener("sochen:go", onCrumb);
+    };
+  }, [go]);
+
+  useEffect(() => {
+    const onKey = async (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "k") {
+        e.preventDefault();
+        setSwitching((v) => !v);
+      } else if (key === "n" && !e.shiftKey) {
+        e.preventDefault();
+        go({ route: "new" });
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        const last = await api().uiLast(nav.route === "task" ? (nav.taskId ?? null) : null);
+        if (!isError(last) && last.taskId) go({ route: "task", taskId: last.taskId });
+      } else if (/^[1-6]$/.test(e.key)) {
+        e.preventDefault();
+        go({ route: SECTIONS[Number(e.key) - 1].route });
+      } else if (e.key === ",") {
+        e.preventDefault();
+        go({ route: "settings" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [go, nav]);
+
+  let page: React.ReactNode;
+  switch (nav.route) {
+    case "needs":
+      page = <NeedsYou state={state} go={go} />;
+      break;
+    case "threads":
+      page = <Threads state={state} go={go} />;
+      break;
+    case "task":
+      page = nav.taskId ? <Workspace key={nav.taskId} state={state} taskId={nav.taskId} go={go} /> : <Threads state={state} go={go} />;
+      break;
+    case "workflows":
+      page = <Workflows state={state} runId={nav.runId ?? null} go={go} />;
+      break;
+    case "repos":
+      page = <Repos state={state} go={go} />;
+      break;
+    case "accounts":
+    case "settings":
+      page = <Accounts state={state} section={nav.route} go={go} />;
+      break;
+    case "new":
+      page = <NewTask state={state} go={go} prefill={nav.prefill} />;
+      break;
+    default:
+      page = <TimelinePage state={state} go={go} />;
+  }
+
+  return (
+    <ConfirmHost user={state.user} platform={state.platform}>
+      <div className="app">
+        <TitleBar state={state} nav={nav} onJump={() => setSwitching(true)} />
+        <div className="body">
+          <Sidebar state={state} nav={nav} go={go} />
+          <main className="content" id="main">{page}</main>
+        </div>
+        {switching && <Switcher state={state} current={nav.route === "task" ? (nav.taskId ?? null) : null} go={go} onClose={() => setSwitching(false)} />}
+      </div>
+    </ConfirmHost>
+  );
+}

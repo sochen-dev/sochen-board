@@ -1,163 +1,142 @@
 /**
- * OS notifications for the moments that need the person.
+ * OS notifications for "your move", and the digest for everything else.
  *
- * A session's change becomes a notification only on a transition worth
- * interrupting for: a new permission request (with Approve and Deny on
- * the notification itself), a finished turn with Sochen Board's own test
- * verdict, a queued prompt held back, or a session that stopped. Nothing
- * fires while it is merely working.
+ * notify-policy.mjs decides (interrupt, digest, or already told); this
+ * file shows the interruption the way each OS can:
  *
- * Windows needs a Start-menu shortcut carrying the app's AppUserModelID
- * before notifications show their buttons. The installer makes one; a
- * development run makes its own (see ensureDevShortcut in index.mjs).
+ *   - Windows: a toast with Approve and Deny (or Send anyway) buttons.
+ *     Buttons need a Start-menu shortcut carrying the app's
+ *     AppUserModelID; the installer makes one, a development run makes
+ *     its own (ensureDevShortcut in index.mjs).
+ *   - Linux: libnotify's own buttons through `notify-send --action`,
+ *     where that is installed and new enough; otherwise a plain
+ *     notification that opens the item when clicked.
+ *
+ * Risky actions (merging) are never offered on a notification: they need
+ * a passkey, so the notification opens the app instead.
  */
+import { spawn, execFile } from "node:child_process";
 import { Notification } from "electron";
+import { itemOf, notifySendArgs, runItemOf } from "./notify-policy.mjs";
 
-export function createNotifier({ find, closeTask, record, getSettings, onOpen, log }) {
-  const last = new Map(); // session id → key of what we last told the person
-  const live = new Map(); // keep shown notifications referenced until clicked
+/** Whether this Linux has a notify-send that knows --action. */
+function linuxActions() {
+  if (process.platform !== "linux") return Promise.resolve(false);
+  return new Promise((resolve) => {
+    execFile("notify-send", ["--help"], { timeout: 3_000 }, (err, stdout) => resolve(!err && /--action/.test(String(stdout))));
+  });
+}
 
-  function show(id, { title, body, actions = [], onAction, onReply, replyPlaceholder }) {
-    if (!getSettings().notify || !Notification.isSupported()) return;
+/**
+ * @param {object} o
+ * @param {import("./notify-policy.mjs").NotificationGate} o.gate
+ * @param {(id: string) => object | null} o.find      a live session by id
+ * @param {(event: object) => void} o.record          the journal
+ * @param {(target: { taskId?: string, runId?: string }) => void} o.onOpen
+ * @param {(runId: string, step: string, approve: boolean) => void} o.answerRun
+ * @param {string | null} o.icon                       a PNG for the notification
+ */
+export function createNotifier({ gate, find, record, onOpen, answerRun, icon = null, log = () => {} }) {
+  const live = new Set(); // keep shown notifications referenced until they close
+  const children = new Set();
+  let actionsOnLinux = null;
+  linuxActions().then((ok) => {
+    actionsOnLinux = ok;
+  });
+
+  /** Show one item; `actions` are `{ key, label, run }`. */
+  function show(item, actions) {
+    const open = () => onOpen({ taskId: item.taskId ?? undefined, runId: item.runId ?? undefined });
+    const pick = (key) => {
+      if (key === "default" || key === undefined) return open();
+      const action = actions.find((a) => a.key === key);
+      try {
+        action?.run();
+      } catch (err) {
+        log(`notification action failed: ${err.message}`);
+        open();
+      }
+    };
+    if (process.platform === "linux" && actionsOnLinux && actions.length) {
+      const child = spawn("notify-send", notifySendArgs({ title: item.title, body: item.body, actions, icon }), { stdio: ["ignore", "pipe", "ignore"] });
+      children.add(child);
+      let out = "";
+      child.stdout.on("data", (c) => (out += c));
+      child.on("error", () => children.delete(child));
+      child.on("close", () => {
+        children.delete(child);
+        const key = out.trim().split(/\r?\n/).at(-1);
+        if (key) pick(key);
+      });
+      return;
+    }
+    if (!Notification.isSupported()) return;
     const n = new Notification({
-      title,
-      body,
-      actions,
-      silent: false,
-      timeoutType: actions.length || onReply ? "never" : "default",
-      ...(onReply ? { hasReply: true, replyPlaceholder: replyPlaceholder ?? "Reply…" } : {}),
+      title: item.title,
+      body: item.body,
+      ...(icon ? { icon } : {}),
+      actions: process.platform === "win32" ? actions.map((a) => ({ type: "button", text: a.label })) : [],
+      timeoutType: actions.length ? "never" : "default",
     });
-    n.on("click", () => onOpen(id));
-    n.on("action", (details, legacyIndex) => onAction?.(details?.actionIndex ?? legacyIndex));
-    n.on("reply", (details, legacyReply) => {
-      const text = String(details?.reply ?? legacyReply ?? "").trim();
-      if (text) onReply?.(text);
-    });
+    n.on("click", open);
+    n.on("action", (details, legacyIndex) => pick(actions[details?.actionIndex ?? legacyIndex]?.key));
     n.on("close", () => live.delete(n));
-    n.on("failed", (_e, error) => log?.(`notification failed: ${error}`));
-    live.set(n, id);
+    n.on("failed", (_e, error) => log(`notification failed: ${error}`));
+    live.add(n);
     n.show();
   }
 
-  /** A reply typed into a notification: the next prompt, now if the agent
-      is free, otherwise queued behind what it is doing. */
-  function replyTo(id, text) {
-    const current = find(id);
-    if (!current) return;
-    try {
-      if (current.status === "idle" || current.status === "done") current.prompt(text);
-      else current.enqueue(text);
-      log?.(`replied from the notification`);
-    } catch (err) {
-      log?.(`reply from the notification failed: ${err.message}`);
-      onOpen(id);
+  /** The buttons an item gets on the notification itself: never a risky one. */
+  function actionsFor(item) {
+    const s = item.taskId ? find(item.taskId) : null;
+    if (item.kind === "ask" && s) {
+      const p = s.pendingPermission;
+      const allow = p?.options?.find((o) => /allow/i.test(o.kind ?? o.optionId))?.optionId ?? "allow_once";
+      const reject = p?.options?.find((o) => /reject/i.test(o.kind ?? o.optionId))?.optionId ?? "reject_once";
+      const answer = (option, word) => () => {
+        const current = find(item.taskId);
+        if (current?.pendingPermission?.requestId !== p?.requestId) return;
+        current.answerPermission(option);
+        record({ type: "answered", from: "notification", id: item.taskId });
+        log(`answered ${word} from the notification`);
+      };
+      return [
+        { key: "approve", label: "Approve", run: answer(allow, "approve") },
+        { key: "deny", label: "Deny", run: answer(reject, "deny") },
+      ];
     }
+    if (item.kind === "held" && s) {
+      return [{ key: "send", label: "Send anyway", run: () => find(item.taskId)?.sendNext() }];
+    }
+    if (item.kind === "person" && !item.risky && item.answer !== "text") {
+      return [
+        { key: "approve", label: "Approve", run: () => answerRun(item.runId, item.step, true) },
+        { key: "reject", label: "Reject", run: () => answerRun(item.runId, item.step, false) },
+      ];
+    }
+    return [];
   }
 
-  function keyOf(s) {
-    if (s.status === "blocked" && s.pendingPermission) return `ask:${s.pendingPermission.requestId}`;
-    if (s.status === "done") return `done:${s.turns}:${s.held ? "held" : s.verified?.verdict ?? "-"}`;
-    if (s.status === "error" || s.status === "exited") return `end:${s.status}`;
-    return null;
+  function consider(item) {
+    if (!item) return null;
+    const decision = gate.decide(item);
+    if (decision === "toast") show(item, actionsFor(item));
+    return decision;
   }
 
-  return function onChange(session) {
-    if (!session) return;
-    const s = session.snapshot();
-    const key = keyOf(s);
-    if (!key || last.get(s.id) === key) return;
-    last.set(s.id, key);
-    const who = `${s.agentLabel} · ${s.name}`;
-
-    if (key.startsWith("ask:") && s.pendingPermission.answer === "text") {
-      const p = s.pendingPermission;
-      show(s.id, {
-        title: `${who} asks`,
-        body: p.toolCall?.title ?? "A question for you",
-        replyPlaceholder: "Your answer…",
-        onReply: (text) => {
-          const current = find(s.id);
-          if (current?.pendingPermission?.requestId === p.requestId) current.answerPermission(undefined, text);
-        },
-      });
-      return;
-    }
-    if (key.startsWith("ask:")) {
-      const p = s.pendingPermission;
-      const allow = p.options?.find((o) => /allow/i.test(o.kind ?? o.optionId))?.optionId ?? "allow_once";
-      const reject = p.options?.find((o) => /reject/i.test(o.kind ?? o.optionId))?.optionId ?? "reject_once";
-      show(s.id, {
-        title: `${who} needs you`,
-        body: p.toolCall?.title ?? "Permission requested",
-        actions: [{ type: "button", text: "Approve" }, { type: "button", text: "Deny" }],
-        onAction: (index) => {
-          const current = find(s.id);
-          if (current?.pendingPermission?.requestId !== p.requestId) return;
-          current.answerPermission(index === 0 ? allow : reject);
-          record?.({ type: "answered", from: "notification", id: s.id });
-          log?.(`answered ${index === 0 ? "approve" : "deny"} from the notification`);
-        },
-      });
-      return;
-    }
-    if (key.startsWith("done:")) {
-      if (s.held) {
-        show(s.id, {
-          title: `${who}: next prompt held`,
-          body: s.held.reason,
-          actions: [{ type: "button", text: "Send anyway" }, { type: "button", text: "Open" }],
-          onAction: (index) => {
-            if (index !== 0) return onOpen(s.id);
-            try {
-              find(s.id)?.sendNext();
-            } catch (err) {
-              log?.(err.message);
-              onOpen(s.id);
-            }
-          },
-          replyPlaceholder: `Tell ${s.name} what to do instead…`,
-          onReply: (text) => replyTo(s.id, text),
-        });
-        return;
-      }
-      const v = s.verified;
-      const counts = v?.counts ? `, ${v.counts.passed}/${v.counts.total}` : "";
-      let body = "Turn finished. No test command found to check it with.";
-      if (v?.verdict === "green") body = `Tests green${counts}, checked by Sochen Board.`;
-      else if (v?.verdict === "red") body = `Tests failing${counts}, checked by Sochen Board.`;
-      else if (v) body = `Tests unclear: ${v.reason}.`;
-      if (s.assistant) body = "Replied. Open to read it.";
-      if (s.worktree && v?.verdict === "green") {
-        const size = s.changes?.files ? ` ${s.changes.files} file${s.changes.files === 1 ? "" : "s"}, +${s.changes.added} −${s.changes.removed}.` : "";
-        show(s.id, {
-          title: `${who} is ready to merge`,
-          body: `${body}${size}`,
-          actions: [{ type: "button", text: "Merge" }, { type: "button", text: "Open" }],
-          replyPlaceholder: `Not yet? Tell ${s.name} what to change…`,
-          onReply: (text) => replyTo(s.id, text),
-          onAction: (index) => {
-            if (index !== 0) return onOpen(s.id);
-            find(s.id)?.merge()
-              .then((sha) => {
-                closeTask(s.id);
-                log?.(`merged ${s.name} as ${sha} from the notification`);
-              })
-              .catch((err) => {
-                log?.(`merge from the notification failed: ${err.message}`);
-                onOpen(s.id);
-              });
-          },
-        });
-        return;
-      }
-      show(s.id, {
-        title: `${who} finished`,
-        body,
-        replyPlaceholder: `Next, ${s.name} should…`,
-        onReply: (text) => replyTo(s.id, text),
-      });
-      return;
-    }
-    show(s.id, { title: `${who} stopped`, body: s.error ?? "The agent exited." });
+  return {
+    /** A session changed. */
+    session(session) {
+      if (!session) return null;
+      return consider(itemOf(typeof session.snapshot === "function" ? session.snapshot() : session));
+    },
+    /** A run is waiting on the person at `waiting.step`. */
+    run(run, waiting, { risky = false } = {}) {
+      return consider({ ...runItemOf(run, waiting), risky, answer: waiting.answer });
+    },
+    close() {
+      for (const child of children) child.kill();
+      for (const n of live) n.close();
+    },
   };
 }

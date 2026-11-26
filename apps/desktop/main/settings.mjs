@@ -30,6 +30,15 @@ export const DEFAULTS = {
   pillPosition: null,
   // Workflow runs neither start nor resume while the computer is on battery.
   pauseRunsOnBattery: true,
+  // Only "your move" interrupts; in these hours it waits in the panel's digest too.
+  quietHours: { on: false, from: "22:00", to: "08:00" },
+  // Projects (folders) whose items never interrupt; they wait in the digest.
+  mutedProjects: [],
+  // What a new task may do, per agent, unless the New task form says otherwise.
+  defaultPermission: { claude: "ask", codex: "edits" },
+  // The timeline's zoom and the agent groups folded away.
+  zoom: "today", // 1h | today | since
+  collapsedAgents: [],
 };
 
 export class Settings {

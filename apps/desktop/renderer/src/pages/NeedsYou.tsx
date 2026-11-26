@@ -1,0 +1,171 @@
+/**
+ * Needs you: every item waiting on the person in one queue, answered in
+ * place. J and K move, A takes the main action, D the other one, R puts
+ * the cursor in the reply, Enter opens the task. Merging, and approving
+ * a workflow step that merges, asks for a passkey first.
+ */
+import { useEffect, useRef, useState } from "react";
+import { ago, type AppState, type NeedItem } from "../api";
+import { useAct } from "../act";
+import type { Navigate } from "../Shell";
+import { AgentChip, Chip } from "../ui";
+
+function Decision({ item, user, go, replyRef }: { item: NeedItem; user: string; go: Navigate; replyRef: React.RefObject<HTMLInputElement | null> }) {
+  const { act, error, busy } = useAct();
+  const [text, setText] = useState("");
+  useEffect(() => setText(""), [item.key]);
+  const agent = item.meta.split(" · ")[0];
+  const risky = item.actions.some((a) => a.risky);
+  const needsText = item.actions.some((a) => a.needsText);
+  const open = () => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : go({ route: "task", taskId: item.id }));
+  return (
+    <section className="decision" aria-label="Decision" aria-live="polite">
+      <div className="row">
+        <AgentChip label={agent} />
+        <span className="muted">{item.meta}{item.since ? ` · ${ago(item.since)} ago` : ""}</span>
+      </div>
+      <h2>{item.title}</h2>
+      {item.chips.length > 0 && (
+        <div className="chips">{item.chips.map((c) => <Chip key={c.text} tone={c.tone}>{c.tone === "pass" ? "✓ " : ""}{c.text}</Chip>)}</div>
+      )}
+      {item.failing.length > 0 && (
+        <div className="failing" aria-label="Failing tests">
+          <span className="muted" style={{ fontFamily: "var(--sans)" }}>Failing, from Sochen Board's own test run</span>
+          {item.failing.map((f) => <span key={f}><span className="x" aria-hidden="true">✗</span>{f}</span>)}
+        </div>
+      )}
+      {item.kind === "permission" && <div className="cmdline">{item.command}</div>}
+      {item.detail && item.kind !== "held" && <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{item.detail}</p>}
+      {item.queue.length > 0 && (
+        <div className="label">
+          <span className="hint">{item.kind === "held" ? "Held until you choose" : "Queued after it"}</span>
+          <ol className="queue-list">
+            {item.queue.map((q, i) => <li key={i} className="queue-item"><span className="n">{i + 1}</span><span>{q}</span></li>)}
+          </ol>
+        </div>
+      )}
+      {item.note && <p className="muted" style={{ margin: 0 }}>{item.note}</p>}
+      {item.kind === "permission" && <p className="muted" style={{ margin: 0 }}>One click is enough: this only lets your own agent carry on in its own folder.</p>}
+      {(item.reply || needsText) && (
+        <form
+          className="row"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!text.trim()) return;
+            const action = item.actions.find((a) => a.needsText) ?? { id: "reply", label: "Reply" };
+            if (await act(item, action, text)) setText("");
+          }}
+        >
+          <input
+            ref={replyRef}
+            className="field grow"
+            aria-label={needsText ? "Your answer" : `Reply to ${agent}`}
+            placeholder={needsText ? "Your answer" : `Reply to ${agent}, for example: fix the failing tests first`}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <button type="submit" className="btn" disabled={!text.trim() || busy}>{needsText ? "Send" : "Reply"}</button>
+        </form>
+      )}
+      <div className="decide-row">
+        {item.actions.filter((a) => !a.needsText).map((a) => (
+          <button key={a.id} className={`btn ${a.primary ? "primary" : ""}`} style={{ height: 34 }} disabled={busy} onClick={() => act(item, a)}>
+            {a.label}
+            {a.primary && <kbd>A</kbd>}
+          </button>
+        ))}
+        <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : "the thread"}</button>
+        <span className="acting">{risky ? `Approving as ${user} · passkey or security key, checked by Sochen Board` : `Answering as ${user} · one click, your own agent`}</span>
+      </div>
+      {error && <span className="error" role="alert">{error}</span>}
+    </section>
+  );
+}
+
+export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
+  const items = state.needs;
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
+  const index = Math.max(0, items.findIndex((i) => i.key === pickedKey));
+  const current = items[index] ?? null;
+  const { act } = useAct();
+  const replyRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector(".scrim")) return;
+      if (!items.length) return;
+      const move = (d: number) => {
+        const next = items[Math.min(items.length - 1, Math.max(0, index + d))];
+        setPickedKey(next.key);
+        (listRef.current?.querySelector(`[data-key="${CSS.escape(next.key)}"]`) as HTMLElement | null)?.focus();
+      };
+      const key = e.key.toLowerCase();
+      if (key === "j") move(1);
+      else if (key === "k") move(-1);
+      else if (key === "a" && current) {
+        const a = current.actions.find((x) => x.primary && !x.needsText);
+        if (a) act(current, a);
+      } else if (key === "d" && current) {
+        const a = current.actions.find((x) => !x.primary && !x.needsText);
+        if (a) act(current, a);
+      } else if (key === "r") {
+        e.preventDefault();
+        replyRef.current?.focus();
+      } else if (e.key === "Enter" && current && target.closest(".q-list")) {
+        current.source === "run" ? go({ route: "workflows", runId: current.id }) : go({ route: "task", taskId: current.id });
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [items, index, current, act, go]);
+
+  return (
+    <div className="needs-page">
+      <section className="queue-col" aria-label="Queue">
+        <div className="page-head">
+          <h1>Needs you</h1>
+          <span className="sub">Agents never approve. You do, as {state.user} on this computer.</span>
+        </div>
+        <div className="q-list" role="listbox" aria-label="Waiting on you" ref={listRef}>
+          {items.map((item) => (
+            <button
+              key={item.key}
+              data-key={item.key}
+              role="option"
+              aria-selected={item === current}
+              className="q-item"
+              onClick={() => setPickedKey(item.key)}
+              onDoubleClick={() => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : go({ route: "task", taskId: item.id }))}
+            >
+              <span className={`mark ${["held", "red", "stopped"].includes(item.kind) ? "failed" : item.source === "stored" ? "idle" : "needs"}`} aria-hidden="true" />
+              <span className="grow" style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                <span className="t ellipsis">{item.kind === "permission" ? `${item.name}: ${item.command}` : item.name}</span>
+                <span className="m ellipsis">{item.meta}</span>
+              </span>
+              <span className={`st ${item.state}`}>{item.state}</span>
+            </button>
+          ))}
+          {!items.length && (
+            <div className="empty">
+              <span className="big">Nothing needs you</span>
+              <span>{state.counts.working ? `${state.counts.working} agent${state.counts.working === 1 ? " is" : "s are"} working.` : "Your agents are idle."} New asks show up here, in the tray and on the pill.</span>
+            </div>
+          )}
+        </div>
+        <div className="keys" aria-label="Keys"><span>J K move</span><span>A approve</span><span>D deny</span><span>R reply</span><span>Enter open</span></div>
+      </section>
+      {current ? (
+        <Decision item={current} user={state.user} go={go} replyRef={replyRef} />
+      ) : (
+        <section className="decision">
+          <h2>All clear</h2>
+          <p className="muted" style={{ margin: 0 }}>Only "your move" interrupts you: a permission, a question, a held step, red tests, a stopped agent, or a workflow asking. Finished work waits in the tray's digest.</p>
+        </section>
+      )}
+    </div>
+  );
+}

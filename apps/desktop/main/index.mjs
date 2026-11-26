@@ -1,64 +1,96 @@
 /**
  * Sochen Board: the Electron main process.
  *
- * Sochen Board lives in the tray. One click on the icon opens a compact
- * panel anchored to it: what needs you, what your agents are doing, and
- * a line to start the next task. Everything else (diffs, history, the
- * terminal) opens in the full window, on demand.
+ * The app is a desktop window (the timeline, a workspace per task, the
+ * Needs-you queue, workflows, accounts) plus a tray icon, its popup and
+ * a pill above the taskbar. The window is frameless and draws its own
+ * title bar.
  *
  * This process owns every agent session (@sochen/engine's fleet), the
  * local store and journal (@sochen/store), workflow runs
  * (@sochen/orchestrator, whose agent steps are sessions in the same
- * fleet), the permission relay Claude Code asks through (relay.mjs), the
- * OS notifications (notify.mjs) and the tray icon (tray-icon.mjs). The pages talk to it over IPC only; the
- * relay is the single loopback HTTP listener, guarded by a per-run token.
- * Nothing here opens an outbound connection.
+ * fleet), the permission relay Claude Code asks through (relay.mjs),
+ * notifications (notify.mjs), passkey checks (passkey.mjs) and the tray
+ * icon. The pages render what it sends and ask it to act over IPC; all
+ * logic stays here.
+ *
+ * The pages are served to the app's own windows from 127.0.0.1 with a
+ * per-run token (serve.mjs), because WebAuthn needs a localhost origin.
+ * The windows' session refuses every request that is not to the app's
+ * own pages or a task's own local dev server, so the app makes no
+ * outbound connection of its own.
  */
-import { app, BrowserWindow, Menu, Tray, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, screen, session as electronSession, shell } from "electron";
+import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, screen, session as electronSession, shell } from "electron";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { userInfo } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rank } from "@sochen/engine/attention.mjs";
+import { taskDiff } from "@sochen/engine/diff.mjs";
 import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
-import { sweepWorktrees } from "@sochen/engine/worktree.mjs";
+import { testCommandFor } from "@sochen/engine/verify.mjs";
+import { git, repoRoot, sweepWorktrees } from "@sochen/engine/worktree.mjs";
 import { Journal, digest, today } from "@sochen/engine/journal.mjs";
 import { FleetRunner, Orchestrator, formatError } from "@sochen/orchestrator";
 import { openStore } from "@sochen/store";
+import { describeAgents, permissionsFor } from "./agents-info.mjs";
 import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
+import { leftOff } from "./left-off.mjs";
+import { leadsToMerge, needsQueue } from "./needs.mjs";
 import { createNotifier } from "./notify.mjs";
+import { NotificationGate } from "./notify-policy.mjs";
+import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
+import { TOKEN_HEADER, servePages } from "./serve.mjs";
 import { Settings } from "./settings.mjs";
+import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
+import { TaskUiState } from "./ui-state.mjs";
 
 const APP_ID = "dev.sochen.board";
 // Windows routes notification button clicks to the app through this COM id.
 const TOAST_CLSID = "{79A195A0-F559-41F6-87BF-FAADA8421260}";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
-const PRELOAD = join(HERE, "..", "preload.cjs");
-// 440 for the panel itself plus the 10 px margin its shadow lives in, each side.
-const PANEL_WIDTH = 460;
+const PRELOAD = join(ROOT, "preload.cjs");
+const ICON = join(ROOT, "assets", "icon.png");
+// The popup's own width plus the 10 px margin its shadow lives in, each side.
+const PANEL_WIDTH = 400;
 const PILL_SIZE = { width: 380, height: 300 };
 const TOKEN = randomBytes(24).toString("hex");
+const PAGE_TOKEN = randomBytes(24).toString("hex");
 const DEV_URL = process.env.VITE_DEV_SERVER_URL || null;
+const USER = (() => {
+  try {
+    return userInfo().username || "you";
+  } catch {
+    return "you";
+  }
+})();
 
 let settings;
 let store;
 let fleet;
 let external;
 let journal;
+let pages = null; // { origin } of the served renderer
 let orchestrator = null; // null when the store could not open
 let workflowRunner = null;
 let keepAwake = null;
+let notifier = null;
+let gate = null;
+let passkeys = null;
+let uiState = null;
 let onBattery = false;
-let awayFrom = null; // when the panel was last put away
+let awayFrom = null; // when the app was last put away
+let sinceLeft = null; // the same, kept for the timeline's "since you left"
 let away = null; // the digest shown after a while away, until dismissed
 let hookServer = null;
 let hookError = null;
@@ -68,19 +100,75 @@ let pill = null;
 let full = null;
 let quitting = false;
 let agents = [];
+/** The fleet's agents, with the permission modes each driver can keep. */
+const catalog = () => fleetAgentCatalog().map((a) => ({ ...a, permissions: permissionsFor(a.id).modes, permissionNote: permissionsFor(a.id).note }));
 let editors = []; // the editors installed here, for each task's Open menu
 let taskbarDark = true;
 const seen = new Set(); // "<id>:<turns>" the person has looked at
+const asked = new Map(); // session id → the permission request last journaled
 
 const log = (line) => console.log(`[sochen] ${line}`);
 
 // ── State ────────────────────────────────────────────────────────────
 
+function liveSessions() {
+  return rank([...fleet.list(), ...external.list()], seen);
+}
+
+function runList(limit = 40) {
+  return orchestrator && !orchestrator.stopped ? orchestrator.list({ limit }) : [];
+}
+
+function runIds() {
+  try {
+    return new Set(store.sql("SELECT id FROM runs").all().map((r) => r.id));
+  } catch {
+    return new Set();
+  }
+}
+
+function storedNeeds() {
+  try {
+    return store.needsYou();
+  } catch {
+    return [];
+  }
+}
+
+/** Past tasks for the Threads list: the store's, without workflow runs and live ones. */
+function history(live) {
+  let rows = [];
+  try {
+    rows = store.listTasks({ limit: 60 });
+  } catch {
+    return [];
+  }
+  const runs = runIds();
+  const ids = new Set(live.map((s) => s.id));
+  return rows
+    .filter((t) => !runs.has(t.id) && !ids.has(t.id))
+    .map(({ id, title, agent, status, verdict, project, updatedAt }) => ({ id, title, agent, status, verdict, project, updatedAt }));
+}
+
+function usage() {
+  const d = digest(today(journal.events));
+  const turns = today(journal.events).filter((e) => e.type === "turn").length;
+  const cost = fleet.list().reduce((sum, s) => sum + (typeof s.costUsd === "number" ? s.costUsd : 0), 0);
+  return { agentMs: d.agentMs, turns, green: d.green, merged: d.merged, costUsd: cost || null };
+}
+
+function repoList(live) {
+  const known = settings.get().repos;
+  return known.map((r) => {
+    const here = live.filter((s) => (s.worktree?.repo ?? s.cwd ?? "").toLowerCase().startsWith(r.path.toLowerCase()));
+    return { ...r, tasks: here.length, worktrees: here.filter((s) => s.worktree).length, needs: here.filter((s) => s.attention.tier <= 1).length };
+  });
+}
+
 function snapshot() {
-  const sessions = rank([...fleet.list(), ...external.list()], seen);
-  const runs = orchestrator && !orchestrator.stopped ? orchestrator.list({ limit: 20 }) : [];
-  // A run waiting on an answer needs you as much as a task does.
-  const needs = sessions.filter((s) => s.attention.tier <= 1).length + runs.filter((r) => r.waiting.length).length;
+  const sessions = liveSessions();
+  const runs = runList();
+  const needs = needsQueue({ sessions, runs, stored: storedNeeds() });
   const working = sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
   return {
     sessions,
@@ -90,10 +178,19 @@ function snapshot() {
     settings: { ...settings.get(), hookToken: undefined },
     hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
     today: digest(today(journal.events)),
+    usage: usage(),
     runs,
+    needs,
+    digest: gate?.digest ?? [],
+    history: history(sessions),
+    repos: repoList(sessions),
     away,
-    counts: { needs, working },
+    sinceLeft,
+    counts: { needs: needs.length, working },
+    user: USER,
+    passkeys: passkeys ? passkeys.registered().length : 0,
     platform: process.platform,
+    window: { maximized: Boolean(full && !full.isDestroyed() && full.isMaximized()) },
   };
 }
 
@@ -113,8 +210,7 @@ function pushState() {
 
 function trayState(state) {
   if (!settings.get().notify) return "paused";
-  const urgent = state.sessions.filter((s) => s.attention.tier === 0);
-  if (urgent.some((s) => s.verified?.verdict === "red" || s.held || s.status === "error")) return "red";
+  if (state.sessions.some((s) => s.attention.tier === 0 && (s.verified?.verdict === "red" || s.held || s.status === "error"))) return "red";
   if (state.counts.needs > 0) return "needs";
   if (state.counts.working > 0) return "working";
   return "quiet";
@@ -133,8 +229,7 @@ function updateTray(state = snapshot()) {
     tray.setImage(trayImage(kind));
     lastTrayKind = kind;
   }
-  const parts = [`${state.counts.needs} need you`, `${state.counts.working} working`];
-  tray.setToolTip(`Sochen Board · ${parts.join(" · ")}`);
+  tray.setToolTip(`Sochen Board · ${state.counts.needs} need you · ${state.counts.working} working`);
 }
 
 /** Windows' taskbar follows its own light/dark setting, separate from apps. */
@@ -158,8 +253,9 @@ function readTaskbarTheme() {
 
 function trayMenu() {
   return Menu.buildFromTemplate([
-    { label: "Open Sochen Board", click: () => showPanel() },
-    { label: "Full view", accelerator: settings.get().shortcut, click: () => showFull() },
+    { label: "Open Sochen Board", click: () => showFull() },
+    { label: "Needs you", click: () => showFull({ route: "needs" }) },
+    { label: "Show the popup", accelerator: settings.get().shortcut, click: () => showPanel() },
     { type: "separator" },
     {
       label: "Pause notifications",
@@ -186,22 +282,34 @@ function createTray() {
   tray.setToolTip("Sochen Board");
   tray.on("click", () => togglePanel());
   tray.on("right-click", () => tray.popUpContextMenu(trayMenu()));
-  // Many Linux trays only ever show a menu, so the menu opens the panel too.
+  // Many Linux trays only ever show a menu, so the menu opens the app too.
   if (process.platform === "linux") tray.setContextMenu(trayMenu());
 }
 
 // ── Windows ──────────────────────────────────────────────────────────
 
+const pageOrigin = () => (DEV_URL ? new URL(DEV_URL).origin : pages?.origin);
+
 function loadView(win, view) {
-  if (DEV_URL) return win.loadURL(`${DEV_URL}?view=${view}`);
-  return win.loadFile(join(ROOT, "dist", "renderer", "index.html"), { query: { view } });
+  return win.loadURL(`${DEV_URL ?? pages.origin}/?view=${view}`);
 }
 
 // Spellcheck is off: on Windows and Linux, Chromium would download its
 // dictionaries from the internet, and this app makes no outbound connections.
-const WEB_PREFERENCES = { preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false };
+const WEB_PREFERENCES = { preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, webSecurity: true };
 
-const background = () => (nativeTheme.shouldUseDarkColors ? "#181B1E" : "#FFFFFF");
+const background = () => (nativeTheme.shouldUseDarkColors ? "#14110E" : "#F6F2EA");
+
+/** Pages stay on the app's own origin; links to a task's local server open outside. */
+function guard(win) {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url) && !url.startsWith(pageOrigin())) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith(pageOrigin())) event.preventDefault();
+  });
+}
 
 function createPanel() {
   panel = new BrowserWindow({
@@ -216,35 +324,37 @@ function createPanel() {
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    // The panel draws its own rounded body and shadow on a clear window.
+    // The popup draws its own rounded body and shadow on a clear window.
     transparent: true,
     hasShadow: false,
     backgroundColor: "#00000000",
     title: "Sochen Board",
     webPreferences: WEB_PREFERENCES,
   });
+  guard(panel);
   panel.on("blur", () => {
     if (!panel.webContents.isDevToolsOpened()) panel.hide();
   });
-  panel.on("hide", () => {
-    awayFrom = Date.now();
-  });
+  panel.on("hide", markAway);
   loadView(panel, "panel");
 }
 
-/** Open the panel just above the pill, inside the work area. */
+function markAway() {
+  awayFrom = Date.now();
+}
+
+/** Open the popup just above the pill, inside the work area. */
 function placeAbovePill() {
   const b = pill.getBounds();
   const area = screen.getDisplayMatching(b).workArea;
   const [w, h] = panel.getSize();
   const gap = 8;
-  // The capsule sits in the window's bottom-right corner.
   const x = Math.min(Math.max(b.x + b.width - w, area.x + gap), area.x + area.width - w - gap);
   const y = Math.min(Math.max(b.y + b.height - 56 - h, area.y + gap), area.y + area.height - h - gap);
   panel.setPosition(x, y);
 }
 
-/** Anchor the panel to the tray icon, inside the work area, whatever edge the taskbar is on. */
+/** Anchor the popup to the tray icon, inside the work area, whatever edge the taskbar is on. */
 function placePanel() {
   const bounds = tray?.getBounds();
   const point = bounds?.width
@@ -267,10 +377,14 @@ function placePanel() {
 /** Ten minutes or more away: summarise what happened meanwhile, if anything did. */
 const AWAY_MS = 10 * 60_000;
 function noteReturn() {
-  if (!awayFrom || Date.now() - awayFrom < AWAY_MS) return;
-  const d = digest(journal.since(new Date(awayFrom).toISOString()));
-  const happened = d.green + d.red + d.errors + d.queueSent + d.held + d.merged;
-  if (happened) away = { ...d, minutes: Math.round((Date.now() - awayFrom) / 60_000) };
+  if (!awayFrom) return;
+  if (Date.now() - awayFrom >= AWAY_MS) {
+    sinceLeft = new Date(awayFrom).toISOString();
+    const d = digest(journal.since(sinceLeft));
+    const happened = d.green + d.red + d.errors + d.queueSent + d.held + d.merged;
+    if (happened) away = { ...d, minutes: Math.round((Date.now() - awayFrom) / 60_000) };
+  }
+  awayFrom = null;
 }
 
 function showPanel({ fromPill = false } = {}) {
@@ -316,6 +430,7 @@ function createPill() {
     title: "Sochen Board pill",
     webPreferences: WEB_PREFERENCES,
   });
+  guard(pill);
   pill.setAlwaysOnTop(true, "floating");
   // Clicks pass through the clear parts of the window to whatever is under them.
   pill.setIgnoreMouseEvents(true, { forward: true });
@@ -345,43 +460,60 @@ function togglePanel() {
   else showPanel();
 }
 
-function showFull(focusId = null) {
+/** The desktop window. `go` tells the page where to go: `{ route, taskId, runId }`. */
+function showFull(go = null) {
+  noteReturn();
   if (!full || full.isDestroyed()) {
+    const area = screen.getPrimaryDisplay().workArea;
     full = new BrowserWindow({
-      width: 1100,
-      height: 760,
-      minWidth: 720,
-      minHeight: 480,
+      width: Math.min(1440, area.width - 40),
+      height: Math.min(900, area.height - 40),
+      minWidth: 960,
+      minHeight: 600,
       show: false,
+      frame: false,
       title: "Sochen Board",
+      icon: ICON,
       backgroundColor: background(),
-      autoHideMenuBar: true,
       webPreferences: WEB_PREFERENCES,
     });
-    if (process.platform === "win32") full.setBackgroundMaterial?.("mica");
+    guard(full);
+    const sendWindow = () => {
+      if (!full.isDestroyed()) full.webContents.send("window", { maximized: full.isMaximized(), focused: full.isFocused() });
+    };
+    for (const event of ["maximize", "unmaximize", "focus", "blur"]) full.on(event, sendWindow);
+    full.on("blur", markAway);
+    full.on("focus", () => {
+      noteReturn();
+      pushState();
+    });
     // Closing the window returns to the tray; Quit is in the tray menu.
     full.on("close", (event) => {
       if (!quitting) {
         event.preventDefault();
+        uiState?.flush();
         full.hide();
       }
     });
     loadView(full, "full");
-    full.once("ready-to-show", () => full.show());
+    full.once("ready-to-show", () => {
+      full.show();
+      if (go) full.webContents.send("go", go);
+    });
   } else {
+    if (full.isMinimized()) full.restore();
     full.show();
     full.focus();
+    if (go) full.webContents.send("go", go);
   }
-  if (focusId) full.webContents.send("focus", focusId);
   panel?.hide();
   pushState();
 }
 
-function openSession(id) {
-  if (panel?.isVisible() || !full?.isVisible()) showPanel();
-  for (const win of [panel, full]) {
-    if (win && !win.isDestroyed()) win.webContents.send("focus", id);
-  }
+function openTarget({ taskId, runId } = {}) {
+  if (taskId) showFull({ route: "task", taskId });
+  else if (runId) showFull({ route: "workflows", runId });
+  else showFull({ route: "needs" });
 }
 
 // ── Sessions from the person's own terminal ──────────────────────────
@@ -412,7 +544,7 @@ async function syncHookServer() {
   pushState();
 }
 
-// ── IPC ──────────────────────────────────────────────────────────────
+// ── Actions ──────────────────────────────────────────────────────────
 
 function session(id) {
   const s = fleet.get(id) ?? external.get(id);
@@ -420,16 +552,249 @@ function session(id) {
   return s;
 }
 
-/** A task Sochen Board started itself: Run needs its folder and its ports. */
+/** A task Sochen Board started itself: Run, the diff and Merge need its folder. */
 function ownTask(id) {
   const s = fleet.get(id);
-  if (!s) throw new Error(external.get(id) ? "Run works for tasks Sochen Board started" : "that task is gone");
+  if (!s) throw new Error(external.get(id) ? "this works for tasks Sochen Board started" : "that task is gone");
   return s;
 }
 
+/** Send a prompt now when the agent is free, or line it up behind what it is doing. */
+function promptOrQueue(id, text, extra = {}) {
+  const s = session(id);
+  const prompt = String(text ?? "").trim();
+  if (!prompt) throw new Error("say what the agent should do");
+  if (s.status === "idle" || s.status === "done") {
+    s.prompt(prompt);
+    journal.add({ type: "prompted", id, prompt, ...extra });
+    return { sent: true };
+  }
+  s.enqueue(prompt);
+  return { queued: true };
+}
+
+/** What a risky action is, for its confirmation: the purpose and what typing it takes. */
+function riskyPurpose({ action, id, step }) {
+  if (action === "merge") {
+    const s = ownTask(id);
+    return { purpose: `merge:${id}`, expected: s.name, describe: `Merge "${s.name}" into ${basename(s.worktree?.repo ?? s.cwd)} as one commit, as ${USER}.` };
+  }
+  if (action === "runApprove") {
+    const run = orchestrator?.get(id);
+    if (!run) throw new Error("that run is gone");
+    return { purpose: `run:${id}:${step}`, expected: run.workflow ?? "approve", describe: `Approve "${step}" in ${run.workflow ?? "the workflow"}; it then merges into ${basename(run.repo)}, as ${USER}.` };
+  }
+  throw new Error("that action needs no confirmation");
+}
+
+async function merge(id, proof) {
+  const s = ownTask(id);
+  const { purpose, expected } = riskyPurpose({ action: "merge", id });
+  passkeys.confirm(proof, purpose, { expected });
+  const sha = await s.merge();
+  journal.add({ type: "merged", id, sha, confirmedBy: proof.kind === "typed" ? "typed" : "passkey" });
+  fleet.close(id);
+  return { sha };
+}
+
+function answerRun(runId, step, approve, text = null, proof = null) {
+  if (!orchestrator) throw new Error("workflows need the local store, which could not open");
+  const run = orchestrator.get(runId);
+  if (!run) throw new Error("that run is gone");
+  if (approve !== false && leadsToMerge(run, step)) {
+    const { purpose, expected } = riskyPurpose({ action: "runApprove", id: runId, step });
+    passkeys.confirm(proof, purpose, { expected });
+  }
+  orchestrator.answer({ runId, step, approve: approve !== false, text: text ?? null });
+}
+
+/** One action on a Needs-you item; the item's own description says which apply. */
+async function act(key, actionId, { text = null, proof = null, option = null } = {}) {
+  const [source, id, step] = String(key).split(":");
+  if (source === "task") {
+    const s = session(id);
+    switch (actionId) {
+      case "approve":
+      case "deny": {
+        const p = s.pendingPermission;
+        if (!p) throw new Error("that request was already answered");
+        s.answerPermission(option ?? (actionId === "approve" ? "allow_once" : "reject_once"));
+        journal.add({ type: "answered", from: "app", id });
+        return;
+      }
+      case "answer":
+        s.answerPermission(undefined, String(text ?? ""));
+        journal.add({ type: "answered", from: "app", id });
+        return;
+      case "sendNext":
+        s.sendNext();
+        return;
+      case "dropNext":
+        s.dequeue(0);
+        return;
+      case "reply":
+        return promptOrQueue(id, text);
+      case "merge":
+        return merge(id, proof);
+      case "seen":
+        seen.add(`${id}:${s.turns}`);
+        journal.add({ type: "seen", id });
+        gate.forget((d) => d.taskId === id);
+        return;
+      case "close":
+        closeTask(id);
+        journal.add({ type: "closed", id });
+        return;
+      default:
+        throw new Error(`unknown action ${actionId}`);
+    }
+  }
+  if (source === "run") {
+    if (actionId === "runApprove") return answerRun(id, step, true, null, proof);
+    if (actionId === "runAnswer") return answerRun(id, step, true, String(text ?? ""));
+    if (actionId === "runReject") return answerRun(id, step, false);
+    throw new Error(`unknown action ${actionId}`);
+  }
+  if (source === "stored" && actionId === "dismiss") {
+    store.appendEvent({ kind: "attention-cleared", taskId: id, payload: {} });
+    return;
+  }
+  throw new Error("that item is gone");
+}
+
+// ── Workspace data ───────────────────────────────────────────────────
+
+function thread(id) {
+  const s = fleet.get(id);
+  if (s) {
+    const doc = s.doc();
+    return { cells: doc.cells.slice(-40), plan: s.builder.plan ?? null, model: s.builder.model ?? null, total: doc.cells.length };
+  }
+  const ext = external.get(id);
+  if (ext) {
+    const snap = ext.snapshot();
+    return { cells: snap.lastPrompt ? [{ prompt: snap.lastPrompt, parts: snap.lastReply ? [{ kind: "text", text: snap.lastReply }] : [] }] : [], plan: null, model: null, total: 1, external: true };
+  }
+  // Not running: what the store kept (prompts and replies).
+  const events = store.events({ taskId: id });
+  const cells = [];
+  for (const e of events) {
+    if (e.payload.prompt && ["started", "prompted"].includes(e.kind)) cells.push({ prompt: e.payload.prompt, promptAt: e.ts, parts: [] });
+    if (e.kind === "turn" && e.payload.reply && cells.length) cells.at(-1).parts.push({ kind: "text", text: e.payload.reply, at: e.ts });
+  }
+  return { cells, plan: null, model: null, total: cells.length, stored: true };
+}
+
+async function diffOf(id) {
+  const s = fleet.get(id);
+  if (!s) throw new Error(external.get(id) ? "the diff shows for tasks Sochen Board started" : "that task is not running now");
+  const diff = await taskDiff({ cwd: s.cwd, worktree: s.worktree });
+  if (!diff) throw new Error("this folder is not a git repo");
+  return diff;
+}
+
+function timelineFor(zoom) {
+  const sessions = liveSessions();
+  const since = new Date(Date.now() - 36 * 3_600_000).toISOString();
+  const events = new Map();
+  let done = [];
+  try {
+    for (const s of sessions) events.set(s.id, store.events({ taskId: s.id, since }));
+    done = journal.events
+      .filter((e) => e.type === "turn" && e.at >= since && !sessions.some((s) => s.id === e.id))
+      .map((e) => ({ taskId: e.id, name: e.name ?? "task", at: e.at, verdict: e.verdict ?? null }));
+  } catch {
+    // no store: rows still draw their live turn
+  }
+  return buildTimeline({ sessions, events, done, zoom, now: Date.now(), sinceLeft });
+}
+
+/** Ctrl K: your move, where you were just now, the same project, and search. */
+function switcher({ text = "", current = null } = {}) {
+  const sessions = liveSessions();
+  const runs = runList();
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const task = (s) => ({ id: s.id, title: s.name, agent: s.agentLabel, project: s.worktree?.repo ?? s.cwd, state: s.attention.reason, tier: s.attention.tier, live: true });
+  const stored = (t) => ({ id: t.id, title: t.title, agent: t.agent, project: t.project, state: t.status, tier: 3, live: false });
+  const query = String(text).trim();
+  if (query) {
+    const runs = runIds();
+    const hits = store.search(query, { limit: 20, mark: ["\u0001", "\u0002"] })
+      .filter((h) => !runs.has(h.task.id))
+      .map((h) => ({ ...(byId.has(h.task.id) ? task(byId.get(h.task.id)) : stored(h.task)), field: h.field, snippet: h.snippet }));
+    return { groups: [{ id: "search", label: "Matches", items: hits }] };
+  }
+  const yours = [
+    ...sessions.filter((s) => s.attention.tier <= 1).map(task),
+    ...runs.filter((r) => r.waiting.length).map((r) => ({ id: r.id, run: true, title: r.workflow ?? "workflow", agent: "Workflow", project: r.repo, state: r.waiting[0].ask, tier: 0, live: true })),
+  ];
+  const recent = uiState.recent(current, 6).map((r) => byId.get(r.taskId) ? { ...task(byId.get(r.taskId)), visitedAt: r.visitedAt } : null).filter(Boolean);
+  const cur = byId.get(current);
+  const project = cur?.worktree?.repo ?? cur?.cwd ?? null;
+  let same = [];
+  if (project) {
+    same = sessions.filter((s) => s.id !== current && (s.worktree?.repo ?? s.cwd) === project).map(task);
+    try {
+      same.push(...store.listTasks({ project, limit: 8 }).filter((t) => !byId.has(t.id)).map(stored));
+    } catch {
+      // no store
+    }
+  }
+  const taken = new Set();
+  const unique = (items) => items.filter((i) => !taken.has(i.id) && taken.add(i.id));
+  return {
+    groups: [
+      { id: "yours", label: "Your move", items: unique(yours) },
+      { id: "recent", label: "You were just in", items: unique(recent) },
+      { id: "same", label: project ? `Same project: ${basename(project)}` : "Same project", items: unique(same) },
+    ].filter((g) => g.items.length),
+  };
+}
+
+function leftOffFor(id) {
+  const live = liveSessions().find((s) => s.id === id) ?? null;
+  let events = [];
+  let task = null;
+  try {
+    events = store.events({ taskId: id });
+    task = store.listTasks({ limit: 500 }).find((t) => t.id === id) ?? null;
+  } catch {
+    // no store
+  }
+  const ui = uiState.get(id);
+  const visit = (() => {
+    try {
+      return store.taskUi(id)?.visitedAt ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  return { ...leftOff({ events, visitedAt: visit, live, task }), restore: ui, title: live?.name ?? task?.title ?? "task" };
+}
+
+/** What the New task form shows about a folder before it starts. */
+async function inspectRepo(path) {
+  if (!path || !existsSync(path)) throw new Error("pick a folder that exists");
+  const root = await repoRoot(path);
+  const branch = root ? await git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => null) : null;
+  const test = await testCommandFor(root ?? path);
+  let workflows = [];
+  let errors = [];
+  if (orchestrator) {
+    const loaded = await orchestrator.loadRepo(root ?? path).catch(() => ({ workflows: [], errors: [] }));
+    workflows = loaded.workflows.map(({ id, name, version, description, inputs }) => ({ id, name, version, description, inputs }));
+    errors = loaded.errors.map(formatError);
+  }
+  return { repo: root, branch, test, workflows, errors };
+}
+
+// ── IPC ──────────────────────────────────────────────────────────────
+
 /** Each handler answers { ok, ...result } or { error } so the page can say why. */
 function handle(channel, fn) {
-  ipcMain.handle(channel, async (_event, ...args) => {
+  ipcMain.handle(channel, async (event, ...args) => {
+    // Only the app's own pages may call in.
+    if (!String(event.senderFrame?.url ?? "").startsWith(pageOrigin())) return { error: "refused" };
     try {
       const result = await fn(...args);
       pushState();
@@ -444,7 +809,8 @@ function applySettings() {
   const s = settings.get();
   fleet.defaults.settingSources = s.useMySettings ? null : "project,local";
   fleet.defaults.codexModel = s.codexModel || null;
-  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: Boolean(s.openAtLogin) });
+  // Started at login, the app waits in the tray instead of opening its window.
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: Boolean(s.openAtLogin), args: ["--hidden"] });
   globalShortcut.unregisterAll();
   if (s.shortcut) {
     try {
@@ -455,33 +821,52 @@ function applySettings() {
   }
 }
 
+const PERMISSIONS = new Set(["read-only", "ask", "edits"]);
+
 function registerIpc() {
-  ipcMain.handle("state:get", () => snapshot());
-  handle("task:start", async ({ agent, cwd, prompt, queue = [], worktree = true }) => {
+  ipcMain.handle("state:get", (event) => (String(event.senderFrame?.url ?? "").startsWith(pageOrigin()) ? snapshot() : null));
+  handle("task:start", async ({ agent, cwd, prompt, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [] }) => {
     if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
-    if (!String(prompt ?? "").trim()) throw new Error("say what the agent should do");
+    let text = String(prompt ?? "").trim();
+    if (!text) throw new Error("say what the agent should do");
+    if (permission && !PERMISSIONS.has(permission)) throw new Error(`unknown permission mode: ${permission}`);
+    const files = (Array.isArray(attachments) ? attachments : []).filter((f) => typeof f === "string" && existsSync(f));
+    // Attachments reach the agent as paths it can read itself.
+    if (files.length) text += `\n\nAttached files:\n${files.map((f) => `- ${f}`).join("\n")}`;
     await settings.addRepo(cwd);
-    const started = await fleet.launchTask({ agent, cwd, prompt: prompt.trim(), queue, worktree });
-    journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: prompt.trim() });
+    const started = await fleet.launchTask({
+      agent,
+      cwd,
+      prompt: text,
+      queue,
+      worktree,
+      branch: worktree && branch ? branch : null,
+      model: model || null,
+      permission: permission ?? settings.get().defaultPermission?.[agent] ?? "ask",
+    });
+    journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: text });
     return { session: started };
   });
   handle("task:answer", (id, optionId, text) => {
     session(id).answerPermission(optionId, text);
-    journal.add({ type: "answered", from: "panel", id });
+    journal.add({ type: "answered", from: "app", id });
   });
   handle("digest:dismiss", () => {
     away = null;
   });
-  handle("task:prompt", (id, text) => {
-    const s = session(id);
-    const prompt = String(text ?? "").trim();
-    if (s.status === "idle" || s.status === "done") {
-      s.prompt(prompt);
-      journal.add({ type: "prompted", id, prompt });
-    } else s.enqueue(text);
+  handle("digest:clear", () => gate.clear());
+  handle("task:prompt", (id, text) => promptOrQueue(id, text));
+  handle("task:comment", (id, { path, line, text, code = "" } = {}) => {
+    const words = String(text ?? "").trim();
+    if (!words) throw new Error("write the comment first");
+    const where = `${path}${line ? `:${line}` : ""}`;
+    const quoted = code ? `\n\n\`\`\`\n${String(code).slice(0, 2000)}\n\`\`\`` : "";
+    return promptOrQueue(id, `A comment on ${where}:${quoted}\n\n${words}`, { comment: { path, line, text: words } });
   });
   handle("task:enqueue", (id, text) => session(id).enqueue(text));
   handle("task:dequeue", (id, index) => session(id).dequeue(index));
+  handle("task:editQueued", (id, index, text) => ownTask(id).editQueued(index, text));
+  handle("task:moveQueued", (id, from, to) => ownTask(id).moveQueued(from, to));
   handle("task:sendNext", (id) => session(id).sendNext());
   handle("task:cancel", (id) => session(id).cancel());
   handle("task:close", (id) => {
@@ -508,15 +893,27 @@ function registerIpc() {
     if (!url || !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(url)) throw new Error("this task's server is not running");
     return shell.openExternal(url);
   });
-  handle("task:merge", async (id) => {
-    const sha = await session(id).merge();
-    fleet.close(id);
-    return { sha };
-  });
+  handle("task:merge", (id, proof) => merge(id, proof));
   handle("task:discard", async (id) => {
-    await session(id).discard();
+    await ownTask(id).discard();
     fleet.close(id);
     journal.add({ type: "discarded", id });
+  });
+  handle("task:thread", (id) => thread(id));
+  handle("task:diff", (id) => diffOf(id));
+  handle("confirm:begin", (request) => {
+    const { purpose, expected, describe } = riskyPurpose(request ?? {});
+    return { ...passkeys.begin(purpose), expected, describe };
+  });
+  handle("needs:act", (key, actionId, payload) => act(key, actionId, payload ?? {}));
+  handle("timeline", (zoom) => ({ timeline: timelineFor(["1h", "today", "since"].includes(zoom) ? zoom : "today") }));
+  handle("switcher", (request) => switcher(request ?? {}));
+  handle("switcher:leftOff", (id) => ({ card: leftOffFor(id) }));
+  handle("ui:enter", (id) => ({ state: uiState.enter(id) }));
+  handle("ui:set", (id, patch) => ({ state: uiState.set(id, patch) }));
+  handle("ui:last", (current) => {
+    const live = new Set([...fleet.list(), ...external.list()].map((s) => s.id));
+    return { taskId: uiState.lastTask(current, (id) => live.has(id)) };
   });
   handle("workflows:list", async (repo) => {
     if (!orchestrator) throw new Error("workflows need the local store, which could not open");
@@ -531,27 +928,39 @@ function registerIpc() {
     if (!orchestrator) throw new Error("workflows need the local store, which could not open");
     return { runId: orchestrator.startRun({ repo, workflow, inputs }) };
   });
-  handle("run:answer", (runId, step, approve, text) => {
-    orchestrator?.answer({ runId, step, approve: approve !== false, text: text ?? null });
-  });
+  handle("run:answer", (runId, step, approve, text, proof) => answerRun(runId, step, approve, text, proof));
   handle("run:cancel", (runId) => orchestrator?.cancel(runId));
   handle("run:retry", (runId) => orchestrator?.retry(runId));
+  handle("run:checkpoints", (runId) => ({ checkpoints: orchestrator?.checkpoints(runId) ?? [] }));
+  handle("run:rollback", async (runId, step, seq) => {
+    if (!orchestrator) throw new Error("workflows need the local store, which could not open");
+    const { restored } = await orchestrator.rollback(runId, step, { seq: Number.isInteger(seq) ? seq : null });
+    return { restored };
+  });
   handle("repo:pick", async () => {
-    const pick = await dialog.showOpenDialog(panel?.isVisible() ? panel : full, { properties: ["openDirectory"] });
+    const pick = await dialog.showOpenDialog(full?.isVisible() ? full : panel, { properties: ["openDirectory"] });
     if (pick.canceled || !pick.filePaths[0]) return { picked: null };
     await settings.addRepo(pick.filePaths[0]);
     return { picked: pick.filePaths[0] };
+  });
+  handle("repo:inspect", (path) => inspectRepo(path));
+  handle("files:pick", async () => {
+    const pick = await dialog.showOpenDialog(full ?? panel, { properties: ["openFile", "multiSelections"] });
+    return { files: pick.canceled ? [] : pick.filePaths };
   });
   handle("settings:set", async (input = {}) => {
     // Hooks are switched only through hooks:enable / hooks:disable, after the person has seen the plan.
     const { hookToken, hookPort, terminalSessions, ...patch } = input;
     await settings.set(patch);
     applySettings();
+    if ("pill" in patch) syncPill();
   });
   handle("agents:refresh", () => {
-    agents = fleetAgentCatalog();
+    agents = catalog();
     editors = installedEditors();
   });
+  handle("agents:describe", async () => ({ agents: await describeAgents(fleetAgentCatalog()) }));
+  handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
   handle("hooks:plan", async () => {
     if (!settings.get().hookToken) await settings.set({ hookToken: randomBytes(18).toString("hex") });
     return { plan: claudeHooks.plan(hookUrlNow()) };
@@ -570,22 +979,26 @@ function registerIpc() {
   ipcMain.on("panel:height", (_event, height) => {
     if (!panel || panel.isDestroyed()) return;
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    const h = Math.max(240, Math.min(Math.round(height), area.height - 16));
+    const h = Math.max(200, Math.min(Math.round(height), area.height - 16));
     const [, current] = panel.getContentSize();
     if (Math.abs(current - h) < 2) return;
     panel.setContentSize(PANEL_WIDTH, h);
     if (panel.isVisible()) placePanel();
   });
-  ipcMain.on("view:full", (_event, focusId) => showFull(focusId ?? null));
-  ipcMain.on("view:panel", (_event, focusId) => {
-    showPanel({ fromPill: true });
-    if (focusId) panel.webContents.send("focus", focusId);
-  });
+  ipcMain.on("view:full", (_event, go) => showFull(go && typeof go === "object" ? go : null));
+  ipcMain.on("view:panel", () => showPanel({ fromPill: true }));
   // The pointer is on the pill: take clicks; off it: let them through again.
   ipcMain.on("pill:expand", (_event, open) => {
     if (pill && !pill.isDestroyed()) pill.setIgnoreMouseEvents(!open, { forward: true });
   });
   ipcMain.on("view:hidePanel", () => panel?.hide());
+  ipcMain.on("window:minimize", () => full?.minimize());
+  ipcMain.on("window:maximize", () => {
+    if (!full) return;
+    if (full.isMaximized()) full.unmaximize();
+    else full.maximize();
+  });
+  ipcMain.on("window:close", () => full?.close());
   ipcMain.on("app:quit", () => app.quit());
 }
 
@@ -614,11 +1027,20 @@ function openLocalStore(file) {
     return openStore(file);
   } catch (err) {
     log(`store: ${err.message}; this run keeps no history`);
+    const none = () => [];
     return {
       appendEvent() {
         throw new Error("the store is not open");
       },
-      events: () => [],
+      events: none,
+      listTasks: none,
+      needsYou: none,
+      search: none,
+      recentTaskUi: none,
+      passkeys: none,
+      taskUi: () => null,
+      wasNotified: () => false,
+      sql: () => ({ all: none, get: () => undefined }),
       close() {},
     };
   }
@@ -650,6 +1072,12 @@ function startOrchestrator() {
   });
   orchestrator.on("change", () => {
     keepAwake.sync(orchestrator.busyRuns() > 0);
+    for (const run of runList()) {
+      for (const w of run.waiting) {
+        const attempt = run.steps.find((s) => s.name === w.step)?.attempt?.id ?? 0;
+        notifier?.run(run, { ...w, attempt }, { risky: leadsToMerge(run, w.step) });
+      }
+    }
     pushState();
   });
   try {
@@ -658,6 +1086,28 @@ function startOrchestrator() {
     log(`workflows: ${err.message}`);
     orchestrator = null;
   }
+}
+
+/** Every request the windows make goes to the app's own pages, a task's local server, or nowhere. */
+function lockNetwork(ses) {
+  const own = () => pageOrigin();
+  const allowed = (url) =>
+    url.startsWith(`${own()}/`) ||
+    url === own() ||
+    /^(data|blob|devtools):/.test(url) ||
+    // A task's dev server, for the Preview tab: loopback only.
+    /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(url) ||
+    /^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url);
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    const ok = allowed(details.url);
+    if (!ok) log(`blocked a request to ${details.url.slice(0, 80)}`);
+    callback({ cancel: !ok });
+  });
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = { ...details.requestHeaders };
+    if (pages && details.url.startsWith(`${pages.origin}/`)) headers[TOKEN_HEADER] = PAGE_TOKEN;
+    callback({ requestHeaders: headers });
+  });
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -673,13 +1123,17 @@ if (!app.requestSingleInstanceLock()) {
     created.setSpellCheckerDictionaryDownloadURL("http://127.0.0.1:9/");
     created.setSpellCheckerLanguages([]);
   });
-  app.on("second-instance", () => showPanel());
+  app.on("second-instance", () => showFull());
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
+    const ses = electronSession.defaultSession;
     // The pages need no camera, microphone, location or anything else.
-    electronSession.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    electronSession.defaultSession.setPermissionCheckHandler(() => false);
+    ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    ses.setPermissionCheckHandler(() => false);
+    if (!DEV_URL) pages = await servePages({ root: join(ROOT, "dist", "renderer"), token: PAGE_TOKEN });
+    lockNetwork(ses);
+
     await mkdir(app.getPath("userData"), { recursive: true });
     settings = new Settings(join(app.getPath("userData"), "settings.json"));
     await settings.load();
@@ -687,37 +1141,63 @@ if (!app.requestSingleInstanceLock()) {
     journal = await new Journal(store, { log }).load();
     // A journal kept as JSON lines comes in once, then is set aside.
     await journal.importJsonl(join(app.getPath("userData"), "journal.jsonl")).catch((err) => log(`journal import: ${err.message}`));
+    uiState = new TaskUiState({ store });
+    passkeys = new Passkeys({ store, rpId: "localhost", originOk: (origin) => origin === pageOrigin(), user: USER });
+    gate = new NotificationGate({
+      wasNotified: (key) => store.wasNotified(key),
+      record: (key) => store.appendEvent({ kind: "notified", payload: { key } }),
+      getSettings: () => settings.get(),
+    });
 
     fleet = new Fleet({ log, defaults: { verify: true } });
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
+    external = new ExternalSessions({ log });
+    notifier = createNotifier({
+      gate,
+      find: (id) => fleet.get(id) ?? external.get(id),
+      record: (event) => journal.add(event),
+      onOpen: openTarget,
+      answerRun: (runId, step, approve) => {
+        try {
+          answerRun(runId, step, approve);
+        } catch (err) {
+          log(`answer from the notification failed: ${err.message}`);
+          openTarget({ runId });
+        }
+      },
+      icon: existsSync(ICON) ? ICON : null,
+      log,
+    });
     startOrchestrator();
-    agents = fleetAgentCatalog();
+    agents = catalog();
     editors = installedEditors();
     // Folders an editor held open past Merge or Discard, last time.
     sweepWorktrees().then((gone) => gone.length && log(`swept ${gone.length} empty worktree folder(s)`), () => {});
 
-    external = new ExternalSessions({ log });
-    const notify = createNotifier({
-      find: (id) => fleet.get(id) ?? external.get(id),
-      closeTask,
-      record: (event) => journal.add(event),
-      getSettings: () => settings.get(),
-      onOpen: openSession,
-      log,
-    });
-    // A finished turn carries the agent's reply into the store, for search.
+    // A finished turn carries the agent's reply and Sochen Board's counts into the store.
     fleet.on("event", (event) => {
       // A workflow step's session: its run records the turn itself.
       if (workflowRunner?.owns(event.id)) return;
-      const reply = event.type === "turn" ? fleet.get(event.id)?.snapshot().lastReply : null;
-      journal.add(reply ? { ...event, reply } : event);
+      if (event.type === "turn") {
+        const s = fleet.get(event.id)?.snapshot();
+        journal.add({ ...event, reply: s?.lastReply ?? undefined, counts: s?.verified?.counts ?? undefined });
+      } else journal.add(event);
     });
     for (const source of [fleet, external]) {
       source.on("change", (s) => {
-        // A workflow's sessions come and go with its steps; only their
-        // permission asks are worth interrupting the person for.
-        if (!(s && workflowRunner?.owns(s.id) && s.status !== "blocked")) notify(s);
+        if (s) {
+          const snap = s.snapshot();
+          // A new permission ask goes into the store, so needs_you and the timeline see it.
+          const request = snap.status === "blocked" ? snap.pendingPermission?.requestId : null;
+          if (request && asked.get(snap.id) !== request && !workflowRunner?.owns(snap.id)) {
+            asked.set(snap.id, request);
+            journal.add({ type: "permission", id: snap.id, title: snap.pendingPermission.toolCall?.title ?? null });
+          }
+          // A workflow's sessions come and go with its steps; only their
+          // permission asks are worth interrupting the person for.
+          if (!(workflowRunner?.owns(snap.id) && snap.status !== "blocked")) notifier.session(snap);
+        }
         pushState();
       });
     }
@@ -736,7 +1216,8 @@ if (!app.requestSingleInstanceLock()) {
     createPanel();
     syncPill();
     updateTray();
-    log(`ready · relay ${relay.url}`);
+    if (!process.argv.includes("--hidden")) showFull();
+    log(`ready · relay ${relay.url} · pages ${pageOrigin()}`);
   });
 
   // A tray app keeps running with no windows open.
@@ -744,11 +1225,14 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     quitting = true;
     globalShortcut.unregisterAll();
+    uiState?.flush();
+    notifier?.close();
     // Runs stop listening before their agents are closed: quitting is not
     // a failure, and the next start finds what was running and resumes it.
     orchestrator?.stop({ quitting: true });
     keepAwake?.release();
     fleet?.closeAll();
+    pages?.close();
   });
   app.on("will-quit", () => store?.close());
 }

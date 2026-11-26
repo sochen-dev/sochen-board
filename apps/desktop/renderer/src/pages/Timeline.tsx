@@ -1,0 +1,309 @@
+/**
+ * The timeline home: a pinned Needs-you band, then one 28 px row per
+ * live task under its agent, clips from the store's events, a "now"
+ * line near the right edge with only the queued "Then…" steps after it,
+ * finished work folded into one lane, and an inspector on the right.
+ */
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { api, ago, clock, folderName, isError, type AppState, type NeedItem, type Session, type Timeline } from "../api";
+import { useAct } from "../act";
+import { Chevron } from "../icons";
+import { QueueEditor } from "../Queue";
+import type { Navigate } from "../Shell";
+import { AgentChip, Evidence, StateMark, useAction, useNow } from "../ui";
+
+const pct = (t: number, tl: Timeline) => `${((t - tl.start) / (tl.end - tl.start)) * 100}%`;
+const width = (from: number, to: number, tl: Timeline) => `${(Math.max(0, to - from) / (tl.end - tl.start)) * 100}%`;
+
+/** One line on why the item waits, in the band's own words. */
+function whyOf(item: NeedItem): string {
+  const chip = item.chips.find((c) => c.tone === "failed" || c.tone === "pass")?.text;
+  if (item.kind === "permission") return `wants to run ${item.command ?? item.title}`;
+  if (item.kind === "held") return `next step held: ${chip ?? item.detail ?? "tests red"}`;
+  if (item.kind === "red") return chip ?? item.detail ?? "tests red";
+  if (item.kind === "ready") return `ready to merge · ${chip ?? "tests green"}`;
+  if (item.kind === "person") return item.detail ?? "asks you";
+  if (item.kind === "question") return item.detail ?? "asks you";
+  return item.detail ?? item.title;
+}
+
+function NeedRow({ item, go }: { item: NeedItem; go: Navigate }) {
+  const { act, error, busy } = useAct();
+  // One-click actions stay on the row; anything risky or typed opens the queue.
+  const risky = item.actions.some((a) => a.risky);
+  const inline = risky ? [] : item.actions.filter((a) => !a.needsText && a.id !== "seen" && a.id !== "close").slice(0, 2);
+  const open = () => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : item.source === "task" ? go({ route: "task", taskId: item.id }) : go({ route: "needs" }));
+  const failed = ["held", "red", "stopped"].includes(item.kind);
+  return (
+    <div className="need-row" role="listitem">
+      <span className={`mark ${failed ? "failed" : "needs"}`} aria-hidden="true" />
+      <AgentChip label={item.meta.split(" · ")[0]} />
+      <span className="ellipsis" style={{ fontWeight: 500 }} title={item.name}>{item.name}</span>
+      <span className={`why ellipsis ${failed ? "failed" : ""}`} title={item.detail ?? item.title}>{whyOf(item)}</span>
+      <span className="count mono" title={item.since ?? ""}>{ago(item.since)}</span>
+      <span className="acts">
+        {inline.map((a) => (
+          <button key={a.id} className={`btn small ${a.primary ? "primary" : ""}`} disabled={busy} onClick={() => act(item, a)}>{a.label}</button>
+        ))}
+        {risky && <button className="btn small" onClick={() => go({ route: "needs" })}>Review</button>}
+        <button className="link" onClick={open}>Open</button>
+        {error && <span className="error">{error}</span>}
+      </span>
+    </div>
+  );
+}
+
+function NeedsBand({ state, go }: { state: AppState; go: Navigate }) {
+  if (!state.needs.length) return null;
+  return (
+    <section className="needs-band" aria-label="Needs you">
+      <div className="needs-band-head">
+        <h2>Needs you</h2>
+        <span className="badge">{state.needs.length}</span>
+        <span className="muted grow">pinned here until you answer</span>
+        <button className="link" onClick={() => go({ route: "needs" })}>Open all</button>
+      </div>
+      <div role="list">
+        {state.needs.slice(0, 6).map((item) => <NeedRow key={item.key} item={item} go={go} />)}
+      </div>
+    </section>
+  );
+}
+
+function Lanes({ tl, state, selected, onSelect, go }: { tl: Timeline; state: AppState; selected: string | null; onSelect: (id: string) => void; go: Navigate }) {
+  const collapsed = new Set(state.settings.collapsedAgents ?? []);
+  const [doneOpen, setDoneOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const [trackPx, setTrackPx] = useState(800);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => setTrackPx(Math.max(100, el.clientWidth - 220));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const toggle = (agent: string) => {
+    const next = collapsed.has(agent) ? [...collapsed].filter((a) => a !== agent) : [...collapsed, agent];
+    api().setSettings({ collapsedAgents: next });
+  };
+  const nowX = pct(tl.now, tl);
+  const sinceX = tl.sinceLeft ? pct(tl.sinceLeft, tl) : null;
+  const overlay = (
+    <>
+      {tl.ticks.map((t) => <span key={t} className="gridline" style={{ left: pct(t, tl) }} />)}
+      {sinceX && <span className="since-shade" style={{ left: sinceX, width: `calc(${nowX} - ${sinceX})` }} />}
+      <span className="now-line" style={{ left: nowX }} />
+    </>
+  );
+  return (
+    <div className="lanes" ref={box}>
+      <div className="axis" aria-hidden="true">
+        <span>Your agents</span>
+        <div className="scale">
+          {/* A tick label right under the now label would be covered by it. */}
+          {tl.ticks.filter((t) => ((tl.now - t) / (tl.end - tl.start)) * trackPx > 64).map((t) => <span key={t} className="tick" style={{ left: pct(t, tl) }}>{clock(t)}</span>)}
+          {sinceX && <span className="since-label" style={{ left: sinceX }}>since you left {clock(tl.sinceLeft!)}</span>}
+          <span className="now-label" style={{ left: nowX }}>{clock(tl.now)}</span>
+        </div>
+      </div>
+      {tl.groups.map((g) => {
+        const open = !collapsed.has(g.agent);
+        const meta = [`${g.rows.length} task${g.rows.length === 1 ? "" : "s"}`, g.working ? `${g.working} working` : null, g.needs ? `${g.needs} in Needs you` : null].filter(Boolean).join(" · ");
+        return (
+          <div key={g.agent} role="group" aria-label={g.label}>
+            <div className="group-head">
+              <button aria-expanded={open} onClick={() => toggle(g.agent)} aria-label={`${g.label}: ${meta}`}>
+                <Chevron open={open} />
+                <AgentChip label={g.label} />
+                <b className="ellipsis">{g.label}</b>
+              </button>
+              <div className="track">
+                {overlay}
+                <span className="meta" aria-hidden="true">This computer · {meta}</span>
+              </div>
+            </div>
+            {open &&
+              g.rows.map((r) => (
+                <div key={r.taskId} className="lane" aria-current={selected === r.taskId ? "true" : undefined}>
+                  <button className="lane-name" onClick={() => onSelect(r.taskId)} onDoubleClick={() => go({ route: "task", taskId: r.taskId })} aria-label={`${r.name}: ${r.reason}`}>
+                    <span className={`mark ${r.mark} ${r.mark === "working" ? "live" : ""}`} aria-hidden="true" />
+                    <span className="ellipsis">{r.name}</span>
+                    {r.external && <span className="ext">from your terminal</span>}
+                  </button>
+                  <div className="track">
+                    {overlay}
+                    {r.clips.map((c, i) => {
+                      const to = c.to ?? tl.now;
+                      const from = Math.max(c.from, tl.start);
+                      const cls = c.kind === "turn" ? `${c.to === null ? "live" : ""} ${c.verdict === "red" ? "red" : c.verdict === "error" ? "error" : c.verdict === "green" ? "green" : ""}` : c.kind;
+                      const label = c.label ?? (c.kind === "turn" ? "" : c.kind === "wait" ? "asked you" : "held");
+                      const title = `${c.kind === "turn" ? `Turn ${c.verdict ? `· ${c.verdict}` : c.to === null ? "· running" : ""}` : c.kind === "wait" ? `Waiting for you: ${c.label}` : "Next step held"} · ${clock(c.from)}–${c.to ? clock(c.to) : "now"}`;
+                      // A clip too narrow for its words gets them just before it.
+                      const px = ((to - from) / (tl.end - tl.start)) * trackPx;
+                      // Only the latest clip may put its words outside, so two never overlap.
+                      const outside = label && px < label.length * 7.4 + 16 && i === r.clips.length - 1;
+                      return (
+                        <Fragment key={i}>
+                          {outside && <span className="clip-label-out" style={{ left: pct(from, tl) }} aria-hidden="true">{label}</span>}
+                          <button className={`clip ${cls}`} style={{ left: pct(from, tl), width: width(from, to, tl) }} title={title} aria-label={title} onClick={() => onSelect(r.taskId)}>
+                            {outside ? "" : label}
+                          </button>
+                        </Fragment>
+                      );
+                    })}
+                    {r.queued > 0 && (
+                      <button className="clip queued" style={{ left: `calc(${nowX} + 8px)` }} onClick={() => onSelect(r.taskId)} aria-label={`${r.queued} step${r.queued === 1 ? "" : "s"} queued after the tests pass`}>
+                        Then… {r.queued}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+          </div>
+        );
+      })}
+      <div className="group-head done-lane">
+        <button aria-expanded={doneOpen} onClick={() => setDoneOpen(!doneOpen)}>
+          <Chevron open={doneOpen} />
+          <span>Done</span>
+          <span className="count">{tl.done.length} finished</span>
+        </button>
+        <div className="track">
+          {overlay}
+          {tl.done.map((d, i) => (
+            <span key={`${d.taskId}:${i}`} className={`tickmark ${d.verdict === "green" ? "green" : d.verdict === "red" ? "red" : ""}`} style={{ left: pct(d.at, tl) }} title={`${d.name} · ${clock(d.at)}${d.verdict ? ` · tests ${d.verdict}` : ""}`} />
+          ))}
+        </div>
+      </div>
+      {doneOpen && (
+        <ul className="plan" style={{ padding: "6px 0 0 26px" }}>
+          {tl.done.length ? tl.done.slice().reverse().map((d, i) => (
+            <li key={`${d.taskId}:${i}`}><span className="mark done" style={{ marginTop: 9 }} aria-hidden="true" /><span>{d.name}</span><span className="muted mono">{clock(d.at)}{d.verdict ? ` · ${d.verdict}` : ""}</span></li>
+          )) : <li className="muted">Nothing finished in this window.</li>}
+        </ul>
+      )}
+      <div className="legend" aria-label="Legend">
+        <span><span className="mark needs" />Needs you</span>
+        <span><span className="mark working" />Working</span>
+        <span><span className="mark failed" />Failed or held</span>
+        <span><span className="sw" />Turn, to now</span>
+        <span><span className="sw q" />Then… steps you queued</span>
+      </div>
+    </div>
+  );
+}
+
+export function Inspector({ s, go }: { s: Session; go: Navigate }) {
+  const [text, setText] = useState("");
+  const { error, run, busy } = useAction();
+  const plan = s.plan ?? [];
+  const done = plan.filter((p) => p.status === "completed").length;
+  const busyNow = ["working", "checking", "blocked", "starting"].includes(s.status);
+  return (
+    <aside className="inspector" aria-label={`${s.name}, selected`}>
+      <div className="row">
+        <AgentChip label={s.agentLabel} />
+        <h2 className="ellipsis">{s.name}</h2>
+      </div>
+      <span className="path">{folderName(s.worktree?.repo ?? s.cwd)}{s.worktree ? ` · ${s.worktree.branch}` : ""}</span>
+      <div className="row">
+        <StateMark s={s} />
+        <span>
+          {s.attention.reason[0]?.toUpperCase() + s.attention.reason.slice(1)}
+          {plan.length > 0 && busyNow ? ` · step ${Math.min(done + 1, plan.length)} of ${plan.length} from its plan` : ""}
+          {s.turnStartedAt && busyNow ? ` · ${ago(s.turnStartedAt)}` : ""}
+        </span>
+      </div>
+      <Evidence s={s} extra={false} />
+      {plan.length > 0 && (
+        <div className="label">
+          <span className="hint">Its plan</span>
+          <ul className="plan">
+            {plan.map((p, i) => (
+              <li key={i}>
+                {p.status === "completed" ? <span className="tick-ok">✓</span> : <span className={`mark ${p.status === "in_progress" ? "working" : "idle"} tick-now`} />}
+                <span className={p.status === "completed" ? "ink2" : undefined}>{p.content}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <QueueEditor s={s} />
+      <div style={{ marginTop: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+        <form
+          className="row"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!text.trim()) return;
+            const r = await run(api().prompt(s.id, text));
+            if (!isError(r)) setText("");
+          }}
+        >
+          <input className="field grow" aria-label={`Tell ${s.agentLabel} something`} placeholder={`Tell ${s.agentLabel} something…`} value={text} onChange={(e) => setText(e.target.value)} disabled={s.external && !busyNow} />
+          {busyNow ? <button type="button" className="btn" onClick={() => run(api().cancel(s.id))}>Stop</button> : <button type="submit" className="btn" disabled={!text.trim() || busy}>Send</button>}
+        </form>
+        {error && <span className="error">{error}</span>}
+        <button className="btn primary" style={{ height: 34 }} onClick={() => go({ route: "task", taskId: s.id })}>Open workspace</button>
+      </div>
+    </aside>
+  );
+}
+
+export function TimelinePage({ state, go }: { state: AppState; go: Navigate }) {
+  const [tl, setTl] = useState<Timeline | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const now = useNow(30_000);
+  const zoom = state.settings.zoom ?? "today";
+  const pending = useRef(0);
+
+  useEffect(() => {
+    const ticket = ++pending.current;
+    const t = window.setTimeout(async () => {
+      const r = await api().timeline(zoom);
+      if (!isError(r) && ticket === pending.current) setTl(r.timeline);
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [state, zoom, now]);
+
+  const selected = useMemo(
+    () => state.sessions.find((s) => s.id === picked) ?? state.sessions.find((s) => s.attention.tier === 2) ?? state.sessions[0] ?? null,
+    [state.sessions, picked],
+  );
+  const doneToday = state.usage.turns;
+  const ready = state.agents.filter((a) => a.available);
+
+  return (
+    <div className="timeline-wrap">
+      <div className="timeline">
+        <div className="page-head" style={{ marginBottom: 0 }}>
+          <h1>Today</h1>
+          <span className="sub">
+            {state.counts.needs} need you · {state.counts.working} working · {doneToday} turn{doneToday === 1 ? "" : "s"} today
+          </span>
+          <span className="grow" />
+          <div className="segmented" role="group" aria-label="Zoom">
+            {([["1h", "1h"], ["today", "Today"], ["since", "Since I left"]] as const).map(([id, label]) => (
+              <button key={id} aria-pressed={zoom === id} onClick={() => api().setSettings({ zoom: id })} disabled={id === "since" && !state.sinceLeft} title={id === "since" && !state.sinceLeft ? "Shown after you have been away ten minutes or more" : undefined}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <NeedsBand state={state} go={go} />
+        {state.sessions.length && tl ? (
+          <Lanes tl={tl} state={state} selected={selected?.id ?? null} onSelect={setPicked} go={go} />
+        ) : !state.sessions.length ? (
+          <div className="empty">
+            <span className="big">No agents working right now</span>
+            <span>Start a task and it shows here as a row under its agent, with every turn drawn as it happens.</span>
+            <span>{ready.length ? `Found on this computer: ${ready.map((a) => a.label).join(", ")}.` : "No agents found yet. Install Claude Code or Codex and sign in, then refresh in Agents and settings."}</span>
+            <button className="btn primary" style={{ marginTop: 8 }} onClick={() => go({ route: "new" })}>New task <kbd>Ctrl N</kbd></button>
+          </div>
+        ) : null}
+      </div>
+      {selected && <Inspector key={selected.id} s={selected} go={go} />}
+    </div>
+  );
+}

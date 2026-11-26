@@ -1,0 +1,230 @@
+/**
+ * Agents and settings. Each agent as its own CLI reports it (path,
+ * version, sign-in where the CLI says), the commands to sign in with in
+ * your own terminal, what each agent may do, and the app's settings:
+ * notifications, approvals, appearance.
+ */
+import { useEffect, useRef, useState } from "react";
+import { api, isError, type AgentInfo, type AppState, type Permission, type Settings } from "../api";
+import type { Navigate } from "../Shell";
+import { AgentChip, CopyLine, useAction } from "../ui";
+
+function AgentCard({ a }: { a: AgentInfo }) {
+  const ready = a.available;
+  return (
+    <div className="card card-pad" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div className="row" style={{ alignItems: "flex-start" }}>
+        <AgentChip label={a.label} />
+        <span className="grow" style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+          <b>{a.label}</b>
+          <span className="mono muted ellipsis" title={a.path ?? undefined}>
+            {ready ? `${a.path ?? "found"}${a.version ? ` · ${a.version}` : ""}` : (a.reason ?? "not installed")}
+          </span>
+        </span>
+        {ready ? (
+          <span className="row" style={{ gap: 6 }}><span className="status-dot" aria-hidden="true" />Ready</span>
+        ) : (
+          <span className="muted">Not installed</span>
+        )}
+      </div>
+      {ready && a.signIn && (
+        <div className="row wrap" style={{ justifyContent: "space-between", padding: "8px 12px", borderRadius: 6, background: "var(--raised)" }}>
+          <span>
+            {a.signIn.state === "signed-in" ? a.signIn.detail : a.signIn.state === "signed-out" ? "Not signed in" : "Sign-in: not reported"}
+            <span className="muted">{a.signIn.source ? ` · as ${a.signIn.source} reports it` : ""}</span>
+          </span>
+          {a.login && a.signIn.state !== "signed-in" && <CopyLine text={a.login} />}
+        </div>
+      )}
+      {ready && a.signIn?.state === "unknown" && a.id === "claude" && <span className="hint">{a.signIn.detail}</span>}
+      {ready && a.signIn?.state === "signed-out" && <span className="hint">Run it in a terminal. The CLI opens its own sign-in and keeps the login; this page shows it when you refresh.</span>}
+      {!ready && a.login && <span className="hint">Install it yourself, sign in with <code className="mono">{a.login}</code> in a terminal, then refresh.</span>}
+    </div>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="setting-row">
+      <span style={{ display: "flex", flexDirection: "column" }}>
+        <span>{label}</span>
+        {hint && <span className="hint">{hint}</span>}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return <input type="checkbox" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ width: 18, height: 18, accentColor: "var(--ink)" }} />;
+}
+
+function TerminalSessions({ hooks }: { hooks: AppState["hooks"] }) {
+  const [plan, setPlan] = useState<{ file: string; adds: unknown } | null>(null);
+  const { error, run, busy } = useAction();
+  if (hooks.on) {
+    return (
+      <Row label="Claude Code sessions from my terminal" hint={hooks.error ? `Not listening: ${hooks.error}` : "On. They show on the timeline, marked as from your terminal."}>
+        <button className="btn" disabled={busy} onClick={() => run(api().hooksDisable())}>Turn off</button>
+      </Row>
+    );
+  }
+  if (plan) {
+    return (
+      <div className="setting-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
+        <span>Sochen Board will add these hooks to <code className="mono">{plan.file}</code>. Your file is backed up first, and Turn off removes exactly these.</span>
+        <pre className="terminal" style={{ maxHeight: 180, overflow: "auto" }}>{JSON.stringify(plan.adds, null, 2)}</pre>
+        <div className="row">
+          <button className="btn primary" disabled={busy} onClick={async () => { const r = await run(api().hooksEnable()); if (!isError(r)) setPlan(null); }}>Add them</button>
+          <button className="btn quiet" onClick={() => setPlan(null)}>Cancel</button>
+          {error && <span className="error">{error}</span>}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Row label="Claude Code sessions from my terminal" hint="See and answer sessions you start yourself, through hooks you approve first.">
+      <button className="btn" disabled={busy} onClick={async () => { const r = await api().hooksPlan(); if (!isError(r)) setPlan(r.plan); }}>Set up…</button>
+    </Row>
+  );
+}
+
+export function Accounts({ state, section, go }: { state: AppState; section: "accounts" | "settings"; go: Navigate }) {
+  const [agents, setAgents] = useState<AgentInfo[] | null>(null);
+  const { error, run, busy } = useAction();
+  const settingsRef = useRef<HTMLElement>(null);
+  const s = state.settings;
+  const set = (patch: Partial<Settings>) => run(api().setSettings(patch));
+
+  const load = async () => {
+    await api().refreshAgents();
+    const r = await api().describeAgents();
+    if (!isError(r)) setAgents(r.agents);
+  };
+  useEffect(() => {
+    load();
+  }, []);
+  useEffect(() => {
+    if (section === "settings") settingsRef.current?.scrollIntoView({ block: "start" });
+  }, [section]);
+
+  const shown = agents?.filter((a) => a.available || a.id === "claude" || a.id === "codex") ?? [];
+  const others = agents?.filter((a) => !a.available && a.id !== "claude" && a.id !== "codex") ?? [];
+  const permFor = (id: string): Permission => s.defaultPermission?.[id] ?? (id === "codex" ? "edits" : "ask");
+
+  return (
+    <div className="page">
+      <div style={{ display: "flex", gap: 24, alignItems: "flex-start" }}>
+        <section className="grow" style={{ display: "flex", flexDirection: "column", gap: 12 }} aria-label="Agents and accounts">
+          <div className="page-head" style={{ marginBottom: 0 }}>
+            <h1>Agents and accounts</h1>
+            <span className="grow" />
+            <button className="btn" disabled={busy} onClick={() => run(async () => { await load(); return { ok: true as const }; })}>Refresh</button>
+          </div>
+          <span className="sub">Found on this computer. Each agent runs on a plan you already pay for, with the login you made in its own CLI.</span>
+          {!agents && <span className="muted">Asking each CLI…</span>}
+          {shown.map((a) => <AgentCard key={a.id} a={a} />)}
+          {others.length > 0 && (
+            <div className="card card-pad">
+              <b>Also works with any agent that speaks ACP</b>
+              <p className="hint" style={{ margin: "4px 0 0" }}>Not found here: {others.map((a) => a.label).join(", ")}. Install one yourself and it shows up after a refresh.</p>
+            </div>
+          )}
+
+          <section ref={settingsRef} aria-label="Settings" style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 12 }}>
+            <h1>Settings</h1>
+            <div className="card card-pad">
+              <h2>Notifications</h2>
+              <Row label="Notifications" hint="Only your move interrupts: a permission, a question, a held step, red tests, a stopped agent, a workflow asking. The rest waits in the tray's digest.">
+                <Toggle label="Notifications" checked={s.notify} onChange={(v) => set({ notify: v })} />
+              </Row>
+              <Row label="Quiet hours" hint="In these hours even your move waits in the digest.">
+                <span className="row">
+                  <Toggle label="Quiet hours" checked={s.quietHours.on} onChange={(v) => set({ quietHours: { ...s.quietHours, on: v } })} />
+                  <input className="field" type="time" aria-label="Quiet from" value={s.quietHours.from} onChange={(e) => set({ quietHours: { ...s.quietHours, from: e.target.value } })} disabled={!s.quietHours.on} />
+                  <span className="muted">to</span>
+                  <input className="field" type="time" aria-label="Quiet until" value={s.quietHours.to} onChange={(e) => set({ quietHours: { ...s.quietHours, to: e.target.value } })} disabled={!s.quietHours.on} />
+                </span>
+              </Row>
+              <Row label="Muted projects" hint={s.mutedProjects.length ? s.mutedProjects.join(" · ") : "None. Mute a repo from Repos."}>
+                <button className="btn" onClick={() => go({ route: "repos" })}>Repos…</button>
+              </Row>
+            </div>
+            <div className="card card-pad">
+              <h2>Approvals and passkeys</h2>
+              <Row
+                label="Confirm risky actions with a passkey or security key"
+                hint={`Merging, and approving a workflow step that merges. Your own agent's asks take one click. ${state.passkeys ? `${state.passkeys} key${state.passkeys === 1 ? "" : "s"} registered on this computer; only the public key is kept.` : "No key registered yet: the first confirmation registers one."}`}
+              >
+                <span className="muted">{state.platform === "win32" ? "Windows Hello or a key" : "A security key"}</span>
+              </Row>
+              {state.platform === "linux" && (
+                <p className="hint" style={{ margin: 0 }}>Linux has no built-in authenticator here. Without a security key, and until one is registered, Sochen Board asks you to type the task's name instead: that stops a stray click, not someone at your keyboard.</p>
+              )}
+            </div>
+            <div className="card card-pad">
+              <h2>Appearance and general</h2>
+              <Row label="Theme" hint="Follows the system unless you pick one.">
+                <select className="field" value={s.theme} aria-label="Theme" onChange={(e) => set({ theme: e.target.value as Settings["theme"] })}>
+                  <option value="system">Follow the system</option>
+                  <option value="dark">Dusk (dark)</option>
+                  <option value="light">Day (light)</option>
+                </select>
+              </Row>
+              <Row label="Show the pill above the taskbar"><Toggle label="Show the pill" checked={s.pill} onChange={(v) => set({ pill: v })} /></Row>
+              <Row label="Start at login"><Toggle label="Start at login" checked={s.openAtLogin} onChange={(v) => set({ openAtLogin: v })} /></Row>
+              <Row label="Hold workflow runs on battery" hint="No run starts or resumes until the computer is plugged in."><Toggle label="Hold workflow runs on battery" checked={s.pauseRunsOnBattery} onChange={(v) => set({ pauseRunsOnBattery: v })} /></Row>
+              <Row label="Use my Claude Code settings and CLAUDE.md" hint="Off starts Claude Code with only the repo's own settings."><Toggle label="Use my Claude Code settings" checked={s.useMySettings} onChange={(v) => set({ useMySettings: v })} /></Row>
+              <TerminalSessions hooks={state.hooks} />
+              <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–6 sections · in Needs you: J K A D R">
+                <span className="mono muted">{s.shortcut.replace("CommandOrControl", "Ctrl")}: the popup</span>
+              </Row>
+              <div className="row" style={{ paddingTop: 12 }}>
+                <span className="grow" />
+                <button className="btn" onClick={() => api().quit()}>Quit Sochen Board</button>
+              </div>
+            </div>
+          </section>
+          {error && <span className="error">{error}</span>}
+        </section>
+
+        <aside className="aside">
+          <div className="card card-pad label" style={{ color: "var(--ink)" }}>
+            <h2>What each agent may do</h2>
+            <span className="hint">Where new tasks start. Each agent offers only what its driver can really enforce.</span>
+            <table className="perm-table">
+              <tbody>
+                {(agents ?? []).filter((a) => a.available || a.id === "claude" || a.id === "codex").map((a) => (
+                  <tr key={a.id}>
+                    <td style={{ width: 110 }}>{a.label}</td>
+                    <td>
+                      {a.permissions.length > 1 ? (
+                        <select className="field" style={{ width: "100%" }} aria-label={`${a.label}: new tasks start with`} value={permFor(a.id)} onChange={(e) => set({ defaultPermission: { ...s.defaultPermission, [a.id]: e.target.value as Permission } })}>
+                          {a.permissions.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                        </select>
+                      ) : (
+                        <span>{a.permissions[0]?.label}</span>
+                      )}
+                      {a.permissionNote && <div className="hint" style={{ marginTop: 4 }}>{a.permissionNote}</div>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="card card-pad label" style={{ color: "var(--ink)" }}>
+            <h2>How your plans are used</h2>
+            <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 6 }}>
+              <li>Each agent's own CLI runs unmodified on this computer. Your login stays in it; Sochen Board never reads, stores or forwards it.</li>
+              <li>API key variables such as <code className="mono">ANTHROPIC_API_KEY</code> and <code className="mono">OPENAI_API_KEY</code> are removed before an agent starts, so it uses your plan.</li>
+            </ul>
+          </div>
+          <div className="card card-pad label" style={{ color: "var(--ink)" }}>
+            <h2>What leaves this computer</h2>
+            <span>Nothing, except what your agents send to their own providers, exactly as they do in your terminal. No analytics, no usage IDs, no update pings.</span>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

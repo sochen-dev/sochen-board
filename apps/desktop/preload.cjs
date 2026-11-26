@@ -1,15 +1,25 @@
-// The only bridge between the pages and the main process.
+// The only bridge between the pages and the main process. Every call is
+// a named channel with plain data; nothing from Node or Electron itself
+// reaches the page.
 const { contextBridge, ipcRenderer } = require("electron");
 
 const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
+const listen = (channel) => (fn) => {
+  const listener = (_e, value) => fn(value);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
 
 contextBridge.exposeInMainWorld("sochen", {
   state: call("state:get"),
   start: call("task:start"),
   answer: call("task:answer"),
   prompt: call("task:prompt"),
+  comment: call("task:comment"),
   enqueue: call("task:enqueue"),
   dequeue: call("task:dequeue"),
+  editQueued: call("task:editQueued"),
+  moveQueued: call("task:moveQueued"),
   sendNext: call("task:sendNext"),
   cancel: call("task:cancel"),
   close: call("task:close"),
@@ -21,32 +31,45 @@ contextBridge.exposeInMainWorld("sochen", {
   openPreview: call("task:openPreview"),
   merge: call("task:merge"),
   discard: call("task:discard"),
+  thread: call("task:thread"),
+  diff: call("task:diff"),
+  confirmBegin: call("confirm:begin"),
+  act: call("needs:act"),
+  timeline: call("timeline"),
+  switcher: call("switcher"),
+  leftOff: call("switcher:leftOff"),
+  uiEnter: call("ui:enter"),
+  uiSet: call("ui:set"),
+  uiLast: call("ui:last"),
   workflows: call("workflows:list"),
   startRun: call("run:start"),
   answerRun: call("run:answer"),
   cancelRun: call("run:cancel"),
   retryRun: call("run:retry"),
+  checkpoints: call("run:checkpoints"),
+  rollback: call("run:rollback"),
   pickRepo: call("repo:pick"),
+  inspectRepo: call("repo:inspect"),
+  pickFiles: call("files:pick"),
   setSettings: call("settings:set"),
   refreshAgents: call("agents:refresh"),
+  describeAgents: call("agents:describe"),
+  copy: call("copy"),
   hooksPlan: call("hooks:plan"),
   hooksEnable: call("hooks:enable"),
   hooksDisable: call("hooks:disable"),
   dismissDigest: call("digest:dismiss"),
+  clearDigest: call("digest:clear"),
   panelHeight: (height) => ipcRenderer.send("panel:height", height),
-  openFull: (focusId) => ipcRenderer.send("view:full", focusId),
-  openPanel: (focusId) => ipcRenderer.send("view:panel", focusId),
+  openFull: (go) => ipcRenderer.send("view:full", go ?? null),
+  openPanel: () => ipcRenderer.send("view:panel"),
   pillExpand: (open) => ipcRenderer.send("pill:expand", Boolean(open)),
   hidePanel: () => ipcRenderer.send("view:hidePanel"),
+  minimize: () => ipcRenderer.send("window:minimize"),
+  maximize: () => ipcRenderer.send("window:maximize"),
+  closeWindow: () => ipcRenderer.send("window:close"),
   quit: () => ipcRenderer.send("app:quit"),
-  onState: (fn) => {
-    const listener = (_e, state) => fn(state);
-    ipcRenderer.on("state", listener);
-    return () => ipcRenderer.removeListener("state", listener);
-  },
-  onFocus: (fn) => {
-    const listener = (_e, id) => fn(id);
-    ipcRenderer.on("focus", listener);
-    return () => ipcRenderer.removeListener("focus", listener);
-  },
+  onState: listen("state"),
+  onGo: listen("go"),
+  onWindow: listen("window"),
 });

@@ -161,14 +161,15 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
     }
     if (contextHook && fleetUrl) extraSettings.hooks = contextHooks({ fleetUrl, fleetToken, id });
     if (Object.keys(extraSettings).length) {
-      await mkdir(join(homedir(), ".sochen"), { recursive: true });
-      await writeFile(settingsFile, JSON.stringify(extraSettings));
+      await mkdir(join(homedir(), ".sochen"), { recursive: true, mode: 0o700 });
+      // Owner-only: these files carry the relay token.
+      await writeFile(settingsFile, JSON.stringify(extraSettings), { mode: 0o600 });
       args.push("--settings", settingsFile);
     }
     if (fleetUrl) {
       // The permission relay is registered as an MCP server; the config
       // goes through a file because inline JSON does not survive shells.
-      await mkdir(join(homedir(), ".sochen"), { recursive: true });
+      await mkdir(join(homedir(), ".sochen"), { recursive: true, mode: 0o700 });
       await writeFile(
         mcpFile,
         JSON.stringify({
@@ -187,6 +188,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
             },
           },
         }),
+        { mode: 0o600 },
       );
       args.push("--permission-prompt-tool", "mcp__sochen__permission", "--mcp-config", mcpFile);
     }

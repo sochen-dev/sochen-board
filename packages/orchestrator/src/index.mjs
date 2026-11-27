@@ -10,5 +10,10 @@
 export { ManualClock, systemClock } from "./clock.mjs";
 export { NUDGE_PROMPT, Orchestrator, PermanentError, RESUME_PROMPT, nextTimeOfDay } from "./orchestrator.mjs";
 export { FleetRunner } from "./runner.mjs";
-export { NOTIFY_FIELDS, NOTIFY_TARGETS, SOURCE_SERVICES, WORKFLOW_DIR, WorkflowError, digestOf, formatError, knownAgents, loadWorkflows, parseDuration, parseWorkflow } from "./schema.mjs";
+export { NOTIFY_FIELDS, NOTIFY_TARGETS, SOURCE_SERVICES, WORKFLOW_DIR, WorkflowError, digestOf, formatError, knownAgents, loadWorkflows, parseDuration, parseWorkflow, readWorkflowFiles } from "./schema.mjs";
 export { CHECKPOINT_PREFIX, checkpointRef, restoreCheckpoint, saveCheckpoint, treeOf } from "./git.mjs";
+export { Factories, MIN_SAMPLE, intakeLabel, markUntrusted, untrustedNote } from "./factory.mjs";
+export { FACTORY_DEFAULTS, FACTORY_FILE, INTAKE_KINDS, factoryDigest, loadFactories, parseFactories, route } from "./factory-schema.mjs";
+export { factoryEntry, withFactory, writeFactory } from "./factory-file.mjs";
+export { cronMatches, inQuiet, lastOccurrence, localDay, nextOccurrence, parseCron, parseQuiet } from "./cron.mjs";
+export { METRICS, findFollowUps, findReverts, laterCommits, mergedCommit, rollup, runFacts } from "./measure.mjs";

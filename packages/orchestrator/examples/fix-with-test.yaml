@@ -1,0 +1,31 @@
+name: fix-with-test
+description: Write a failing test for the bug, fix it, check, ask you, merge.
+inputs:
+  task:
+    description: The bug, as reported.
+    from: [github, linear, sentry]
+budget: { time: 3h, attempts: 10 }
+defaults: { agent: claude, permission: edits }
+steps:
+  - id: reproduce
+    prompt: |
+      Add a test that fails because of this bug, and run it to see it fail. Do not fix the bug yet.
+
+      {{inputs.task}}
+  - id: fix
+    needs: [reproduce]
+    prompt: |
+      Fix this bug so the test you added passes, without changing what the test checks.
+
+      {{inputs.task}}
+
+      The step before said: {{steps.reproduce.reply}}
+  - id: test
+    needs: [fix]
+    gate: { fix: fix }
+  - id: approve
+    needs: [test]
+    person: "Merge the fix? The tests are green. The agent said: {{steps.fix.reply}}"
+  - id: merge
+    needs: [approve]
+    merge: {}

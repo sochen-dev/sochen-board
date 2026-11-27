@@ -90,7 +90,7 @@ const quoteList = (items) => items.map((i) => `"${i}"`).join(", ");
  * workflow when there are no errors, else null and every error found.
  * `agents` is `{ id: driver }`, the agents steps may name.
  */
-export function parseWorkflow(source, { file = null, agents = knownAgents() } = {}) {
+export function parseWorkflow(source, { file = null, agents = knownAgents(), defaults: over = null } = {}) {
   const lineCounter = new LineCounter();
   const doc = parseDocument(String(source ?? ""), { lineCounter, prettyErrors: false, uniqueKeys: true });
   const errors = [];
@@ -254,6 +254,10 @@ export function parseWorkflow(source, { file = null, agents = knownAgents() } = 
       if (map.has("silence")) defaults.silenceMs = duration(map.get("silence"), "the default silence");
     }
   }
+  // A factory's station can set the agent and permission its steps use
+  // when they do not name their own; it outranks the file's own defaults.
+  if (over?.agent) defaults.agent = over.agent;
+  if (over?.permission) defaults.permission = over.permission;
 
   // ── Notifications ──────────────────────────────────────────────────
 
@@ -540,6 +544,18 @@ export function parseWorkflow(source, { file = null, agents = knownAgents() } = 
   };
 }
 
+/** The text of every `.sochen/workflows/*.yaml` (and `.yml`) in a repo, by file name. */
+export async function readWorkflowFiles(repo) {
+  const dir = join(repo, WORKFLOW_DIR);
+  let names = [];
+  try {
+    names = (await readdir(dir)).filter((n) => /\.ya?ml$/i.test(n)).sort();
+  } catch {
+    return [];
+  }
+  return Promise.all(names.map(async (name) => ({ file: join(dir, name), text: await readFile(join(dir, name), "utf8") })));
+}
+
 /** The sha256 of a normalised workflow: same definition, same digest. */
 export function digestOf(workflow) {
   return createHash("sha256").update(JSON.stringify(workflow)).digest("hex");
@@ -551,19 +567,11 @@ export function digestOf(workflow) {
  * the good ones.
  */
 export async function loadWorkflows(repo, { agents } = {}) {
-  const dir = join(repo, WORKFLOW_DIR);
-  let names = [];
-  try {
-    names = (await readdir(dir)).filter((n) => /\.ya?ml$/i.test(n)).sort();
-  } catch {
-    return { workflows: [], errors: [] };
-  }
   const workflows = [];
   const errors = [];
   const seen = new Map();
-  for (const name of names) {
-    const file = join(dir, name);
-    const parsed = parseWorkflow(await readFile(file, "utf8"), { file, agents });
+  for (const { file, text } of await readWorkflowFiles(repo)) {
+    const parsed = parseWorkflow(text, { file, agents });
     errors.push(...parsed.errors);
     if (!parsed.workflow) continue;
     if (seen.has(parsed.workflow.name)) {

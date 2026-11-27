@@ -68,7 +68,8 @@ export declare const WORKFLOW_DIR: string;
 export declare const SOURCE_SERVICES: SourceService[];
 export declare const NOTIFY_TARGETS: NotifyTarget[];
 export declare const NOTIFY_FIELDS: string[];
-export declare function parseWorkflow(source: string, options?: { file?: string | null; agents?: Record<string, string> }): { workflow: Workflow | null; errors: DefinitionError[] };
+export declare function readWorkflowFiles(repo: string): Promise<{ file: string; text: string }[]>;
+export declare function parseWorkflow(source: string, options?: { file?: string | null; agents?: Record<string, string>; defaults?: { agent?: string | null; permission?: Permission | null } | null }): { workflow: Workflow | null; errors: DefinitionError[] };
 export declare function loadWorkflows(repo: string, options?: { agents?: Record<string, string> }): Promise<{ workflows: { file: string; workflow: Workflow }[]; errors: DefinitionError[] }>;
 export declare function formatError(error: DefinitionError): string;
 export declare function parseDuration(text: string): number | null;
@@ -218,3 +219,71 @@ export declare function checkpointRef(run: string, step: string, seq: number): s
 export declare function treeOf(cwd: string): Promise<string>;
 export declare function saveCheckpoint(cwd: string, ref: string, options?: { message?: string }): Promise<{ ref: string; commit: string; tree: string }>;
 export declare function restoreCheckpoint(cwd: string, commit: string): Promise<{ tree: string }>;
+
+// ── Factories ──────────────────────────────────────────────────────────
+
+export type IntakeKind = "github" | "linear" | "sentry" | "schedule" | "manual";
+
+export type Intake =
+  | { kind: "github"; params: { repo: string; label: string }; everyMs: number }
+  | { kind: "linear"; params: { team: string; label: string }; everyMs: number }
+  | { kind: "sentry"; params: { project: string; release?: string }; everyMs: number }
+  | { kind: "schedule"; cron: string; task: string; title: string }
+  | { kind: "manual" };
+
+export type Station = {
+  id: string;
+  workflow: string;
+  when: { labels: string[]; from: IntakeKind[]; title: string | null } | null;
+  agent?: string;
+  permission?: Permission;
+};
+
+export type Factory = {
+  name: string;
+  description: string | null;
+  intake: Intake[];
+  stations: Station[];
+  limits: {
+    concurrent: number;
+    daily: { attempts: number; timeMs: number };
+    quiet: string | null;
+    retries: number;
+    stop: { reverts: number | null; red: number | null; last: number } | null;
+  };
+  people: string[];
+  measure: { followupMs: number; sentry: { project: string; release: string } | null; posthog: { insight: string; afterMs: number } | null };
+};
+
+export declare const FACTORY_FILE: string;
+export declare function parseFactories(source: string, options?: { file?: string | null; agents?: Record<string, string>; workflows?: { file: string; text: string }[] }): {
+  factories: { factory: Factory; workflows: Record<string, Workflow> }[];
+  errors: DefinitionError[];
+};
+export declare function loadFactories(repo: string, options?: { agents?: Record<string, string> }): Promise<ReturnType<typeof parseFactories> & { file: string | null }>;
+export declare function factoryDigest(factory: Factory): string;
+export declare function route(stations: Station[], item: { source: string; labels?: string[]; title?: string }): Station | null;
+export declare function writeFactory(repo: string, spec: object, options?: { agents?: Record<string, string> }): Promise<{ file: string; text: string }>;
+export declare function untrustedNote(service: string): string;
+export declare function markUntrusted(text: string, source: string): string;
+
+export type Measure = { value: number | null; n: number };
+
+export declare class Factories extends EventEmitter {
+  constructor(options: {
+    orchestrator: Orchestrator;
+    sources?: { connected?(service: string): boolean; list(service: string, params: object): Promise<{ ref: string; title: string; url?: string | null; labels?: string[] }[]>; get(service: string, ref: string): Promise<{ prompt: string; source?: object }> } | null;
+    signals?: { connected?(service: string): boolean; read(service: string, signal: string, params: object): Promise<{ value: unknown }> } | null;
+    openTasks?: () => { service: string; ref: string }[];
+    log?: (line: string) => void;
+  });
+  load(repo: string): Promise<{ factories: { id: number; name: string }[]; errors: DefinitionError[]; file: string | null }>;
+  pass(options?: { force?: boolean }): Promise<void>;
+  add(factoryId: number, work: { title?: string; task: string; requestId?: string | null }): { itemId: number };
+  dismiss(itemId: number): void;
+  requeue(itemId: number): void;
+  pause(factoryId: number): void;
+  resume(factoryId: number): void;
+  list(): object[];
+  get(factoryId: number): object | null;
+}

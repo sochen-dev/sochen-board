@@ -1,0 +1,31 @@
+# .sochen/factory.yaml: work in, merged changes out.
+factories:
+  - name: issues-to-merges
+    description: Issues labelled agent, and new errors, through to merged fixes.
+    intake:
+      - github: { repo: acme/web, label: agent }
+        every: 10m
+      - sentry: { project: web }
+      - schedule: { cron: "30 9 * * mon-fri", task: "Update one outdated dependency and its lockfile, if the tests still pass." }
+      - manual
+    stations:
+      - id: bugs
+        workflow: fix-with-test
+        when: { label: bug }
+      - id: errors
+        workflow: fix-with-test
+        when: { from: sentry }
+      - id: features
+        workflow: implement-review-merge
+        permission: edits
+    limits:
+      concurrent: 2
+      daily: { attempts: 40, time: 6h }
+      quiet: "22:00-07:00"
+      retries: 1
+      stop: { reverts: 20%, red: 50%, last: 10 }
+    people: [merge]
+    measure:
+      followup: 7d
+      sentry: { project: web, release: "web@{tag}" }
+      posthog: { insight: 4821, after: 2d }

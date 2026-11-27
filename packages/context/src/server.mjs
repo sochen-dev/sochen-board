@@ -33,8 +33,12 @@ export function databasePath(dataDir) {
   return join(dataDir, "context", "context.db");
 }
 
-/** The server's whole environment for one start. */
-export function serverEnv(base, { port, token, db }) {
+/**
+ * The server's whole environment for one start. `parentPid` asks the server
+ * to stop by itself once that process is gone (servers that predate the
+ * option ignore it).
+ */
+export function serverEnv(base, { port, token, db, parentPid }) {
   const env = {};
   for (const [key, value] of Object.entries(base)) {
     if (PASSED_ENV.includes(key.toUpperCase()) && value !== undefined) env[key] = value;
@@ -47,6 +51,7 @@ export function serverEnv(base, { port, token, db }) {
     PAGEFAULT_STORE: "sqlite",
     PAGEFAULT_DB: db,
     PAGEFAULT_DASHBOARD: "0",
+    ...(parentPid ? { PAGEFAULT_PARENT_PID: String(parentPid) } : {}),
   };
 }
 
@@ -154,6 +159,7 @@ export async function startContext({
   startTimeoutMs = 15_000,
   timeoutMs,
   attempts = 3,
+  parentPid = process.pid,
 } = {}) {
   if (!dataDir) return unavailableContext("no data folder for the context server");
   let command;
@@ -184,7 +190,7 @@ export async function startContext({
     }
     const token = randomBytes(32).toString("hex");
     const baseUrl = `http://${HOST}:${port}`;
-    const { child, state } = launch(spawn, command, prefix, serverEnv(env, { port, token, db }));
+    const { child, state } = launch(spawn, command, prefix, serverEnv(env, { port, token, db, parentPid }));
     const failed = await waitHealthy(baseUrl, state, { fetch, timeoutMs: startTimeoutMs });
     if (!failed) return liveContext({ child, state, baseUrl, token, fetch, timeoutMs });
     reason = failed;

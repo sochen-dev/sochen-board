@@ -79,13 +79,10 @@ Board never downloads it; without it, nothing changes.
   the app. Quitting stops it; if the app is killed, the pipe closes and
   the watchdog stops it. If it crashes, it is started again once after
   two seconds; a second crash leaves it off until the app restarts.
-  The server itself stops only on SIGTERM or Ctrl-C today. To run without
-  the watchdog it would need to exit on its own when its parent goes:
-  exit when stdin reaches end of file (opt in with an environment
-  variable such as `PAGEFAULT_EXIT_ON_STDIN_EOF=1`, since it otherwise
-  runs as a plain service), or watch a parent process id given as
-  `PAGEFAULT_PARENT_PID` and exit when it is gone. For the version in
-  Settings it would need to answer `--version` (it does not yet).
+  The app also passes its own process id as `PAGEFAULT_PARENT_PID`, so
+  a current server stops by itself within a couple of seconds of the app
+  going; the watchdog covers older servers that ignore it. Settings shows
+  the version a server reports for `--version`.
 
 ## Install from source
 

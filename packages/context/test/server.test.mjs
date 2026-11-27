@@ -163,3 +163,9 @@ test("the server environment keeps only what it needs, in any case", () => {
     PAGEFAULT_DASHBOARD: "0",
   });
 });
+
+test("the server is told to stop once the app is gone", () => {
+  const env = serverEnv({}, { port: 1, token: "t", db: "/d", parentPid: 4242 });
+  assert.equal(env.PAGEFAULT_PARENT_PID, "4242");
+  assert.equal("PAGEFAULT_PARENT_PID" in serverEnv({}, { port: 1, token: "t", db: "/d" }), false);
+});

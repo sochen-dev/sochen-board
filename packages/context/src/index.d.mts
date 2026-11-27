@@ -67,6 +67,8 @@ export interface StartOptions {
   timeoutMs?: number;
   /** Starts to try when the server exits early (a lost race for its port). Default 3. */
   attempts?: number;
+  /** Process the server watches; it stops once that process is gone. Default: this process. */
+  parentPid?: number;
 }
 
 export declare const HOST: "127.0.0.1";
@@ -95,7 +97,7 @@ export declare function databasePath(dataDir: string): string;
 
 export declare function serverEnv(
   base: Record<string, string | undefined>,
-  options: { port: number; token: string; db: string },
+  options: { port: number; token: string; db: string; parentPid?: number },
 ): Record<string, string>;
 
 export declare function freePort(host?: string): Promise<number>;

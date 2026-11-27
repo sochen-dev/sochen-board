@@ -1,0 +1,135 @@
+# Teams
+
+A team lets a few people see each other's agents at work, notice when two
+tasks are about to edit the same files, and ask each other for a review or
+to run something. Each person still runs their own agents, on their own
+computer and their own plan. Nothing is pooled, and nobody's subscription is
+used by anyone else.
+
+## How it works
+
+- **A relay you run.** Teammates' apps exchange updates through a small
+  relay (`apps/sync`, see its [README](../apps/sync/README.md)). It is one
+  Node process and one SQLite file; any machine your team can reach will do.
+  Sochen Board connects to it only after you make or join a team, and only
+  to the address you gave.
+- **Make a team.** Team, Make a team: your name, a team name and the relay's
+  address. The team key is made on your computer.
+- **Invite.** Make a code for one person and send it yourself, through a
+  channel you trust. It works once and expires after a day.
+- **Share, per repo.** In Settings, What your team sees: each repo is off
+  until you turn it on, and the preview shows exactly what is sent.
+- **Review.** From a finished task's workspace, Ask for a review: another
+  agent here (read-only, in the task's worktree), or a teammate.
+- **Borrow an agent.** On the Team page, ask a teammate to run a prompt in
+  one of your repos.
+- **Leave or remove.** Leaving, or being removed by the team's owner,
+  deletes your data on the relay; the others get a new team key.
+
+## What is shared
+
+For each task in a repo you chose to share, teammates see:
+
+| Field | Example |
+| --- | --- |
+| title | Retry with backoff |
+| agent | Claude Code |
+| status | working, waiting, done… |
+| owner | your name in the team |
+| touched file paths | `src/retry.mjs` |
+| test gate result | green, 12/12 |
+| branch | `sochen/retry-backoff` |
+| repo | its folder name, and a tag that lets teammates' apps match the same repo |
+| since | when the status began |
+
+Never: prompts, replies, plans, transcripts, diffs, commands, test output,
+folder paths, or anything else about the session. The list is built field
+by field in `apps/desktop/main/team-share.mjs`, so a new session field stays
+home unless someone adds it there on purpose; `test/team-share.test.mjs`
+plants a marker in every private field and checks none of them comes out.
+
+One item at a time can go to one teammate on purpose:
+
+- **A review request** sends that task's diff to the teammate you picked.
+- **A run request** sends the prompt you wrote for them.
+- **What comes back** is only what they choose to send after their task
+  finishes: the review's text, or a patch and its branch name. You save
+  the patch where you choose.
+
+## Nothing runs without the person whose computer it is
+
+A teammate's request lands in your Needs you. Nothing starts until you
+accept it there (not from the tray popup, a notification or a timeline
+row). Then your own default agent runs it on this computer, with your own
+CLI and login, in its own worktree; a review runs read-only. Nothing is
+sent back until you choose Send. Declining, or keeping the result, sends
+nothing but the answer.
+
+Only a request interrupts you. Answers and results from teammates wait in
+the tray's digest, and quiet hours and muted projects apply as usual.
+
+## The conflict radar
+
+When two live tasks in the same repo have touched the same files, both rows
+on the timeline, the inspector and the workspace say so, with the other
+task's owner. Your own tasks are compared with each other too, team or not.
+Teammates' repos are matched by a tag made from the repo's `origin` remote
+and the team id, so the remote's address is never sent; a repo without a
+remote only matches on this computer.
+
+## Threat model
+
+Plainly, what each party can and cannot do.
+
+**The relay (and whoever runs or breaks into it) can see:** the random team
+id; each member's two public keys (Ed25519 to sign, X25519 to receive team
+keys); who is the owner; when each member joined; when each message was
+sent, by whom, to whom (everyone, or one member), and how big it is; when
+members read; the addresses requests come from. From sizes and timing it
+can guess when someone is busy.
+
+**It cannot see:** names, team names, task titles, file paths, branches,
+test results, prompts, diffs, reviews or patches. Messages are AES-256-GCM
+under a team key that is made on members' computers and never sent to it.
+Invites hold the team key sealed with a secret that travels only in the code
+you pass on; the relay keeps a hash of a separate half of that secret, which
+cannot open the invite.
+
+**It cannot forge:** every message is signed inside the ciphertext by its
+sender's Ed25519 key, so it cannot pass one member's message off as
+another's or write one of its own. Every request to it is signed over the
+method, path, body hash, time and a nonce, so a captured request cannot be
+replayed (five-minute window, nonces remembered).
+
+**It cannot add a teammate:** a key the relay lists becomes a teammate only
+once this computer has opened a message that key signed under the newest
+team key. A key nobody has heard from is shown as "not heard from yet" and
+never receives a team key.
+
+**What it can still do:** refuse service, delay or drop messages, show you
+an old member list (which can only make you trust fewer people), and keep
+ciphertext longer than it says.
+
+**Removing someone** deletes their messages and invites on the relay and
+makes a new team key, wrapped to each remaining teammate's X25519 key and
+signed by whoever made it. Their old key still opens anything they already
+downloaded; it opens nothing sent afterwards. Invites made before a new key
+stop working.
+
+**Your computer** keeps its private keys, the team keys and what teammates
+shared in one file encrypted with the operating system's protection for app
+secrets (Electron's safeStorage: DPAPI on Windows, the desktop keyring on
+Linux). On Linux without a keyring, teams stay off unless you choose, on
+the Team page, to keep these secrets with a fixed key instead; the page
+then says so. Anyone who can read your files could read them that way.
+
+**An invite code** is a secret: anyone who gets it before your teammate
+does can join once. Send it through a channel you trust, check the
+fingerprint on the Team page with the person, and remove anyone you do
+not recognise.
+
+**Not covered:** a teammate's own computer, or what they do with what you
+shared; traffic analysis by someone watching the network (use TLS to the
+relay to hide at least the request details). A repo's tag is the same for
+everyone in the team, so a teammate can tell whether you share a repo
+whose remote they know.

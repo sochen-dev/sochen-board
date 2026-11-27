@@ -26,7 +26,7 @@ import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcM
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +36,7 @@ import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
 import { testCommandFor } from "@sochen/engine/verify.mjs";
-import { git, repoRoot, sweepWorktrees } from "@sochen/engine/worktree.mjs";
+import { git, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
 import { Journal, digest, today } from "@sochen/engine/journal.mjs";
 import { FleetRunner, Orchestrator, formatError } from "@sochen/orchestrator";
 import { openStore } from "@sochen/store";
@@ -55,6 +55,11 @@ import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
 import { TOKEN_HEADER, servePages } from "./serve.mjs";
 import { Settings } from "./settings.mjs";
+import { overlaps } from "./conflicts.mjs";
+import { Team } from "./team.mjs";
+import { borrowPrompt, localReviewPrompt, requestView, teamItems, teamNote, teammateReviewPrompt, teammateSwitchItems } from "./team-board.mjs";
+import { isShared, normalizeRemote, repoTag, shareList, shareTask } from "./team-share.mjs";
+import { createVault } from "./team-vault.mjs";
 import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
 import { TaskUiState } from "./ui-state.mjs";
@@ -101,6 +106,8 @@ let hookServer = null;
 let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
 let integrations = null; // connected services; their tokens never leave this process
+let team = null; // this computer's team, if any (team.mjs)
+const repoTags = new Map(); // "<team id>|<repo path>" → the repo's tag, once git has said its remote
 let tray = null;
 let panel = null;
 let pill = null;
@@ -172,10 +179,112 @@ function repoList(live) {
   });
 }
 
+// ── Team ─────────────────────────────────────────────────────────────
+
+/**
+ * A repo's tag for the conflict radar and sharing: from its origin remote,
+ * so teammates' copies match; from its path when it has none (then only
+ * this computer's tasks match). Worked out once per repo, in the background.
+ */
+function tagFor(repo) {
+  if (!repo) return null;
+  const teamId = team?.data.team?.id ?? "";
+  const key = `${teamId}|${repo}`;
+  if (repoTags.has(key)) return repoTags.get(key);
+  repoTags.set(key, null);
+  git(repo, ["remote", "get-url", "origin"])
+    .then((url) => normalizeRemote(url) || `path:${repo}`, () => `path:${repo}`)
+    .then((identity) => {
+      repoTags.set(key, repoTag(teamId, identity));
+      pushState();
+    });
+  return null;
+}
+
+const repoOf = (s) => s.worktree?.repo ?? s.cwd;
+
+function teammates() {
+  return team?.view().teammates ?? [];
+}
+
+/** Live tasks on the same files, mine and teammates', keyed by row. */
+function radar(sessions, mates) {
+  return overlaps([
+    ...sessions.map((s) => ({ key: s.id, owner: "you", mine: true, title: s.name, agent: s.agentLabel, repo: tagFor(repoOf(s)), paths: s.changes?.paths ?? [], status: s.status })),
+    ...mates.flatMap((m) => m.tasks.map((x) => ({ key: `${m.key}:${x.id}`, owner: m.name, mine: false, title: x.title, agent: x.agent, repo: x.repoTag, paths: x.paths, status: x.status }))),
+  ]);
+}
+
+/** Exactly what teammates get of this computer's work: the shared repos' tasks, as team-share.mjs builds them. */
+function sharedNow(sessions) {
+  const owner = team?.data.name ?? USER;
+  return shareList(sessions, { owner, sharedRepos: settings.get().teamSharedRepos ?? [], tagOf: tagFor }).filter((x) => x.repoTag);
+}
+
+function teamView(sessions, mates) {
+  if (!team) return null;
+  const v = team.view();
+  return { ...v, requests: v.requests.map(requestView), teammates: mates };
+}
+
+/** A local repo the person has that matches a teammate's: by its tag, else by folder name. */
+async function localRepoFor(r) {
+  const repos = settings.get().repos.map((x) => x.path).filter((p) => existsSync(p));
+  const teamId = team.data.team.id;
+  for (const path of repos) {
+    const identity = await git(path, ["remote", "get-url", "origin"]).then((url) => normalizeRemote(url) || `path:${path}`, () => `path:${path}`);
+    if (r.repoTag && repoTag(teamId, identity) === r.repoTag) return path;
+  }
+  return repos.find((p) => basename(p).toLowerCase() === String(r.repo ?? "").toLowerCase()) ?? null;
+}
+
+/** Accept a teammate's request: only now does an agent start, here, with this person's own CLI. */
+async function acceptRequest(id) {
+  const r = team.request(id);
+  if (!r || r.direction !== "in" || r.state !== "waiting") throw new Error("that request is gone");
+  const cwd = await localRepoFor(r);
+  if (!cwd) throw new Error(`Add your copy of ${r.repo || "that repo"} in Repos first, then accept.`);
+  const agent = settings.get().defaultAgent;
+  const info = catalog().find((a) => a.id === agent);
+  if (!info?.available) throw new Error(`${info?.label ?? agent} is not set up on this computer; pick another default agent first`);
+  const review = r.kind === "review";
+  const modes = info.permissions.map((m) => m.id);
+  const permission = review ? (modes.includes("read-only") ? "read-only" : "ask") : (settings.get().defaultPermission?.[agent] ?? "ask");
+  const prompt = review ? teammateReviewPrompt(r) : borrowPrompt(r);
+  await team.answer(id, true);
+  const started = await fleet.launchTask({ agent, cwd, name: review ? `Review: ${r.title}` : r.title, prompt, queue: [], worktree: true, permission });
+  journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt });
+  team.attach(id, started.id);
+  return { taskId: started.id };
+}
+
+/** Send back what an accepted request produced: the review's text, or the patch and its branch. */
+async function sendBack(id) {
+  const r = team.request(id);
+  if (!r || r.direction !== "in") throw new Error("that request is gone");
+  const s = r.taskId ? fleet.get(r.taskId) : null;
+  if (r.kind === "review") {
+    const reply = s?.snapshot().lastReply ?? store.listTasks({ limit: 500 }).find((x) => x.id === r.taskId)?.lastReply ?? null;
+    if (!reply) throw new Error("the review has no reply to send yet");
+    await team.sendResult(id, { text: reply });
+    return;
+  }
+  if (!s?.worktree) throw new Error("the task's worktree is gone, so there is no patch to send");
+  const patch = await worktreePatch(s.worktree);
+  if (!patch) throw new Error("the task changed nothing");
+  await team.sendResult(id, { text: s.snapshot().lastReply ?? "", patch, branch: s.worktree.branch });
+}
+
 function snapshot() {
   const sessions = liveSessions();
   const runs = runList();
-  const needs = needsQueue({ sessions, runs, stored: storedNeeds() });
+  const mates = teammates();
+  const conflictMap = radar(sessions, mates);
+  const defaultAgent = catalog().find((a) => a.id === settings.get().defaultAgent)?.label ?? "your agent";
+  const needs = [
+    ...needsQueue({ sessions, runs, stored: storedNeeds() }),
+    ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: defaultAgent }),
+  ].sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
   const working = sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
   return {
     sessions,
@@ -195,6 +304,12 @@ function snapshot() {
     away,
     sinceLeft,
     counts: { needs: needs.length, working },
+    team: teamView(sessions, mates),
+    conflicts: Object.fromEntries(sessions.filter((s) => conflictMap.has(s.id)).map((s) => [s.id, conflictMap.get(s.id)])),
+    teamShare: {
+      repos: settings.get().repos.map((r) => ({ ...r, shared: isShared(settings.get().teamSharedRepos ?? [], r.path) })),
+      preview: sharedNow(sessions),
+    },
     user: USER,
     passkeys: passkeys ? passkeys.registered().length : 0,
     platform: process.platform,
@@ -213,6 +328,8 @@ function pushState() {
       if (win && !win.isDestroyed()) win.webContents.send("state", state);
     }
     updateTray(state);
+    // Teammates get the same list the preview shows; team.mjs sends it only when it changed.
+    if (team?.data.team) team.publish(state.teamShare.preview);
   }, 40);
 }
 
@@ -665,6 +782,14 @@ async function act(key, actionId, { text = null, proof = null, option = null } =
     if (actionId === "runReject") return answerRun(id, step, false);
     throw new Error(`unknown action ${actionId}`);
   }
+  if (source === "team") {
+    if (!team) throw new Error("that item is gone");
+    if (actionId === "teamAccept") return acceptRequest(id);
+    if (actionId === "teamDecline") return void (await team.answer(id, false));
+    if (actionId === "teamSend") return sendBack(id);
+    if (actionId === "teamKeep") return team.keep(id);
+    throw new Error(`unknown action ${actionId}`);
+  }
   if (source === "stored" && actionId === "dismiss") {
     store.appendEvent({ kind: "attention-cleared", taskId: id, payload: {} });
     return;
@@ -716,7 +841,8 @@ function timelineFor(zoom) {
   } catch {
     // no store: rows still draw their live turn
   }
-  return buildTimeline({ sessions, events, done, zoom, now: Date.now(), sinceLeft });
+  const mates = teammates();
+  return buildTimeline({ sessions, events, done, zoom, now: Date.now(), sinceLeft, teammates: mates, overlaps: radar(sessions, mates) });
 }
 
 /** Ctrl K: your move, where you were just now, the same project, and search. */
@@ -732,7 +858,8 @@ function switcher({ text = "", current = null } = {}) {
     const hits = store.search(query, { limit: 20, mark: ["\u0001", "\u0002"] })
       .filter((h) => !runs.has(h.task.id))
       .map((h) => ({ ...(byId.has(h.task.id) ? task(byId.get(h.task.id)) : stored(h.task)), field: h.field, snippet: h.snippet }));
-    return { groups: [{ id: "search", label: "Matches", items: hits }] };
+    const mates = teammateSwitchItems(teammates(), query);
+    return { groups: [{ id: "search", label: "Matches", items: hits }, { id: "team", label: "Your team", items: mates }].filter((g) => g.items.length || g.id === "search") };
   }
   const yours = [
     ...sessions.filter((s) => s.attention.tier <= 1).map(task),
@@ -757,6 +884,7 @@ function switcher({ text = "", current = null } = {}) {
       { id: "yours", label: "Your move", items: unique(yours) },
       { id: "recent", label: "You were just in", items: unique(recent) },
       { id: "same", label: project ? `Same project: ${basename(project)}` : "Same project", items: unique(same) },
+      { id: "team", label: "Your team", items: teammateSwitchItems(teammates()) },
     ].filter((g) => g.items.length),
   };
 }
@@ -990,6 +1118,89 @@ function registerIpc() {
     applySettings();
     if ("pill" in patch) syncPill();
   });
+  // ── Team ──
+  const inTeam = () => {
+    if (!team?.data.team) throw new Error("you are not in a team");
+    return team;
+  };
+  handle("team:create", async ({ server, teamName, name } = {}) => {
+    await team.create({ server, teamName, name });
+  });
+  handle("team:join", async ({ code, name } = {}) => {
+    await team.join({ code, name });
+  });
+  handle("team:name", (name) => team.setName(name));
+  // Linux without a keyring: the person may choose a fixed key, after being told what that means.
+  handle("team:usePlainVault", async () => {
+    if (process.platform !== "linux") throw new Error("only Linux needs this");
+    await settings.set({ teamPlainVault: true });
+    safeStorage.setUsePlainTextEncryption?.(true);
+  });
+  handle("team:invite", () => inTeam().invite());
+  handle("team:revokeInvite", (id) => inTeam().revokeInvite(String(id)));
+  handle("team:leave", () => inTeam().leave());
+  handle("team:remove", (key) => inTeam().remove(String(key)));
+  handle("team:dismiss", (id) => inTeam().dismiss(String(id)));
+  handle("team:clearNotice", () => {
+    team.data.notice = null;
+    team.persist();
+  });
+  // Sharing is per repo; a repo is shared only after the person turns it on here.
+  handle("team:share", async (repo, on) => {
+    const list = (settings.get().teamSharedRepos ?? []).filter((p) => p.toLowerCase() !== String(repo).toLowerCase());
+    if (on) {
+      if (!settings.get().repos.some((r) => r.path === repo)) throw new Error("add the repo first");
+      list.push(repo);
+    }
+    await settings.set({ teamSharedRepos: list });
+  });
+  // A review by a teammate: the task's diff is the one item sent, and only to them.
+  handle("team:requestReview", async (taskId, { to, note = "" } = {}) => {
+    const s = ownTask(taskId);
+    if (!s.worktree) throw new Error("a review needs a task with its own worktree");
+    const patch = await worktreePatch(s.worktree);
+    if (!patch) throw new Error("this task has changed nothing yet");
+    const tag = tagFor(s.worktree.repo);
+    const task = shareTask(s.snapshot(), { owner: team.data.name ?? USER, tag });
+    await inTeam().requestReview({ to: String(to), task, patch, note });
+  });
+  // Borrow an agent: a prompt the person writes for one teammate, who decides whether to run it.
+  handle("team:requestRun", async ({ to, repo, prompt, title = "", note = "" } = {}) => {
+    if (!repo || !settings.get().repos.some((r) => r.path === repo)) throw new Error("pick one of your repos");
+    let tag = tagFor(repo);
+    if (!tag) {
+      const identity = await git(repo, ["remote", "get-url", "origin"]).then((url) => normalizeRemote(url) || `path:${repo}`, () => `path:${repo}`);
+      tag = repoTag(team.data.team?.id ?? "", identity);
+    }
+    await inTeam().requestRun({ to: String(to), title, prompt, repo: basename(repo), repoTag: tag, note });
+  });
+  // A patch a teammate sent back is saved only where the person chooses.
+  handle("team:savePatch", async (id) => {
+    const r = inTeam().request(String(id));
+    if (!r?.result?.patch) throw new Error("there is no patch on that request");
+    const pick = await dialog.showSaveDialog(full ?? panel, { defaultPath: `${(r.result.branch ?? r.title).replace(/[^\w.-]+/g, "-").slice(0, 60)}.patch` });
+    if (pick.canceled || !pick.filePath) return { saved: null };
+    await writeFile(pick.filePath, r.result.patch);
+    return { saved: pick.filePath };
+  });
+  handle("team:copyResult", (id) => {
+    const r = inTeam().request(String(id));
+    if (!r?.result) throw new Error("nothing came back yet");
+    clipboard.writeText(r.result.patch || r.result.text || "");
+  });
+  // A second agent on this computer reviews a finished task, read-only, in the task's own worktree.
+  handle("task:review", async (taskId, agent) => {
+    const s = ownTask(taskId);
+    if (!s.worktree) throw new Error("a review needs a task with its own worktree");
+    if (agent === s.agent) throw new Error("pick a different agent from the one that did the work");
+    const info = catalog().find((a) => a.id === agent);
+    if (!info?.available) throw new Error("that agent is not set up on this computer");
+    const modes = info.permissions.map((m) => m.id);
+    const prompt = localReviewPrompt({ name: s.name, base: s.worktree.base });
+    const started = await fleet.launch({ agent, cwd: s.cwd, name: `Review: ${s.name}`, prompt, permission: modes.includes("read-only") ? "read-only" : "ask" });
+    journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: s.worktree.repo, prompt });
+    return { taskId: started.id };
+  });
   handle("agents:refresh", () => {
     agents = catalog();
     editors = installedEditors();
@@ -1195,6 +1406,11 @@ if (!app.requestSingleInstanceLock()) {
       store: typeof store.transaction === "function" ? store : null,
       log,
     });
+    // Teams: secrets in a safeStorage-encrypted file; nothing connects until the person creates or joins one.
+    if (process.platform === "linux" && settings.get().teamPlainVault) safeStorage.setUsePlainTextEncryption?.(true);
+    team = new Team({ vault: createVault({ file: join(app.getPath("userData"), "team.bin"), safe: safeStorage }), log });
+    await team.load();
+    team.on("change", () => pushState());
 
     fleet = new Fleet({ log, defaults: { verify: true } });
     const relay = await startRelay(fleet, TOKEN);
@@ -1224,6 +1440,9 @@ if (!app.requestSingleInstanceLock()) {
       icon: existsSync(ICON) ? ICON : null,
       log,
     });
+    for (const kind of ["request", "answer", "result"]) {
+      team.on(kind, (r) => notifier.team(teamNote(kind, { ...r, peerName: team.nameOf(r.peer) ?? r.peerName })));
+    }
     startOrchestrator();
     agents = catalog();
     editors = installedEditors();
@@ -1285,6 +1504,8 @@ if (!app.requestSingleInstanceLock()) {
     // Runs stop listening before their agents are closed: quitting is not
     // a failure, and the next start finds what was running and resumes it.
     orchestrator?.stop({ quitting: true });
+    team?.stop();
+    team?.flush();
     keepAwake?.release();
     // Sessions end (so the context server learns from them) for at most a
     // second; the server is stopped either way, and its watchdog stops it

@@ -36,8 +36,16 @@ agent. Read them before your first change.
   `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
   `context-help.mjs`, `integrations.mjs`, `secrets.mjs`);
   `index.mjs` wires them to Electron, and the pages only render what it
-  sends. The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
+  sends. Teams live in `team.mjs` (membership, the mailbox loop,
+  requests), `team-crypto.mjs` (node:crypto only), `team-vault.mjs`
+  (safeStorage), `team-share.mjs` (what a teammate sees), `conflicts.mjs`
+  (the radar) and `team-board.mjs` (Needs you, notifications, prompts). The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
   icons` writes every icon file from it.
+
+- `apps/sync` (`@sochen/sync`): the team relay (node:http, node:sqlite),
+  run by teams themselves. It stores and forwards ciphertext only;
+  `src/protocol.mjs` is the request signature both sides share. See
+  `docs/teams.md` for the threat model.
 
 ## Commands
 
@@ -49,6 +57,7 @@ pnpm --filter store test
 pnpm --filter orchestrator test
 pnpm --filter context test
 pnpm --filter integrations test
+pnpm --filter sync test
 pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
 pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source
@@ -91,6 +100,12 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
   `riskyPurpose` and `passkeys.confirm` in `main/index.mjs`, checked in
   the main process. Never offer it as a one-click button on a
   notification, the tray or the pill.
+- **Teams share only what `team-share.mjs` builds.** It copies named
+  fields, never a filtered session; a change to what is shared updates
+  the preview, `docs/teams.md` and `test/team-share.test.mjs` together.
+  A teammate's request never runs anything until its person accepts it in
+  Needs you, and never from a notification, the tray or a timeline row.
+  Team secrets go only in the safeStorage vault, never the store.
 - **The event log is append-only.** Write state as events through the
   store; derive views from them.
 

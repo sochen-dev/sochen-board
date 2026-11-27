@@ -17,6 +17,36 @@ const STEPS = [5, 10, 15, 30, 60, 120, 180].map((m) => m * 60_000);
 const OPENS = new Set(["started", "prompted", "queue-sent"]);
 const t = (iso) => Date.parse(iso);
 
+const TEAM_LIVE = new Set(["starting", "working", "checking", "waiting", "idle", "done"]);
+
+/** A teammate's task as a row: a clip from when its status began, only while it works. */
+function teammateRow(mate, x, { now, start, overlaps }) {
+  const key = `${mate.key}:${x.id}`;
+  const working = ["starting", "working", "checking"].includes(x.status);
+  const from = x.since ? Math.max(t(x.since), start) : null;
+  const red = x.gate?.verdict === "red";
+  return {
+    taskId: key,
+    name: x.title,
+    agent: `team:${mate.key}`,
+    agentLabel: x.agent,
+    owner: mate.name,
+    teammate: true,
+    project: x.repo,
+    external: false,
+    status: x.status,
+    mark: red ? "failed" : working ? "working" : "idle",
+    reason: x.status === "waiting" ? `waiting on ${mate.name}` : red ? "tests red" : x.status,
+    tier: 3,
+    queued: 0,
+    clips: working && from !== null && from <= now ? [{ kind: "turn", from, to: null, label: null }] : [],
+    overlaps: overlaps.get(key) ?? [],
+    branch: x.branch,
+    gate: x.gate,
+    paths: x.paths,
+  };
+}
+
 /** Local midnight before `now`. */
 export function startOfDay(now) {
   const d = new Date(now);
@@ -119,8 +149,10 @@ function liveLabel(s, now) {
  * @param {object[]} [o.done]          finished turns today: { taskId, name, at }
  * @param {string} [o.zoom]            "1h" | "today" | "since"
  * @param {string | null} [o.sinceLeft] when the person last put the app away
+ * @param {{ key: string, name: string, tasks: object[] }[]} [o.teammates]  what each teammate shares (team-share.mjs)
+ * @param {Map<string, object[]>} [o.overlaps]  the conflict radar, by row key (conflicts.mjs)
  */
-export function buildTimeline({ sessions, events, done = [], zoom = "today", now = Date.now(), sinceLeft = null }) {
+export function buildTimeline({ sessions, events, done = [], zoom = "today", now = Date.now(), sinceLeft = null, teammates = [], overlaps = new Map() }) {
   const rows = sessions.map((s) => {
     const clips = clipsOf(events.get(s.id) ?? [], { now, live: s });
     // A live task the store has no events for (one from a terminal, say):
@@ -144,6 +176,7 @@ export function buildTimeline({ sessions, events, done = [], zoom = "today", now
       tier: s.attention.tier,
       queued: s.queue?.length ?? 0,
       clips,
+      overlaps: overlaps.get(s.id) ?? [],
     };
   });
   // "Today" reaches back to the first thing that happened today, finished work included.
@@ -156,6 +189,12 @@ export function buildTimeline({ sessions, events, done = [], zoom = "today", now
     let g = groups.find((x) => x.agent === row.agent);
     if (!g) groups.push((g = { agent: row.agent, label: row.agentLabel, rows: [] }));
     g.rows.push(row);
+  }
+  // A teammate's live tasks: one group per teammate, drawn only from what they share.
+  for (const mate of teammates) {
+    const live = mate.tasks.filter((x) => TEAM_LIVE.has(x.status));
+    if (!live.length) continue;
+    groups.push({ agent: `team:${mate.key}`, label: mate.name, teammate: true, rows: live.map((x) => teammateRow(mate, x, { now, start: view.start, overlaps })) });
   }
   for (const g of groups) {
     g.working = g.rows.filter((r) => r.mark === "working").length;

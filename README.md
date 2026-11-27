@@ -52,6 +52,11 @@ It lives in your tray.
   issue, an error (with its stack) or a ticket; let a workflow comment on
   the issue it fixed or post to Slack when it ends; get a Slack line when
   something needs you. See Integrations below.
+- **Teams (optional).** See teammates' tasks next to yours, get warned
+  when two live tasks touch the same files, and ask a teammate (or another
+  agent here) for a review. Updates go through a small relay you run
+  yourself, encrypted on your computer; each person's agents run only on
+  their own computer and plan. See Teams below.
 - **Context help for long sessions (optional).** If you have the local
   compaction server installed (`pagefault-server` or `pagefault` on
   `PATH`, or a path in Settings), see Context help below.
@@ -117,6 +122,29 @@ when they end (`notify:`); see [packages/orchestrator](packages/orchestrator/REA
 The connectors and the endpoints they use are in
 [packages/integrations](packages/integrations/README.md).
 
+## Teams
+
+Make a team on the Team page with a relay's address, invite people with a
+one-time code, and choose in Settings which repos teammates see (each is
+off until you turn it on; the preview shows exactly what is sent).
+
+- **What is shared:** for each task in a shared repo, its title, agent,
+  status, your name, the files it touched, the test gate's result and its
+  branch. Never prompts, replies, transcripts or code, unless you send one
+  diff for a review or one prompt for a teammate to run.
+- **The conflict radar** marks two live tasks, yours or a teammate's, that
+  touched the same files, on both rows and in the workspace.
+- **Reviews and runs** you ask of a teammate land in their Needs you and
+  run on their computer, with their own agent and plan, only after they
+  accept. What comes back is what they choose to send.
+- **The relay** (`apps/sync`) stores and forwards ciphertext only. Run it
+  anywhere your team can reach: `node apps/sync/src/main.mjs`, or its
+  Dockerfile. See [apps/sync](apps/sync/README.md).
+
+[docs/teams.md](docs/teams.md) has the details and the threat model: the
+relay sees the team id, members' public keys, message sizes and timing;
+it never sees a team key, a name, a task or a file.
+
 ## Install from source
 
 You need Node.js 22.13 or later and Git. pnpm comes through Corepack.
@@ -174,8 +202,10 @@ no account to sign in to.
 
 - The app itself makes no outbound network connections, except to the
   services you connect in Integrations, from its main process, with your
-  token, when you use them. The agents you launch talk to their own
-  services, exactly as they do in your terminal.
+  token, when you use them; and, if you make or join a team, to the relay
+  whose address you gave, which gets only encrypted updates (see Teams).
+  The agents you launch talk to their own services, exactly as they do in
+  your terminal.
   Picking an agent that runs through `npx` (such as the Claude Code and
   Codex ACP adapters) downloads that adapter from npm.
 - It listens only on `127.0.0.1`: a permission relay on a random port that
@@ -214,6 +244,7 @@ no account to sign in to.
   server you install yourself on `127.0.0.1`, and falls back to the
   agent's own compaction whenever it is missing or fails.
 - `apps/desktop`: the Electron tray app and its React pages.
+- `apps/sync`: the team relay, for teams to run themselves.
 
 See [AGENTS.md](AGENTS.md) for how to work on it.
 

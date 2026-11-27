@@ -1,0 +1,182 @@
+/**
+ * Two (then three) simulated desktops against a real relay on 127.0.0.1:
+ * create, invite, join, share tasks, ask for a review and get it back,
+ * remove someone and rotate the key. Along the way, the relay's own
+ * database is searched for anything readable, and a member the relay
+ * makes up is never trusted.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { startSync } from "@sochen/sync";
+import { b64u } from "@sochen/sync/protocol.mjs";
+import { Team } from "../main/team.mjs";
+import { currentKey, open } from "../main/team-crypto.mjs";
+import { shareTask } from "../main/team-share.mjs";
+import { SECRET, secretSession } from "./team-fixtures.mjs";
+
+function memoryVault() {
+  let saved = null;
+  return {
+    available: () => ({ ok: true, weak: false, reason: null }),
+    load: async () => (saved ? JSON.parse(saved) : null),
+    save: async (v) => {
+      saved = JSON.stringify(v);
+    },
+  };
+}
+
+const member = () => new Team({ vault: memoryVault(), log: (l) => process.env.TEAM_DEBUG && console.log(l), pollWait: 1, membersMs: 150, publishDelayMs: 10, heartbeatMs: 60_000, rotateDelayMs: 300 });
+
+async function until(what, check, ms = 8_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const got = await check();
+    if (got) return got;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((done) => setTimeout(done, 20));
+  }
+}
+
+const trusted = (team, key) => team.view().team?.members.some((m) => m.key === key && m.trusted);
+
+/** Every byte the relay keeps, as text, to search for anything that should not be there. */
+async function relayBytes(dir, relay) {
+  relay.sync.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  let all = "";
+  for (const f of await readdir(dir)) all += (await readFile(join(dir, f))).toString("latin1");
+  return all;
+}
+
+test("two desktops share tasks and a review through the relay, which only ever holds ciphertext", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const bob = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme payments", name: "Alice Example" });
+    const { code } = await alice.invite();
+    assert.match(code, /^sochen-team-1\./);
+    await bob.join({ code, name: "Bob Example" });
+    await until("both to trust each other", () => trusted(alice, bob.me) && trusted(bob, alice.me));
+    await until("the used code to drop off alice's open invites", () => alice.view().team.invites.length === 0);
+    assert.equal(bob.view().team.name, "Acme payments");
+    assert.equal(alice.view().team.members.find((m) => m.key === bob.me).name, "Bob Example");
+
+    // Alice shares one task from a shared repo; Bob sees it, with only the shared fields.
+    alice.publish([shareTask(secretSession(), { owner: "Alice Example", tag: "TAG-API" })]);
+    const seen = await until("bob to see alice's task", () => bob.view().teammates.find((t) => t.key === alice.me)?.tasks[0]);
+    assert.equal(seen.title, "Retry with backoff");
+    assert.deepEqual(seen.paths, ["src/retry.mjs", "test/retry.test.mjs"]);
+    assert.ok(!JSON.stringify(bob.view()).includes(SECRET), "nothing private reached bob");
+
+    // A review request: the diff is the one item shared, and only with bob.
+    const asked = new Promise((done) => bob.once("request", done));
+    const out = await alice.requestReview({ to: bob.me, task: seen, patch: "diff --git a/src/retry.mjs b/src/retry.mjs\n+REVIEW-PATCH-LINE\n", note: "Is the jitter right?" });
+    const incoming = await asked;
+    assert.equal(incoming.kind, "review");
+    assert.equal(incoming.state, "waiting", "nothing runs until bob says so");
+    assert.match(incoming.patch, /REVIEW-PATCH-LINE/);
+    await bob.answer(incoming.id, true);
+    await until("alice to see it accepted", () => alice.request(out.id).state === "accepted");
+    await bob.sendResult(incoming.id, { text: "Looks right. Cap the delay at 30 s." });
+    const back = await until("the review to come back", () => alice.request(out.id).result);
+    assert.equal(back.text, "Looks right. Cap the delay at 30 s.");
+    assert.equal(alice.request(out.id).state, "done");
+
+    // The relay never held a readable name, title, path, patch, note or review.
+    const bytes = await relayBytes(dir, relay);
+    for (const plain of ["Alice Example", "Bob Example", "Acme payments", "Retry with backoff", "src/retry.mjs", "REVIEW-PATCH-LINE", "jitter", "Cap the delay"]) {
+      assert.ok(!bytes.includes(plain), `the relay's files contain "${plain}"`);
+    }
+  } finally {
+    alice.stop();
+    bob.stop();
+    await relay.close();
+  }
+});
+
+test("removing a member rotates the key: the others read on, the removed one cannot; a made-up member is never trusted", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const bob = member();
+  const carol = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await carol.join({ code: (await alice.invite()).code, name: "Carol" });
+    await until("everyone to trust everyone", () =>
+      trusted(alice, bob.me) && trusted(alice, carol.me) && trusted(bob, carol.me) && trusted(carol, bob.me) && trusted(bob, alice.me) && trusted(carol, alice.me));
+
+    // The relay (here, a direct write to its database) adds a member nobody invited.
+    const ghost = b64u(randomBytes(32));
+    const teamId = alice.view().team.id;
+    relay.sync.db.prepare("INSERT INTO members (team, key, box, joined_at) VALUES (?, ?, ?, ?)").run(teamId, ghost, b64u(randomBytes(32)), Date.now());
+
+    const bobsOldKeys = structuredClone(bob.data.team.keys);
+    const removed = new Promise((done) => bob.once("removed", done));
+    await alice.remove(bob.me);
+    await removed;
+    assert.equal(bob.view().team, null);
+    assert.match(bob.view().notice, /no longer in Acme/);
+
+    const sameKey = () => currentKey(carol.data.team.keys).id === currentKey(alice.data.team.keys).id;
+    await until("carol and alice to hold the same new key", () => carol.view().team.generation >= 2 && sameKey());
+    const ghostView = alice.view().team.members.find((m) => m.key === ghost);
+    assert.equal(ghostView?.trusted, false, "a key the relay lists but nobody heard from is not a teammate");
+    const wrappedToGhost = relay.sync.db.prepare("SELECT count(*) AS n FROM messages WHERE recipient = ?").get(ghost).n;
+    assert.equal(wrappedToGhost, 0, "the new key is never wrapped to it");
+
+    // Alice's next update: carol reads it; bob's old keys cannot.
+    alice.publish([shareTask(secretSession({ id: "after", name: "After the rotation" }), { owner: "Alice", tag: "T" })]);
+    await until("carol to see the update", () => carol.view().teammates.find((t) => t.key === alice.me)?.tasks.some((x) => x.title === "After the rotation"));
+    const latest = relay.sync.db.prepare("SELECT sender, blob FROM messages WHERE sender = ? AND recipient IS NULL ORDER BY seq DESC LIMIT 1").get(alice.me);
+    assert.throws(() => open(bobsOldKeys, latest.blob, { team: teamId, from: alice.me }), /does not hold/);
+    assert.equal(relay.sync.db.prepare("SELECT count(*) AS n FROM messages WHERE sender = ? OR recipient = ?").get(bob.me, bob.me).n, 0, "bob's data is gone from the relay");
+  } finally {
+    for (const t of [alice, bob, carol]) t.stop();
+    await relay.close();
+  }
+});
+
+test("leaving on your own: the remaining teammates still make a new key", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const bob = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await until("trust", () => trusted(alice, bob.me) && trusted(bob, alice.me));
+    await bob.leave();
+    assert.equal(bob.view().team, null);
+    await until("alice to notice and rotate", () => alice.view().team.generation >= 2 && !alice.view().team.members.some((m) => m.key === bob.me));
+    await assert.rejects(() => bob.invite(), /not in a team/);
+  } finally {
+    alice.stop();
+    bob.stop();
+    await relay.close();
+  }
+});
+
+test("a used invite cannot be used again", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const bob = member();
+  const eve = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    const { code } = await alice.invite();
+    await bob.join({ code, name: "Bob" });
+    await assert.rejects(() => eve.join({ code, name: "Eve" }), /not valid/);
+    assert.equal(eve.view().team, null);
+  } finally {
+    for (const t of [alice, bob, eve]) t.stop();
+    await relay.close();
+  }
+});

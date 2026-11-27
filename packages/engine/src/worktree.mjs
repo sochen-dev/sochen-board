@@ -149,7 +149,13 @@ async function snapshot(wt, message) {
   return true;
 }
 
-/** What the task changed since it started: `{ files, added, removed }`. */
+const MAX_PATHS = 200;
+
+/**
+ * What the task changed since it started: `{ files, added, removed, paths }`.
+ * `paths` are the repo-relative files it touched (at most 200), for the
+ * conflict radar; a rename counts as both its old and new path.
+ */
 export async function worktreeChanges(wt) {
   // Include files the agent created but never staged.
   await stageWork(wt, { intentOnly: true }).catch(() => {});
@@ -163,7 +169,20 @@ export async function worktreeChanges(wt) {
     added += Number.parseInt(a, 10) || 0;
     removed += Number.parseInt(r, 10) || 0;
   }
-  return { files, added, removed };
+  const names = await git(wt.path, ["diff", "--name-only", "--no-renames", wt.base]).catch(() => "");
+  const paths = names.split(/\r?\n/).filter(Boolean).slice(0, MAX_PATHS);
+  return { files, added, removed, paths };
+}
+
+/**
+ * The task's whole change as one patch (`git diff` against where it
+ * started, new files included), for a person who chooses to share it.
+ */
+export async function worktreePatch(wt) {
+  await stageWork(wt, { intentOnly: true }).catch(() => {});
+  const patch = await git(wt.path, ["diff", "--binary", wt.base]);
+  // git() trims; a patch needs its last newline to apply.
+  return patch ? `${patch}\n` : "";
 }
 
 /**

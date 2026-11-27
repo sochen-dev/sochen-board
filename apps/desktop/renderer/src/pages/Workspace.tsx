@@ -10,7 +10,7 @@ import { useConfirm } from "../Confirm";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
 import type { Navigate } from "../Shell";
-import { AgentChip, Chip, Evidence, useAction } from "../ui";
+import { AgentChip, Chip, Evidence, OverlapNote, useAction } from "../ui";
 
 type Tab = "diff" | "terminal" | "preview";
 
@@ -415,6 +415,90 @@ function PreviewPane({ s, onRun }: { s: Session; onRun: () => void }) {
   );
 }
 
+/**
+ * Ask for a review: another kind of agent on this computer (read-only, in
+ * this task's worktree), or a teammate, who gets this task's diff and
+ * nothing else, and runs it with their own agent only if they accept.
+ */
+function ReviewMenu({ s, state, go, finished }: { s: Session; state: AppState; go: Navigate; finished: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [mate, setMate] = useState<{ key: string; name: string } | null>(null);
+  const [note, setNote] = useState("");
+  const [sent, setSent] = useState<string | null>(null);
+  const { error, run, busy } = useAction();
+  // A second agent of another kind: not the same CLI through another transport.
+  const family = (id: string) => id.replace(/-acp$/, "");
+  const agents = state.agents.filter((a) => a.available && !a.assistant && family(a.id) !== family(s.agent));
+  const mates = state.team?.team?.members.filter((m) => !m.you && m.trusted) ?? [];
+  const close = () => {
+    setOpen(false);
+    setMate(null);
+    setNote("");
+  };
+  return (
+    <div style={{ position: "relative" }}>
+      <button className="btn" aria-haspopup="menu" aria-expanded={open} disabled={!finished} title={finished ? "Have another agent, or a teammate, look at this task's changes" : "Wait for the agent to finish first"} onClick={() => (open ? close() : setOpen(true))}>
+        {sent ?? "Ask for a review"}
+      </button>
+      {open && (
+        <div role="menu" className="card review-menu" onKeyDown={(e) => e.key === "Escape" && close()}>
+          {mate ? (
+            <form
+              style={{ display: "flex", flexDirection: "column", gap: 8, padding: 6, maxWidth: 320 }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const r = await run(api().teamRequestReview(s.id, { to: mate.key, note }));
+                if (!isError(r)) {
+                  setSent(`Review asked of ${mate.name}`);
+                  close();
+                }
+              }}
+            >
+              <span>This sends {s.name}'s diff{s.changes ? ` (${s.changes.files} file${s.changes.files === 1 ? "" : "s"})` : ""} to {mate.name}, encrypted, and nothing else. Their agent runs only if they accept.</span>
+              <input className="field" autoFocus placeholder="A note for them (optional)" aria-label="A note for them" value={note} onChange={(e) => setNote(e.target.value)} />
+              <span className="row">
+                <button className="btn primary" type="submit" disabled={busy}>Send to {mate.name}</button>
+                <button type="button" className="btn quiet" onClick={() => setMate(null)}>Back</button>
+              </span>
+            </form>
+          ) : (
+            <>
+              <span className="menu-head">Here, read-only, on your plan</span>
+              {agents.map((a) => (
+                <button
+                  key={a.id}
+                  role="menuitem"
+                  className="btn quiet"
+                  style={{ justifyContent: "flex-start" }}
+                  disabled={busy}
+                  onClick={async () => {
+                    const r = await run(api().reviewLocal(s.id, a.id));
+                    if (!isError(r)) {
+                      close();
+                      go({ route: "task", taskId: r.taskId });
+                    }
+                  }}
+                >
+                  {a.label} reviews it
+                </button>
+              ))}
+              {!agents.length && <span className="hint" style={{ padding: "4px 8px" }}>No other agent is set up here.</span>}
+              <span className="menu-head">A teammate, on their computer</span>
+              {mates.map((m) => (
+                <button key={m.key} role="menuitem" className="btn quiet" style={{ justifyContent: "flex-start" }} onClick={() => setMate({ key: m.key, name: m.name })}>
+                  Ask {m.name}…
+                </button>
+              ))}
+              {!mates.length && <span className="hint" style={{ padding: "4px 8px" }}>{state.team?.team ? "No teammates yet." : "Join or make a team in Team."}</span>}
+            </>
+          )}
+          {error && <span className="error" style={{ padding: "4px 8px" }}>{error}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate }) {
   const { error, run, busy } = useAction();
   const confirm = useConfirm();
@@ -461,6 +545,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
             )
           )}
           {r?.url && r.status === "running" && <button className="link mono" onClick={() => api().openPreview(s.id)}>{r.url.replace(/^https?:\/\//, "")}</button>}
+          {s.worktree && !s.external && <ReviewMenu s={s} state={state} go={go} finished={finished} />}
           {s.worktree && (
             discarding ? (
               <>
@@ -479,6 +564,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
         </div>
       </div>
       <Evidence s={s} />
+      {state.conflicts[s.id]?.length ? <div className="ws-overlap"><OverlapNote overlaps={state.conflicts[s.id]} long /></div> : null}
       {error && <span className="error" role="alert">{error}</span>}
     </header>
   );

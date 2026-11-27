@@ -44,6 +44,10 @@ export const DEFAULTS = {
   // Connected services: settings, account names and ticked fields, per service.
   // Never a token: those are in integrations.secrets.json, encrypted (secrets.mjs).
   integrations: {},
+  // Repos whose tasks teammates see (title, status, files touched...). Off for every repo until chosen.
+  teamSharedRepos: [],
+  // Linux without a keyring: keep team secrets with a fixed key, only once the person chose that.
+  teamPlainVault: false,
 };
 
 export class Settings {

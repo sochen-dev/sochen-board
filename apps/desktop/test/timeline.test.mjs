@@ -70,3 +70,33 @@ test("rows group under their agent, with the plan's step on the live clip and qu
   assert.equal(tl.groups[1].rows[0].mark, "failed");
   assert.deepEqual(tl.done.map((d) => d.taskId), ["z"]);
 });
+
+test("teammates' live tasks get their own groups, and overlapping rows say with whom", () => {
+  const now = ms("10:00");
+  const sessions = [
+    { id: "a", name: "Retry with backoff", agent: "claude", agentLabel: "Claude Code", cwd: "/w", status: "working", turns: 1, turnStartedAt: at("09:40"), queue: [], attention: { tier: 2, reason: "working" }, evidence: {} },
+  ];
+  const teammates = [
+    { key: "BOB", name: "Bob", tasks: [
+      { id: "1", title: "Retry jitter", agent: "Codex", status: "working", paths: ["src/retry.mjs"], gate: null, branch: "sochen/jitter", repo: "api", repoTag: "T", since: at("09:45") },
+      { id: "2", title: "Finished earlier", agent: "Codex", status: "stopped", paths: [], gate: null, branch: null, repo: "api", repoTag: "T", since: at("08:00") },
+    ] },
+    { key: "EVE", name: "Eve", tasks: [] },
+  ];
+  const overlaps = new Map([
+    ["a", [{ key: "BOB:1", owner: "Bob", mine: false, title: "Retry jitter", agent: "Codex", paths: ["src/retry.mjs"] }]],
+    ["BOB:1", [{ key: "a", owner: "you", mine: true, title: "Retry with backoff", agent: "Claude Code", paths: ["src/retry.mjs"] }]],
+  ]);
+  const tl = buildTimeline({ sessions, events: new Map(), now, zoom: "1h", teammates, overlaps });
+  assert.deepEqual(tl.groups.map((g) => [g.label, Boolean(g.teammate), g.rows.map((r) => r.name)]), [
+    ["Claude Code", false, ["Retry with backoff"]],
+    ["Bob", true, ["Retry jitter"]],
+  ]);
+  const mine = tl.groups[0].rows[0];
+  const theirs = tl.groups[1].rows[0];
+  assert.equal(mine.owner, "you");
+  assert.equal(theirs.owner, "Bob");
+  assert.deepEqual(mine.overlaps.map((o) => o.owner), ["Bob"]);
+  assert.deepEqual(theirs.overlaps.map((o) => o.owner), ["you"]);
+  assert.deepEqual(theirs.clips.map((c) => [c.from, c.to]), [[ms("09:45"), null]]);
+});

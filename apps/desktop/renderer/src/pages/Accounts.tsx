@@ -230,7 +230,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               <Row label="Use my Claude Code settings and CLAUDE.md" hint="Off starts Claude Code with only the repo's own settings."><Toggle label="Use my Claude Code settings" checked={s.useMySettings} onChange={(v) => set({ useMySettings: v })} /></Row>
               <TerminalSessions hooks={state.hooks} />
               <ContextHelp status={state.context} path={s.contextServerPath ?? null} save={(path) => set({ contextServerPath: path })} />
-              <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–8 sections · in Needs you: J K A D R">
+              <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–9 sections · in Needs you: J K A D R">
                 <span className="mono muted">{s.shortcut.replace("CommandOrControl", "Ctrl")}: the popup</span>
               </Row>
               <div className="row" style={{ paddingTop: 12 }}>

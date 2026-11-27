@@ -382,6 +382,78 @@ export interface Overlap {
   paths: string[];
 }
 
+export type FactoryItemStatus = "queued" | "running" | "merged" | "done" | "failed" | "rejected" | "dismissed" | "skipped" | "unrouted";
+
+export interface FactoryItem {
+  id: number;
+  source: string;
+  ref: string;
+  title: string;
+  url: string | null;
+  labels: string[];
+  untrusted: boolean;
+  status: FactoryItemStatus;
+  reason: string | null;
+  station: string | null;
+  runId: string | null;
+  tries: number;
+  claimedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  mergeSha: string | null;
+  /** For a running item: the step its run is on, and whether that waits on a person. */
+  step?: string | null;
+  waiting?: boolean;
+}
+
+export interface Measure { value: number | null; n: number }
+
+export type FactoryMetric = "merged" | "lead" | "first_pass" | "attempts" | "person_wait" | "reverted" | "followup" | "sentry_new" | "posthog";
+
+export interface FactoryView {
+  id: number;
+  name: string;
+  description: string | null;
+  repo: string;
+  file: string;
+  digest: string;
+  paused: { at: string; by: "person" | "stop-rule"; reason: string } | null;
+  intake: { kind: string; label: string; checkedAt: string | null; error: string | null; everyMs: number | null }[];
+  nextSchedule: string | null;
+  stations: { id: string; workflow: string; when: { labels: string[]; from: string[]; title: string | null } | null; agent: string | null; permission: Permission | null }[];
+  people: string[];
+  limits: {
+    concurrent: number;
+    daily: { attempts: number; timeMs: number };
+    quiet: string | null;
+    retries: number;
+    stop: { reverts: number | null; red: number | null; last: number } | null;
+    now: { why: string | null; active: number; slots: number; attempts: number; timeMs: number; quietNow: boolean; quietEndsAt: string | null };
+  };
+  stop: {
+    last: number;
+    reverts: { limit: number | null; n: number; count: number; rate: number | null };
+    red: { limit: number | null; n: number; count: number; gates: number; rate: number | null };
+    tripped: boolean;
+  } | null;
+  items: FactoryItem[];
+  measures: {
+    summary: Record<FactoryMetric, Measure>;
+    series: Record<FactoryMetric, { day: string; value: number | null; n: number }[]>;
+    minSample: number;
+    followupDays: number;
+    sentry: { configured: boolean; connected: boolean };
+    posthog: { configured: boolean; connected: boolean; insight?: string };
+  };
+}
+
+export interface FactorySpec {
+  name: string;
+  intake: { github?: { repo: string; label: string }; linear?: { team: string; label: string }; sentry?: { project: string }; schedule?: { cron: string; task: string } };
+  routing: { bugs?: { label: string; workflow: string }; rest: string };
+  limits: { concurrent?: number; attempts?: number; quiet?: string; retries?: number; reverts?: number; red?: number };
+}
+
 export interface AppState {
   sessions: Session[];
   agents: Agent[];
@@ -392,6 +464,7 @@ export interface AppState {
   today: Digest;
   usage: { agentMs: number; turns: number; green: number; merged: number; costUsd: number | null };
   runs: Run[];
+  factories: { factories: FactoryView[]; errors: Record<string, string[]> };
   needs: NeedItem[];
   digest: DigestItem[];
   history: HistoryTask[];
@@ -537,7 +610,7 @@ export type Proof =
   | { kind: "typed"; challenge: string; text: string };
 
 export type Go = { route?: Route; taskId?: string; runId?: string };
-export type Route = "timeline" | "needs" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "integrations" | "settings" | "new";
+export type Route = "timeline" | "needs" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "integrations" | "factory" | "settings" | "new";
 
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
 
@@ -579,6 +652,14 @@ export interface Bridge {
   retryRun(runId: string): Result;
   checkpoints(runId: string): Result<{ checkpoints: Checkpoint[] }>;
   rollback(runId: string, step: string, seq?: number): Result<{ restored: Checkpoint }>;
+  factoryPause(id: number): Result;
+  factoryResume(id: number): Result;
+  factoryAdd(id: number, work: { title: string; task: string }): Result<{ itemId: number }>;
+  factoryDismiss(itemId: number): Result;
+  factoryRequeue(itemId: number): Result;
+  factoryCheck(): Result;
+  factoryReload(): Result;
+  factoryCreate(repo: string, spec: FactorySpec): Result<{ file: string }>;
   pickRepo(): Result<{ picked: string | null }>;
   inspectRepo(path: string): Result<{ repo: string | null; branch: string | null; test: { line: string; source: string } | null; workflows: WorkflowInfo[]; errors: string[] }>;
   pickFiles(): Result<{ files: string[] }>;

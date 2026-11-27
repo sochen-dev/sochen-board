@@ -204,6 +204,49 @@ export function createIntegrations({ secrets, getConfig, setConfig, store, log =
       await post(`slack:test:${now()}`, "Sochen Board is connected. Posts about tasks and runs you turn on will appear here.");
     },
 
+    /**
+     * What a factory's intake reads, through the connections here: open
+     * issues and errors, and one in full with the same prompt a task from
+     * an issue starts with (the text marked as a report, not instructions).
+     */
+    factorySources() {
+      const issues = (svc) => {
+        known(svc);
+        const connector = open(svc);
+        if (!connector) throw new Error(`${CONNECTORS[svc].label} is not connected`);
+        const src = connector.sources.issues;
+        if (!src) throw new Error(`${CONNECTORS[svc].label} has no issues to take work from`);
+        return src;
+      };
+      return {
+        connected: (svc) => Boolean(CONNECTORS[svc]) && secrets.has(svc),
+        list: async (svc, params = {}) => issues(svc).list({ ...params, limit: 50 }),
+        async get(svc, ref) {
+          const item = await issues(svc).get(ref);
+          return { prompt: promptFor(item), source: { service: svc, ref: item.ref, url: item.url, title: item.title } };
+        },
+      };
+    },
+
+    /** Numbers a factory reads after its merges land: Sentry's new issues, a PostHog insight. Reads only. */
+    factorySignals() {
+      return {
+        connected: (svc) => Boolean(CONNECTORS[svc]) && secrets.has(svc),
+        async read(svc, signal, params = {}) {
+          known(svc);
+          const connector = open(svc);
+          if (!connector) throw new Error(`${CONNECTORS[svc].label} is not connected`);
+          const s = connector.signals[signal];
+          if (!s) throw new Error(`${CONNECTORS[svc].label} has no "${signal}"`);
+          try {
+            return await s.read(params);
+          } catch (err) {
+            throw new Error(redact(err.message));
+          }
+        },
+      };
+    },
+
     /** The orchestrator's notifier for workflow `notify` entries. */
     notifier() {
       if (!deliveries) return null;

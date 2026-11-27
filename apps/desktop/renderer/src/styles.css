@@ -483,3 +483,31 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .review-menu { position: absolute; right: 0; top: 34px; z-index: 5; padding: 6px; min-width: 260px; display: flex; flex-direction: column; gap: 2px; }
 .review-menu .menu-head { padding: 4px 8px; font-size: 12px; color: var(--ink-3); }
 .group-head .owner { font-size: 12px; font-weight: 400; }
+
+/* Factory: the line, the queue, limits and measurements. */
+.fline { display: flex; align-items: stretch; gap: 6px; margin-bottom: 16px; overflow-x: auto; padding-bottom: 2px; }
+.fline .farrow { flex: 0 0 auto; align-self: center; }
+.fstations { display: flex; flex-direction: column; gap: 8px; flex: 1.4 1 0; min-width: 200px; }
+.fstage { flex: 1 1 0; min-width: 160px; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); min-height: 64px; }
+.fstations .fstage { flex: 0 0 auto; }
+.fstage.needs { border-color: var(--signal); background: var(--signal-wash); }
+.fstage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; }
+.fchip { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; padding: 3px 8px; border-radius: 6px; background: var(--raised); border: 0; color: var(--ink); text-align: left; max-width: 100%; }
+button.fchip:hover { background: var(--hover); }
+.fchip .tick-ok { color: var(--pass); }
+.fgrid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: 12px; margin-bottom: 18px; align-items: start; }
+.fitems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.fitem { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.fitem-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fsource { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--ink-2); }
+.fdl { margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.fdl > div { display: flex; justify-content: space-between; gap: 12px; }
+.fdl dt { color: var(--ink-3); }
+.fdl dd { margin: 0; color: var(--ink); text-align: right; }
+.ftiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.ftile { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.ftile-label { font-size: 12px; color: var(--ink-2); }
+.ftile-value { font-size: 20px; line-height: 28px; color: var(--ink); font-weight: 500; }
+.ftile-none { font-size: 13px; line-height: 28px; color: var(--ink-3); }
+.fset { border: 1px solid var(--line); gap: 10px; margin: 0; }
+.fset legend { padding: 0 4px; color: var(--ink); font-weight: 500; }

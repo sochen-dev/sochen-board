@@ -45,6 +45,7 @@ import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
 import { createContextHelp } from "./context-help.mjs";
+import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations } from "./integrations.mjs";
 import { leftOff } from "./left-off.mjs";
 import { leadsToMerge, needsQueue } from "./needs.mjs";
@@ -93,6 +94,7 @@ let journal;
 let pages = null; // { origin } of the served renderer
 let orchestrator = null; // null when the store could not open
 let workflowRunner = null;
+let factoryHost = null; // factories over the person's repos (factories.mjs)
 let keepAwake = null;
 let notifier = null;
 let gate = null;
@@ -297,6 +299,7 @@ function snapshot() {
     today: digest(today(journal.events)),
     usage: usage(),
     runs,
+    factories: factoryHost?.view() ?? { factories: [], errors: {} },
     needs,
     digest: gate?.digest ?? [],
     history: history(sessions),
@@ -1100,8 +1103,23 @@ function registerIpc() {
     const pick = await dialog.showOpenDialog(full?.isVisible() ? full : panel, { properties: ["openDirectory"] });
     if (pick.canceled || !pick.filePaths[0]) return { picked: null };
     await settings.addRepo(pick.filePaths[0]);
+    factoryHost?.reload();
     return { picked: pick.filePaths[0] };
   });
+  // Factories: pausing, resuming and taking work in and out of the queue change only the
+  // factory's own records; a factory's merges still wait for a person in Needs you.
+  const needFactories = () => {
+    if (!factoryHost) throw new Error("factories need the local store, which could not open");
+    return factoryHost;
+  };
+  handle("factory:pause", (id) => needFactories().factories.pause(Number(id)));
+  handle("factory:resume", (id) => needFactories().factories.resume(Number(id)));
+  handle("factory:add", (id, work = {}) => needFactories().factories.add(Number(id), { title: String(work.title ?? ""), task: String(work.task ?? "") }));
+  handle("factory:dismiss", (itemId) => needFactories().factories.dismiss(Number(itemId)));
+  handle("factory:requeue", (itemId) => needFactories().factories.requeue(Number(itemId)));
+  handle("factory:check", () => needFactories().check());
+  handle("factory:reload", () => needFactories().reload());
+  handle("factory:create", (repo, spec) => needFactories().create(String(repo ?? ""), spec ?? {}));
   handle("repo:inspect", (path) => inspectRepo(path));
   handle("files:pick", async () => {
     const pick = await dialog.showOpenDialog(full ?? panel, { properties: ["openFile", "multiSelections"] });
@@ -1319,6 +1337,7 @@ function startOrchestrator() {
     log,
   });
   orchestrator.on("change", () => {
+    factoryHost?.nudge();
     keepAwake.sync(orchestrator.busyRuns() > 0);
     for (const run of runList()) {
       for (const w of run.waiting) {
@@ -1333,7 +1352,18 @@ function startOrchestrator() {
   } catch (err) {
     log(`workflows: ${err.message}`);
     orchestrator = null;
+    return;
   }
+  // Factories: each repo's .sochen/factory.yaml, fed by the services connected in Integrations.
+  factoryHost = createFactoryHost({
+    orchestrator,
+    integrations,
+    repos: () => settings.get().repos.map((r) => r.path),
+    liveTaskIds: () => fleet.list().filter((s) => !workflowRunner.owns(s.id)).map((s) => s.id),
+    onChange: () => pushState(),
+    log,
+  });
+  factoryHost.start().catch((err) => log(`factories: ${err.message}`));
 }
 
 /** Every request the windows make goes to the app's own pages, a task's local server, or nowhere. */
@@ -1503,6 +1533,7 @@ if (!app.requestSingleInstanceLock()) {
     notifier?.close();
     // Runs stop listening before their agents are closed: quitting is not
     // a failure, and the next start finds what was running and resumes it.
+    factoryHost?.stop();
     orchestrator?.stop({ quitting: true });
     team?.stop();
     team?.flush();

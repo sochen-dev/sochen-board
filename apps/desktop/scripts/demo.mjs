@@ -47,6 +47,10 @@ const web = await repo("web", {
   "test/total.test.mjs": 'import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport { total } from "../src/total.mjs";\ntest("sums price times quantity", () => assert.equal(total([{ price: 2, qty: 3 }]), 6));\ntest("an empty cart is zero", () => assert.equal(total([]), 0));\ntest("one item", () => assert.equal(total([{ price: 5, qty: 1 }]), 5));\n',
   ".sochen/workflows/implement-review-merge.yaml":
     'name: implement-review-merge\ndescription: Implement, test, have it reviewed, ask you, then merge.\ninputs:\n  task:\n    description: What to build or fix.\ndefaults: { agent: claude, permission: edits }\nsteps:\n  - id: implement\n    prompt: "{{inputs.task}}"\n  - id: test\n    needs: [implement]\n    gate: { fix: implement }\n  - id: review\n    needs: [test]\n    permission: read-only\n    prompt: "Review the changes against: {{inputs.task}}"\n  - id: approve\n    needs: [review]\n    person: "Merge it? The review said: {{steps.review.reply}}"\n  - id: merge\n    needs: [approve]\n    merge: {}\n',
+  ".sochen/workflows/fix-with-test.yaml":
+    'name: fix-with-test\ndescription: A failing test for the bug, the fix, the tests, you, then merge.\ninputs:\n  task:\n    description: The bug.\ndefaults: { agent: claude, permission: edits }\nsteps:\n  - id: reproduce\n    prompt: "Add a test that fails because of this bug: {{inputs.task}}"\n  - id: fix\n    needs: [reproduce]\n    prompt: "Fix it so the new test passes: {{inputs.task}}"\n  - id: test\n    needs: [fix]\n    gate: { fix: fix }\n  - id: approve\n    needs: [test]\n    person: "Merge the fix? The agent said: {{steps.fix.reply}}"\n  - id: merge\n    needs: [approve]\n    merge: {}\n',
+  ".sochen/factory.yaml":
+    'factories:\n  - name: issues-to-merges\n    description: Issues and errors through to merged fixes.\n    intake:\n      - schedule: { cron: "30 9 * * mon-fri", task: "Update one outdated dependency [slow]", title: "Update one dependency" }\n      - manual\n    stations:\n      - id: bugs\n        workflow: fix-with-test\n        when: { label: bug }\n      - id: features\n        workflow: implement-review-merge\n    limits:\n      concurrent: 2\n      daily: { attempts: 40, time: 6h }\n      quiet: "01:00-05:00"\n      retries: 1\n      stop: { reverts: 20%, red: 50%, last: 10 }\n    people: [merge]\n    measure: { followup: 7d }\n',
 });
 const api = await repo("api", {
   "package.json": pkg("api"),
@@ -71,6 +75,63 @@ for (const t of done) {
   store.appendEvent({ kind: "started", taskId: t.id, ts: at(t.ago), payload: { name: t.name, agent: t.agent, project: t.project, prompt: t.prompt } });
   store.appendEvent({ kind: "turn", taskId: t.id, ts: at(t.ago - t.ms / 60_000), payload: { name: t.name, agent: t.agent, verdict: "green", counts: { passed: 12, total: 12 }, ms: t.ms, reply: `Done: ${t.prompt.toLowerCase()}. 12/12 tests pass.` } });
   store.appendEvent({ kind: "merged", taskId: t.id, ts: at(t.ago - t.ms / 60_000 - 3), payload: { sha: Math.random().toString(16).slice(2, 9) } });
+}
+
+// An invented factory history: two weeks of merged work with its measurements, a little in the
+// queue, and work the app will start itself with the stand-in agents. None of it is real.
+{
+  let seed = 7;
+  const rand = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  const iso = (ms) => new Date(ms).toISOString();
+  const now = Date.now();
+  const { id: factory } = store.sql(
+    "INSERT INTO factories (repo, name, digest, definition, source, watch_from, created_at, updated_at) VALUES (?, 'issues-to-merges', 'demo', '{}', ?, ?, ?, ?) RETURNING id",
+  ).get(web, join(web, ".sochen", "factory.yaml"), iso(now - 14 * 86_400_000), iso(now - 14 * 86_400_000), iso(now));
+  const add = (item) => store.sql(
+    `INSERT INTO factory_items (factory_id, source, ref, title, url, labels, untrusted, task, status, reason, station, tries, claimed_at, finished_at, merge_sha, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  ).get(factory, item.source, item.ref, item.title, item.url ?? null, JSON.stringify(item.labels ?? []), item.untrusted ?? 1, item.task ?? null, item.status, item.reason ?? null,
+    item.station ?? null, item.tries ?? 1, item.claimedAt, item.finishedAt ?? null, item.sha ?? null, item.finishedAt ?? item.claimedAt).id;
+  const measure = (itemId, values) => {
+    for (const [metric, [value, detail]] of Object.entries(values)) {
+      store.sql("INSERT INTO factory_measures (item_id, metric, value, detail, final, measured_at) VALUES (?, ?, ?, ?, 1, ?)").run(itemId, metric, value, JSON.stringify(detail ?? {}), iso(now));
+    }
+  };
+  const titles = ["Cart total ignores quantity", "Coupon field accepts spaces", "Empty state for saved carts", "Price rounding on refunds", "Keyboard focus in the size picker",
+    "Retry the stock check once", "Currency symbol in emails", "Long names break the receipt", "Sort by newest in orders", "Show the delivery window", "Null address on guest checkout",
+    "Paging in the export", "Cache the shipping zones", "Slow search on product names", "Typo in the returns page", "Badge count after logout", "Date format in invoices",
+    "Lazy-load the review photos", "Disable pay while loading", "Tax line for zero-rated items"];
+  let n = 0;
+  for (let day = 13; day >= 0; day--) {
+    const count = day === 0 ? 2 : Math.floor(rand() * 3.2);
+    for (let k = 0; k < count; k++) {
+      const finished = now - day * 86_400_000 - (k * 2 + 1) * 3_600_000;
+      const lead = (40 + rand() * 260) * 60_000;
+      const firstPass = rand() < 0.72 ? 1 : 0;
+      const bug = rand() < 0.5;
+      const issue = 100 + n;
+      const id = add({
+        source: bug ? "github" : "manual", ref: bug ? `acme/web#${issue}` : `manual-demo-${n}`, title: titles[n % titles.length], labels: bug ? ["agent", "bug"] : [],
+        url: bug ? `https://github.com/acme/web/issues/${issue}` : null, untrusted: bug ? 1 : 0, status: "merged", station: bug ? "bugs" : "features",
+        claimedAt: iso(finished - lead), finishedAt: iso(finished), sha: rand().toString(16).slice(2, 9),
+      });
+      measure(id, {
+        lead: [lead], first_pass: [firstPass, { gates: firstPass ? ["green"] : ["red", "green"] }], red_gates: [firstPass ? 0 : 1, { gates: firstPass ? 1 : 2 }],
+        attempts: [firstPass ? 5 : 7 + Math.floor(rand() * 2)], person_wait: [(4 + rand() * 50) * 60_000],
+        reverted: [n === 3 ? 1 : 0], followup: [n === 5 || n === 11 ? 1 : 0],
+      });
+      n++;
+    }
+  }
+  const ago = (min) => iso(now - min * 60_000);
+  add({ source: "github", ref: "acme/web#141", title: "Stock badge flickers on the product page", labels: ["agent", "bug"], status: "failed", station: "bugs", tries: 2,
+    reason: "stopped after 2 tries: test: tests red: 2 of 14 failed", claimedAt: ago(300), finishedAt: ago(95) });
+  add({ source: "github", ref: "acme/web#143", title: "Wishlist count is off by one", labels: ["agent", "bug"], status: "skipped", station: "bugs", tries: 0,
+    reason: "already being worked on in another task or run", claimedAt: ago(70) });
+  // Work the app starts itself, with the stand-in agents: a bug to fix, a slow feature, one left waiting.
+  add({ source: "manual", ref: "manual-demo-a", title: "Cart total ignores the bundle discount", labels: ["bug"], untrusted: 0, task: "The cart total ignores the bundle discount; fix it with a test.", status: "queued", station: "bugs", tries: 0, claimedAt: ago(30) });
+  add({ source: "manual", ref: "manual-demo-b", title: "Skeleton rows while prices load", untrusted: 0, task: "Show skeleton rows while prices load [slow]", status: "queued", station: "features", tries: 0, claimedAt: ago(25) });
+  add({ source: "manual", ref: "manual-demo-c", title: "Export as CSV keeps the sort order", untrusted: 0, task: "Keep the sort order in the CSV export", status: "queued", station: "features", tries: 0, claimedAt: ago(20) });
 }
 store.close();
 

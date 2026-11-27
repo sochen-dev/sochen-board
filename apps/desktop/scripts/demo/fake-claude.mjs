@@ -76,7 +76,10 @@ async function turn(text) {
     }
   }
   const stamp = new Date().toISOString().slice(11, 19);
-  appendFileSync(join(process.cwd(), "src", "total.mjs"), `\n// Rounded to cents before summing (${stamp}).\nexport const cents = (n) => Math.round(n * 100) / 100;\n`);
+  // A second turn in the same worktree (a workflow's next step) adds its note, not a second export.
+  const file = join(process.cwd(), "src", "total.mjs");
+  const has = readFileSync(file, "utf8").includes("export const cents");
+  appendFileSync(file, has ? `\n// Checked again (${stamp}).\n` : `\n// Rounded to cents before summing (${stamp}).\nexport const cents = (n) => Math.round(n * 100) / 100;\n`);
   await tool("Edit", { file_path: join(process.cwd(), "src", "total.mjs"), old_string: "", new_string: "export const cents" }, "Edited src/total.mjs");
   if (text.includes("[red]")) {
     write("test/rounding.test.mjs", 'import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport { cents } from "../src/total.mjs";\ntest("rounds half up", () => assert.equal(cents(0.125), 0.13));\n');

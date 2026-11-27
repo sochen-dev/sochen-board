@@ -1,6 +1,6 @@
 /** Small shared pieces: chips, marks, the agent monogram, and an action hook that keeps its error. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, monogram, type Session, type Tone } from "./api";
+import { api, monogram, type Overlap, type Session, type Tone } from "./api";
 
 export function Chip({ tone = "plain", children }: { tone?: Tone; children: React.ReactNode }) {
   return <span className={`chip ${tone === "plain" ? "" : tone}`}>{children}</span>;
@@ -104,4 +104,25 @@ export function useNow(ms = 30_000) {
     return () => window.clearInterval(t);
   }, [ms]);
   return now;
+}
+
+/**
+ * The conflict radar's word on a row: which other live task touches the
+ * same files, and whose it is. Outlined, never gold: it is not your move.
+ */
+export function OverlapNote({ overlaps, long = false }: { overlaps: Overlap[] | undefined; long?: boolean }) {
+  if (!overlaps?.length) return null;
+  const first = overlaps[0];
+  const who = first.mine ? "your" : `${first.owner}'s`;
+  const files = [...new Set(overlaps.flatMap((o) => o.paths))];
+  const title = overlaps.map((o) => `${o.mine ? "Your" : `${o.owner}'s`} "${o.title}" (${o.agent}): ${o.paths.join(", ")}`).join("\n");
+  const text = long
+    ? `Same files as ${who} task "${first.title}" (${first.agent})${overlaps.length > 1 ? ` and ${overlaps.length - 1} more` : ""}: ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}`
+    : `${first.mine ? "yours" : first.owner}${overlaps.length > 1 ? ` +${overlaps.length - 1}` : ""}`;
+  return (
+    <span className="overlap" title={title} aria-label={title}>
+      <span className="overlap-mark" aria-hidden="true" />
+      <span className={long ? undefined : "ellipsis"}>{text}</span>
+    </span>
+  );
 }

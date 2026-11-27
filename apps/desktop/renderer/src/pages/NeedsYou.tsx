@@ -17,7 +17,7 @@ function Decision({ item, user, go, replyRef }: { item: NeedItem; user: string; 
   const agent = item.meta.split(" · ")[0];
   const risky = item.actions.some((a) => a.risky);
   const needsText = item.actions.some((a) => a.needsText);
-  const open = () => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : go({ route: "task", taskId: item.id }));
+  const open = () => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : item.source === "team" ? go({ route: "team" }) : go({ route: "task", taskId: item.id }));
   return (
     <section className="decision" aria-label="Decision" aria-live="polite">
       <div className="row">
@@ -74,8 +74,8 @@ function Decision({ item, user, go, replyRef }: { item: NeedItem; user: string; 
             {a.primary && <kbd>A</kbd>}
           </button>
         ))}
-        <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : "the thread"}</button>
-        <span className="acting">{risky ? `Approving as ${user} · passkey or security key, checked by Sochen Board` : `Answering as ${user} · one click, your own agent`}</span>
+        <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : "the thread"}</button>
+        <span className="acting">{risky ? `Approving as ${user} · passkey or security key, checked by Sochen Board` : item.source === "team" ? `Answering as ${user} · nothing runs or is sent without you` : `Answering as ${user} · one click, your own agent`}</span>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </section>
@@ -115,7 +115,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
         e.preventDefault();
         replyRef.current?.focus();
       } else if (e.key === "Enter" && current && target.closest(".q-list")) {
-        current.source === "run" ? go({ route: "workflows", runId: current.id }) : go({ route: "task", taskId: current.id });
+        current.source === "run" ? go({ route: "workflows", runId: current.id }) : current.source === "team" ? go({ route: "team" }) : go({ route: "task", taskId: current.id });
       } else return;
       e.preventDefault();
     };
@@ -139,7 +139,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
               aria-selected={item === current}
               className="q-item"
               onClick={() => setPickedKey(item.key)}
-              onDoubleClick={() => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : go({ route: "task", taskId: item.id }))}
+              onDoubleClick={() => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : item.source === "team" ? go({ route: "team" }) : go({ route: "task", taskId: item.id }))}
             >
               <span className={`mark ${["held", "red", "stopped"].includes(item.kind) ? "failed" : item.source === "stored" ? "idle" : "needs"}`} aria-hidden="true" />
               <span className="grow" style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>

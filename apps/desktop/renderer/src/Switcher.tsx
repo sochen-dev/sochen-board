@@ -62,7 +62,7 @@ export function Switcher({ state, current, go, onClose }: { state: AppState; cur
 
   useEffect(() => {
     setCard(null);
-    if (!picked || picked.run) return;
+    if (!picked || picked.run || picked.teammate) return;
     let live = true;
     api().leftOff(picked.id).then((r) => live && !isError(r) && setCard(r.card));
     return () => {
@@ -74,6 +74,7 @@ export function Switcher({ state, current, go, onClose }: { state: AppState; cur
     if (!item) return;
     onClose();
     if (item.run) go({ route: "workflows", runId: item.id });
+    else if (item.teammate) go({ route: "team" });
     else go({ route: "task", taskId: item.id });
   };
   const newTask = () => {
@@ -193,6 +194,26 @@ export function Switcher({ state, current, go, onClose }: { state: AppState; cur
                     <div className="chips">{restoreChips(card).map((c) => <Chip key={c}>{c}</Chip>)}</div>
                   </div>
                 )}
+              </>
+            ) : picked?.teammate ? (
+              <>
+                <div className="row" style={{ alignItems: "baseline" }}>
+                  <h2 style={{ fontSize: 18 }}>{picked.owner}'s task</h2>
+                  <span className="muted ellipsis">{picked.title}{picked.project ? ` · ${picked.project}` : ""}</span>
+                </div>
+                <dl>
+                  <dt>Now</dt>
+                  <dd>{picked.state}{picked.agent ? ` · ${picked.agent}` : ""}</dd>
+                  {picked.branch && (
+                    <>
+                      <dt>Branch</dt>
+                      <dd className="mono">{picked.branch}</dd>
+                    </>
+                  )}
+                  <dt>Files</dt>
+                  <dd className="mono">{picked.paths?.length ? picked.paths.join(", ") : <span className="muted">none yet</span>}</dd>
+                </dl>
+                <span className="hint">What {picked.owner} shares about it, and nothing more. Enter opens Team.</span>
               </>
             ) : picked?.run ? (
               <>

@@ -2,18 +2,19 @@
  * The desktop window: our own title bar (mark, breadcrumb, Ctrl K, the
  * window buttons), a 232 px sidebar on every screen, and the page.
  * Keyboard: Ctrl K switch, Ctrl N new task, Ctrl Tab the last task,
- * Ctrl 1 to 6 the sections.
+ * Ctrl 1 to 7 the sections.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, duration, folderName, isError, type AppState, type Go, type Route } from "./api";
 import { ConfirmHost } from "./Confirm";
 import {
-  AgentsIcon, Close, Mark, Maximize, Minimize, NeedsIcon, Plus, RepoIcon, Restore, Search, ThreadsIcon, TimelineIcon, WorkflowIcon,
+  AgentsIcon, Close, Mark, Maximize, Minimize, NeedsIcon, Plus, RepoIcon, Restore, Search, TeamIcon, ThreadsIcon, TimelineIcon, WorkflowIcon,
 } from "./icons";
 import { Accounts } from "./pages/Accounts";
 import { NeedsYou } from "./pages/NeedsYou";
 import { NewTask } from "./pages/NewTask";
 import { Repos } from "./pages/Repos";
+import { TeamPage } from "./pages/Team";
 import { Threads } from "./pages/Threads";
 import { TimelinePage } from "./pages/Timeline";
 import { Workflows } from "./pages/Workflows";
@@ -30,7 +31,8 @@ const SECTIONS: { route: Route; label: string; icon: () => React.ReactElement; k
   { route: "threads", label: "Threads", icon: ThreadsIcon, key: "3" },
   { route: "workflows", label: "Workflows", icon: WorkflowIcon, key: "4" },
   { route: "repos", label: "Repos", icon: RepoIcon, key: "5" },
-  { route: "accounts", label: "Agents and settings", icon: AgentsIcon, key: "6" },
+  { route: "team", label: "Team", icon: TeamIcon, key: "6" },
+  { route: "accounts", label: "Agents and settings", icon: AgentsIcon, key: "7" },
 ];
 
 function TitleBar({ state, nav, onJump }: { state: AppState; nav: Nav; onJump: () => void }) {
@@ -87,7 +89,7 @@ function TitleBar({ state, nav, onJump }: { state: AppState; nav: Nav; onJump: (
 function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }) {
   const live = state.sessions.length;
   const running = state.runs.filter((r) => r.status === "running" || r.status === "queued").length;
-  const counts: Partial<Record<Route, number>> = { threads: live, workflows: running, repos: state.repos.length };
+  const counts: Partial<Record<Route, number>> = { threads: live, workflows: running, repos: state.repos.length, team: state.team?.team?.members.length ?? 0 };
   const showTasks = nav.route === "task" || nav.route === "threads";
   const byRepo = useMemo(() => {
     const groups = new Map<string, AppState["sessions"]>();
@@ -179,7 +181,7 @@ export function Shell({ state }: { state: AppState }) {
         e.preventDefault();
         const last = await api().uiLast(nav.route === "task" ? (nav.taskId ?? null) : null);
         if (!isError(last) && last.taskId) go({ route: "task", taskId: last.taskId });
-      } else if (/^[1-6]$/.test(e.key)) {
+      } else if (/^[1-7]$/.test(e.key)) {
         e.preventDefault();
         go({ route: SECTIONS[Number(e.key) - 1].route });
       } else if (e.key === ",") {
@@ -207,6 +209,9 @@ export function Shell({ state }: { state: AppState }) {
       break;
     case "repos":
       page = <Repos state={state} go={go} />;
+      break;
+    case "team":
+      page = <TeamPage state={state} go={go} />;
       break;
     case "accounts":
     case "settings":

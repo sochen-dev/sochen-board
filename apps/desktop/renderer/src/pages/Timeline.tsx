@@ -5,12 +5,12 @@
  * finished work folded into one lane, and an inspector on the right.
  */
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { api, ago, clock, folderName, isError, type AppState, type NeedItem, type Session, type Timeline } from "../api";
+import { api, ago, clock, folderName, isError, type AppState, type NeedItem, type Session, type Timeline, type TimelineRow } from "../api";
 import { useAct } from "../act";
 import { Chevron } from "../icons";
 import { QueueEditor } from "../Queue";
 import type { Navigate } from "../Shell";
-import { AgentChip, Evidence, StateMark, useAction, useNow } from "../ui";
+import { AgentChip, Chip, Evidence, OverlapNote, StateMark, useAction, useNow } from "../ui";
 
 const pct = (t: number, tl: Timeline) => `${((t - tl.start) / (tl.end - tl.start)) * 100}%`;
 const width = (from: number, to: number, tl: Timeline) => `${(Math.max(0, to - from) / (tl.end - tl.start)) * 100}%`;
@@ -24,6 +24,7 @@ function whyOf(item: NeedItem): string {
   if (item.kind === "ready") return `ready to merge · ${chip ?? "tests green"}`;
   if (item.kind === "person") return item.detail ?? "asks you";
   if (item.kind === "question") return item.detail ?? "asks you";
+  if (item.kind === "team-request" || item.kind === "team-result") return item.title;
   return item.detail ?? item.title;
 }
 
@@ -31,8 +32,8 @@ function NeedRow({ item, go }: { item: NeedItem; go: Navigate }) {
   const { act, error, busy } = useAct();
   // One-click actions stay on the row; anything risky or typed opens the queue.
   const risky = item.actions.some((a) => a.risky);
-  const inline = risky ? [] : item.actions.filter((a) => !a.needsText && a.id !== "seen" && a.id !== "close").slice(0, 2);
-  const open = () => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : item.source === "task" ? go({ route: "task", taskId: item.id }) : go({ route: "needs" }));
+  const inline = risky || item.source === "team" ? [] : item.actions.filter((a) => !a.needsText && a.id !== "seen" && a.id !== "close").slice(0, 2);
+  const open = () => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : item.source === "task" ? go({ route: "task", taskId: item.id }) : item.source === "team" ? go({ route: "team" }) : go({ route: "needs" }));
   const failed = ["held", "red", "stopped"].includes(item.kind);
   return (
     <div className="need-row" role="listitem">
@@ -45,7 +46,7 @@ function NeedRow({ item, go }: { item: NeedItem; go: Navigate }) {
         {inline.map((a) => (
           <button key={a.id} className={`btn small ${a.primary ? "primary" : ""}`} disabled={busy} onClick={() => act(item, a)}>{a.label}</button>
         ))}
-        {risky && <button className="btn small" onClick={() => go({ route: "needs" })}>Review</button>}
+        {(risky || item.source === "team") && <button className="btn small" onClick={() => go({ route: "needs" })}>Review</button>}
         <button className="link" onClick={open}>Open</button>
         {error && <span className="error">{error}</span>}
       </span>
@@ -118,19 +119,21 @@ function Lanes({ tl, state, selected, onSelect, go }: { tl: Timeline; state: App
                 <Chevron open={open} />
                 <AgentChip label={g.label} />
                 <b className="ellipsis">{g.label}</b>
+                {g.teammate && <span className="owner muted">teammate</span>}
               </button>
               <div className="track">
                 {overlay}
-                <span className="meta" aria-hidden="true">This computer · {meta}</span>
+                <span className="meta" aria-hidden="true">{g.teammate ? `${g.label}'s computer, as they share it` : "This computer"} · {meta}</span>
               </div>
             </div>
             {open &&
               g.rows.map((r) => (
                 <div key={r.taskId} className="lane" aria-current={selected === r.taskId ? "true" : undefined}>
-                  <button className="lane-name" onClick={() => onSelect(r.taskId)} onDoubleClick={() => go({ route: "task", taskId: r.taskId })} aria-label={`${r.name}: ${r.reason}`}>
+                  <button className="lane-name" onClick={() => onSelect(r.taskId)} onDoubleClick={() => go(r.teammate ? { route: "team" } : { route: "task", taskId: r.taskId })} aria-label={`${r.name}, ${r.owner === "you" ? "yours" : `${r.owner}'s`}: ${r.reason}${r.overlaps.length ? `; same files as ${r.overlaps.map((o) => (o.mine ? "your" : `${o.owner}'s`) + ` "${o.title}"`).join(", ")}` : ""}`}>
                     <span className={`mark ${r.mark} ${r.mark === "working" ? "live" : ""}`} aria-hidden="true" />
-                    <span className="ellipsis">{r.name}</span>
+                    <span className="ellipsis grow">{r.name}</span>
                     {r.external && <span className="ext">from your terminal</span>}
+                    <OverlapNote overlaps={r.overlaps} />
                   </button>
                   <div className="track">
                     {overlay}
@@ -190,12 +193,44 @@ function Lanes({ tl, state, selected, onSelect, go }: { tl: Timeline; state: App
         <span><span className="mark failed" />Failed or held</span>
         <span><span className="sw" />Turn, to now</span>
         <span><span className="sw q" />Then… steps you queued</span>
+        <span><span className="overlap-mark" />Same files as another live task</span>
       </div>
     </div>
   );
 }
 
-export function Inspector({ s, go }: { s: Session; go: Navigate }) {
+/** A teammate's task, from what they share: no thread, no diff, no controls. */
+function TeammateInspector({ row, go }: { row: TimelineRow; go: Navigate }) {
+  const g = row.gate;
+  return (
+    <aside className="inspector" aria-label={`${row.name}, ${row.owner}'s task`}>
+      <div className="row">
+        <AgentChip label={row.agentLabel} />
+        <h2 className="ellipsis">{row.name}</h2>
+      </div>
+      <span className="path">{row.owner}'s · {row.project}{row.branch ? ` · ${row.branch}` : ""}</span>
+      <div className="row">
+        <span className={`mark ${row.mark}`} aria-hidden="true" />
+        <span>{row.agentLabel} · {row.reason}</span>
+      </div>
+      {g && <div className="chips"><Chip tone={g.verdict === "green" ? "pass" : g.verdict === "red" ? "failed" : "plain"}>{g.total !== null ? `${g.passed}/${g.total} tests` : `tests ${g.verdict}`} · their test gate</Chip></div>}
+      <OverlapNote overlaps={row.overlaps} long />
+      {row.paths && row.paths.length > 0 && (
+        <div className="label">
+          <span className="hint">Files it touched</span>
+          <ul className="plan">{row.paths.slice(0, 12).map((p) => <li key={p} className="mono">{p}</li>)}</ul>
+          {row.paths.length > 12 && <span className="hint">and {row.paths.length - 12} more</span>}
+        </div>
+      )}
+      <span className="hint">This is all {row.owner} shares about it: no prompts, replies or code.</span>
+      <div style={{ marginTop: "auto" }}>
+        <button className="btn" style={{ height: 34, width: "100%" }} onClick={() => go({ route: "team" })}>Team</button>
+      </div>
+    </aside>
+  );
+}
+
+export function Inspector({ s, go, overlapsOf = [] }: { s: Session; go: Navigate; overlapsOf?: AppState["conflicts"][string] }) {
   const [text, setText] = useState("");
   const { error, run, busy } = useAction();
   const plan = s.plan ?? [];
@@ -217,6 +252,7 @@ export function Inspector({ s, go }: { s: Session; go: Navigate }) {
         </span>
       </div>
       <Evidence s={s} extra={false} />
+      <OverlapNote overlaps={overlapsOf} long />
       {plan.length > 0 && (
         <div className="label">
           <span className="hint">Its plan</span>
@@ -271,6 +307,8 @@ export function TimelinePage({ state, go }: { state: AppState; go: Navigate }) {
     () => state.sessions.find((s) => s.id === picked) ?? state.sessions.find((s) => s.attention.tier === 2) ?? state.sessions[0] ?? null,
     [state.sessions, picked],
   );
+  const mateRow = useMemo(() => tl?.groups.flatMap((g) => g.rows).find((r) => r.teammate && r.taskId === picked) ?? null, [tl, picked]);
+  const anyRows = Boolean(tl?.groups.length);
   const doneToday = state.usage.turns;
   const ready = state.agents.filter((a) => a.available);
 
@@ -292,8 +330,8 @@ export function TimelinePage({ state, go }: { state: AppState; go: Navigate }) {
           </div>
         </div>
         <NeedsBand state={state} go={go} />
-        {state.sessions.length && tl ? (
-          <Lanes tl={tl} state={state} selected={selected?.id ?? null} onSelect={setPicked} go={go} />
+        {(state.sessions.length || anyRows) && tl ? (
+          <Lanes tl={tl} state={state} selected={mateRow?.taskId ?? selected?.id ?? null} onSelect={setPicked} go={go} />
         ) : !state.sessions.length ? (
           <div className="empty">
             <span className="big">No agents working right now</span>
@@ -303,7 +341,7 @@ export function TimelinePage({ state, go }: { state: AppState; go: Navigate }) {
           </div>
         ) : null}
       </div>
-      {selected && <Inspector key={selected.id} s={selected} go={go} />}
+      {mateRow ? <TeammateInspector key={mateRow.taskId} row={mateRow} go={go} /> : selected && <Inspector key={selected.id} s={selected} go={go} overlapsOf={state.conflicts[selected.id] ?? []} />}
     </div>
   );
 }

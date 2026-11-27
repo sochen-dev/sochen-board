@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, isError, type AgentInfo, type AppState, type ContextStatus, type Permission, type Settings } from "../api";
 import type { Navigate } from "../Shell";
 import { AgentChip, CopyLine, useAction } from "../ui";
+import { TeamSharing } from "./TeamSharing";
 
 function AgentCard({ a }: { a: AgentInfo }) {
   const ready = a.available;
@@ -201,6 +202,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
                 <button className="btn" onClick={() => go({ route: "repos" })}>Repos…</button>
               </Row>
             </div>
+            <TeamSharing state={state} go={go} />
             <div className="card card-pad">
               <h2>Approvals and passkeys</h2>
               <Row
@@ -228,7 +230,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               <Row label="Use my Claude Code settings and CLAUDE.md" hint="Off starts Claude Code with only the repo's own settings."><Toggle label="Use my Claude Code settings" checked={s.useMySettings} onChange={(v) => set({ useMySettings: v })} /></Row>
               <TerminalSessions hooks={state.hooks} />
               <ContextHelp status={state.context} path={s.contextServerPath ?? null} save={(path) => set({ contextServerPath: path })} />
-              <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–6 sections · in Needs you: J K A D R">
+              <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–7 sections · in Needs you: J K A D R">
                 <span className="mono muted">{s.shortcut.replace("CommandOrControl", "Ctrl")}: the popup</span>
               </Row>
               <div className="row" style={{ paddingTop: 12 }}>
@@ -273,7 +275,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
           </div>
           <div className="card card-pad label" style={{ color: "var(--ink)" }}>
             <h2>What leaves this computer</h2>
-            <span>Nothing, except what your agents send to their own providers, exactly as they do in your terminal. No analytics, no usage IDs, no update pings.</span>
+            <span>Nothing, except what your agents send to their own providers, exactly as they do in your terminal. No analytics, no usage IDs, no update pings. In a team, what you choose to share goes to your team's relay, encrypted on this computer.</span>
           </div>
         </aside>
       </div>

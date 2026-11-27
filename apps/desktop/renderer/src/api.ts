@@ -162,6 +162,7 @@ export interface Settings {
   zoom: "1h" | "today" | "since";
   collapsedAgents: string[];
   contextServerPath: string | null;
+  teamSharedRepos: string[];
 }
 
 /** The local context server, as the main process sees it. */
@@ -196,11 +197,11 @@ export type Tone = "pass" | "failed" | "plain" | "needs" | "working";
 /** One thing waiting on the person, with what can be done about it. */
 export interface NeedItem {
   key: string;
-  source: "task" | "run" | "stored";
+  source: "task" | "run" | "stored" | "team";
   id: string;
   name: string;
   step?: string;
-  kind: "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored";
+  kind: "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result";
   tier: number;
   since: string | null;
   title: string;
@@ -247,6 +248,87 @@ export interface RepoInfo {
   needs: number;
 }
 
+/** A teammate's task, exactly as they share it. */
+export interface SharedTask {
+  id: string;
+  title: string;
+  agent: string;
+  status: "starting" | "idle" | "working" | "checking" | "waiting" | "done" | "stopped";
+  owner: string;
+  paths: string[];
+  gate: { verdict: Verdict; passed: number | null; total: number | null } | null;
+  branch: string | null;
+  repo: string;
+  repoTag: string | null;
+  since: string | null;
+}
+
+export interface Teammate {
+  key: string;
+  name: string;
+  at: string;
+  tasks: SharedTask[];
+}
+
+export interface TeamMember {
+  key: string;
+  name: string;
+  fingerprint: string;
+  you: boolean;
+  owner: boolean;
+  trusted: boolean;
+  joinedAt: string | null;
+  seenAt: string | null;
+}
+
+export interface TeamRequest {
+  id: string;
+  kind: "review" | "run";
+  direction: "in" | "out";
+  peer: string;
+  peerName: string;
+  title: string;
+  repo: string;
+  note: string;
+  state: "waiting" | "accepted" | "declined" | "done" | "sent" | "kept";
+  at: string;
+  taskId: string | null;
+  patchLines: number;
+  promptPreview: string | null;
+  result: { text: string; branch: string | null; at: string; patchLines: number } | null;
+}
+
+export interface TeamView {
+  available: { ok: boolean; weak: boolean; reason: string | null };
+  name: string | null;
+  team: {
+    id: string;
+    name: string;
+    server: string;
+    plainHttp: boolean;
+    you: string;
+    fingerprint: string;
+    owner: boolean;
+    members: TeamMember[];
+    invites: { id: string; expiresAt: string }[];
+    generation: number;
+  } | null;
+  teammates: Teammate[];
+  requests: TeamRequest[];
+  connection: { state: "idle" | "connecting" | "online" | "offline"; error: string | null; at: string | null };
+  notice: string | null;
+}
+
+/** Another live task on the same files. */
+export interface Overlap {
+  key: string;
+  owner: string;
+  mine: boolean;
+  title: string;
+  agent: string;
+  paths: string[];
+}
+
 export interface AppState {
   sessions: Session[];
   agents: Agent[];
@@ -264,6 +346,9 @@ export interface AppState {
   away: (Digest & { minutes: number }) | null;
   sinceLeft: string | null;
   counts: { needs: number; working: number };
+  team: TeamView | null;
+  conflicts: Record<string, Overlap[]>;
+  teamShare: { repos: { path: string; name: string; shared: boolean }[]; preview: SharedTask[] };
   user: string;
   passkeys: number;
   platform: string;
@@ -284,9 +369,14 @@ export interface TimelineRow {
   agent: string;
   agentLabel: string;
   owner: string;
+  teammate?: boolean;
+  overlaps: Overlap[];
+  branch?: string | null;
+  gate?: SharedTask["gate"];
+  paths?: string[];
   project: string;
   external: boolean;
-  status: Session["status"];
+  status: Session["status"] | SharedTask["status"];
   mark: "needs" | "working" | "failed" | "idle";
   reason: string;
   tier: number;
@@ -301,7 +391,7 @@ export interface Timeline {
   ticks: number[];
   zoom: Settings["zoom"];
   sinceLeft: number | null;
-  groups: { agent: string; label: string; rows: TimelineRow[]; working: number; needs: number }[];
+  groups: { agent: string; label: string; teammate?: boolean; rows: TimelineRow[]; working: number; needs: number }[];
   done: { taskId: string; name: string; at: number; verdict: Verdict | null }[];
 }
 
@@ -360,6 +450,10 @@ export interface SwitchItem {
   visitedAt?: string;
   field?: string;
   snippet?: string;
+  teammate?: boolean;
+  owner?: string;
+  branch?: string | null;
+  paths?: string[];
 }
 
 export interface LeftOff {
@@ -390,7 +484,7 @@ export type Proof =
   | { kind: "typed"; challenge: string; text: string };
 
 export type Go = { route?: Route; taskId?: string; runId?: string };
-export type Route = "timeline" | "needs" | "threads" | "task" | "workflows" | "repos" | "accounts" | "settings" | "new";
+export type Route = "timeline" | "needs" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "settings" | "new";
 
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
 
@@ -442,6 +536,21 @@ export interface Bridge {
   hooksPlan(): Result<{ plan: { file: string; adds: unknown } }>;
   hooksEnable(): Result;
   hooksDisable(): Result;
+  teamCreate(spec: { server: string; teamName: string; name: string }): Result;
+  teamJoin(spec: { code: string; name: string }): Result;
+  teamName(name: string): Result;
+  teamInvite(): Result<{ code: string; expiresAt: string }>;
+  teamRevokeInvite(id: string): Result;
+  teamLeave(): Result;
+  teamRemove(key: string): Result;
+  teamDismiss(id: string): Result;
+  teamClearNotice(): Result;
+  teamShare(repo: string, on: boolean): Result;
+  teamRequestReview(taskId: string, spec: { to: string; note?: string }): Result;
+  teamRequestRun(spec: { to: string; repo: string; prompt: string; title?: string; note?: string }): Result;
+  teamSavePatch(id: string): Result<{ saved: string | null }>;
+  teamCopyResult(id: string): Result;
+  reviewLocal(taskId: string, agent: string): Result<{ taskId: string }>;
   dismissDigest(): Result;
   clearDigest(): Result;
   panelHeight(height: number): void;

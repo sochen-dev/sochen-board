@@ -18,7 +18,8 @@ const failedKind = (i: NeedItem) => ["held", "red", "stopped"].includes(i.kind);
 function PopupItem({ item }: { item: NeedItem }) {
   const { act, error, busy } = useAct();
   // Anything risky is answered in the app, with a passkey: only Open here.
-  const quick = item.actions.some((a) => a.risky) ? [] : item.actions.filter((a) => !a.needsText && a.id !== "close" && a.id !== "seen").slice(0, 2);
+  // A teammate's request is read in full in Needs you before anything runs or is sent.
+  const quick = item.actions.some((a) => a.risky) || item.source === "team" ? [] : item.actions.filter((a) => !a.needsText && a.id !== "close" && a.id !== "seen").slice(0, 2);
   const open = () => api().openFull(item.source === "run" ? { runId: item.id } : item.source === "task" ? { taskId: item.id } : { route: "needs" });
   const agent = item.meta.split(" · ")[0];
   const why =

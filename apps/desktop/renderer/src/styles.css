@@ -464,3 +464,16 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .pill-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; border: 0; background: transparent; padding: 0; color: var(--ink); }
 .peek { width: 340px; padding: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--control); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; animation: fade 150ms var(--ease); }
 .step .tick-ok { color: var(--pass); font-weight: 600; }
+
+/* The conflict radar: an outlined note with two linked rings, never gold. */
+.overlap { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px; height: 20px; border: 1px dashed var(--ink-3); border-radius: 99px; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.overlap-mark { position: relative; flex: 0 0 auto; width: 12px; height: 8px; }
+.overlap-mark::before, .overlap-mark::after { content: ""; position: absolute; top: 0; width: 8px; height: 8px; border: 1.5px solid var(--ink-2); border-radius: 50%; box-sizing: border-box; }
+.overlap-mark::before { left: 0; }
+.overlap-mark::after { left: 4px; }
+.ws-overlap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ws-overlap .overlap { height: auto; min-height: 22px; padding: 2px 10px; white-space: normal; }
+.lane-name .owner { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.lane-name .overlap { flex: 0 1 auto; }
+.review-menu { position: absolute; right: 0; top: 34px; z-index: 5; padding: 6px; min-width: 260px; display: flex; flex-direction: column; gap: 2px; }
+.review-menu .menu-head { padding: 4px 8px; font-size: 12px; color: var(--ink-3); }

@@ -32,7 +32,8 @@
     "@sochen/context": "workspace:*",
     "@sochen/engine": "workspace:*",
     "@sochen/orchestrator": "workspace:*",
-    "@sochen/store": "workspace:*"
+    "@sochen/store": "workspace:*",
+    "@sochen/sync": "workspace:*"
   },
   "devDependencies": {
     "@fontsource/geist-mono": "5.3.0",

@@ -199,6 +199,9 @@ importers:
       '@sochen/store':
         specifier: workspace:*
         version: link:../../packages/store
+      '@sochen/sync':
+        specifier: workspace:*
+        version: link:../sync
     devDependencies:
       '@fontsource/geist-mono':
         specifier: 5.3.0

@@ -593,7 +593,9 @@ export class Factories extends EventEmitter {
       if (item.status !== "merged" || !item.mergeSha) continue;
       const watching = ["reverted", "followup"].some((k) => this.due(m, k, this.measureEveryMs, force));
       const sentry = f.factory.measure.sentry && this.connected("sentry") && this.due(m, "sentry_new", this.signalEveryMs, force);
-      const posthog = f.factory.measure.posthog && this.connected("posthog") && !m.posthog?.final;
+      // PostHog is read when the merge is first seen, then not again until its wait is over.
+      const ph = f.factory.measure.posthog;
+      const posthog = ph && this.connected("posthog") && (!m.posthog || (!m.posthog.final && this.now() >= Date.parse(item.finishedAt) + ph.afterMs));
       if (!watching && !sentry && !posthog) continue;
       const merge = await mergedCommit(f.repo, item.mergeSha);
       if (!merge) {

@@ -167,6 +167,10 @@ test("Sentry: new issues in the release a merge went out in, once there is one; 
   assert.equal(m.attempts.value, 0, "the record has no runs for this item, and says so");
   assert.equal(m.first_pass.value, null, "no gate ran; no first-pass number");
 
+  ctx.clock.t += 3_600_000;
+  await ctx.f.pass();
+  assert.equal(signals.reads.filter((r) => r.service === "posthog").length, 1, "not read again before its wait is over");
+
   await git(ctx.repo, ["tag", "v1.4.0"]);
   ctx.clock.t += 2 * DAY + 60_000;
   await ctx.f.pass({ force: true });

@@ -130,6 +130,10 @@ export function createNotifier({ gate, find, record, onOpen, answerRun, icon = n
       if (!session) return null;
       return consider(itemOf(typeof session.snapshot === "function" ? session.snapshot() : session));
     },
+    /** A teammate's request or answer (team-board.mjs). It only ever opens the app: accepting runs an agent. */
+    team(item) {
+      return consider(item);
+    },
     /** A run is waiting on the person at `waiting.step`. */
     run(run, waiting, { risky = false } = {}) {
       return consider({ ...runItemOf(run, waiting), risky, answer: waiting.answer });

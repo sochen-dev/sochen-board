@@ -41,6 +41,8 @@ export const DEFAULTS = {
   collapsedAgents: [],
   // The local context server for long sessions; null looks on PATH. Never downloaded.
   contextServerPath: null,
+  // Repos whose tasks teammates see (title, status, files touched...). Off for every repo until chosen.
+  teamSharedRepos: [],
 };
 
 export class Settings {

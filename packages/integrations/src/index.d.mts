@@ -44,7 +44,7 @@ export declare function createHttp(options: {
 }): Http;
 
 /** Something that can become a task. */
-export type SourceItem = { ref: string; title: string; url: string | null; meta: string[]; updatedAt?: string | null };
+export type SourceItem = { ref: string; title: string; url: string | null; meta: string[]; labels?: string[]; updatedAt?: string | null };
 
 /** The whole of an item, for a task's first prompt. */
 export type SourceDetail = {

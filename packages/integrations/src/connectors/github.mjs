@@ -123,6 +123,7 @@ export const github = {
                   title: issue.title,
                   url: issue.html_url,
                   meta: [issue.labels?.map((l) => l.name).join(", "), issue.user?.login].filter(Boolean),
+                  labels: (issue.labels ?? []).map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean),
                   updatedAt: issue.updated_at ?? null,
                 });
               }

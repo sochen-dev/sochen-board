@@ -33,6 +33,7 @@ test("issues by team and label page through cursors, leaving out done and cancel
   });
   const items = await ln.sources.issues.list({ team: "eng", label: "agent" });
   assert.deepEqual(items.map((i) => i.ref), ["ENG-1", "ENG-2", "ENG-3"]);
+  assert.deepEqual(items[0].labels, ["agent"], "labels, for a factory's routing");
   const vars = s.requests[0].body.variables;
   assert.deepEqual(vars.filter, { state: { type: { nin: ["completed", "canceled"] } }, team: { key: { eq: "ENG" } }, labels: { name: { eq: "agent" } } });
   assert.equal(s.requests[1].body.variables.after, "c2");

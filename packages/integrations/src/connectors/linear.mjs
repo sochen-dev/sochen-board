@@ -108,6 +108,7 @@ export const linear = {
                   title: issue.title,
                   url: issue.url,
                   meta: [issue.state?.name, issue.priorityLabel, issue.labels?.nodes?.map((l) => l.name).join(", ")].filter(Boolean),
+                  labels: (issue.labels?.nodes ?? []).map((l) => l?.name).filter(Boolean),
                 });
               }
               after = data.issues?.pageInfo?.hasNextPage ? data.issues.pageInfo.endCursor : null;

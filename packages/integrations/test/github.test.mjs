@@ -59,6 +59,7 @@ test("issues by label follow the Link header across pages and skip pull requests
   ]);
   const items = await gh.sources.issues.list({ repo: "acme/web", label: "agent" });
   assert.deepEqual(items.map((i) => i.ref), ["acme/web#1", "acme/web#2", "acme/web#3"]);
+  assert.deepEqual(items[0].labels, ["agent"], "labels, for a factory's routing");
   assert.equal(s.requests[0].query.labels, "agent");
   assert.equal(s.requests[0].query.state, "open");
   assert.equal(s.requests.length, 2);

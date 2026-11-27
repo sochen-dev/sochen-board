@@ -1,0 +1,29 @@
+{
+  "name": "@sochen/integrations",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Connectors for Sochen Board: issues, errors, tickets and numbers from the services you use, and posts back to them, straight from your computer with your own token.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    },
+    "./*": "./src/*"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@sochen/orchestrator": "workspace:*",
+    "@sochen/store": "workspace:*",
+    "@sochen/engine": "workspace:*"
+  }
+}

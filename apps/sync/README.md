@@ -63,7 +63,7 @@ rate limits use the client's address from `X-Forwarded-For`.
 | `SOCHEN_SYNC_TEAM_MB` | `64` | MiB waiting per team |
 | `SOCHEN_SYNC_RETENTION_DAYS` | `30` | the longest a message waits |
 
-Then, in Sochen Board, open Team, choose Create a team and give it the
+Then, in Sochen Board, open Team, choose Make a team and give it the
 relay's address (for example `https://relay.example.org`). Backing up the
 SQLite file is optional: it holds only ciphertext waiting to be read, and
 the apps publish their state again.

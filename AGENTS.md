@@ -14,7 +14,11 @@ agent. Read them before your first change.
 - `packages/orchestrator` (`@sochen/orchestrator`): durable workflow runs
   on the store. Every state change and the side effects it implies are
   written in one transaction (the `outbox`); time comes from an injectable
-  clock. Its README is the public schema of `.sochen/workflows/*.yaml`.
+  clock. Its README is the public schema of `.sochen/workflows/*.yaml`
+  and `.sochen/factory.yaml`. Factories (`factory.mjs`, read by
+  `factory-schema.mjs`) claim intake in the store and start runs with a
+  request id per item and try; `measure.mjs` judges merges from the record
+  and git history, never from an agent's reply.
 - `packages/integrations` (`@sochen/integrations`): one connector per
   service (`src/connectors/`), all through `src/http.mjs` (allowlisted
   hosts, timeouts, rate-limit waits, token redaction) on Node's own
@@ -34,7 +38,7 @@ agent. Read them before your first change.
   (`renderer/`, built with Vite). Logic lives in `main/` as small modules
   with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
   `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
-  `context-help.mjs`, `integrations.mjs`, `secrets.mjs`);
+  `context-help.mjs`, `integrations.mjs`, `secrets.mjs`, `factories.mjs`);
   `index.mjs` wires them to Electron, and the pages only render what it
   sends. Teams live in `team.mjs` (membership, the mailbox loop,
   requests), `team-crypto.mjs` (node:crypto only), `team-vault.mjs`

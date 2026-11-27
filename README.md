@@ -47,6 +47,12 @@ It lives in your tray.
   starts. It checkpoints every agent turn, nudges an agent that goes
   quiet, and does not redo a finished step. See
   [packages/orchestrator](packages/orchestrator/README.md).
+- **Factories (optional).** A factory is a line of your workflows that
+  takes issues labelled for it, new errors, scheduled jobs or work you
+  add, runs each through the right workflow, asks you before every merge,
+  and stops itself when too many of its merges get reverted or its tests
+  keep going red. The Factory page (`Ctrl 9`) shows the line, the queue,
+  its limits and what its merges came to. See Factories below.
 - **Your issues in, word back out (optional).** Connect GitHub, Linear,
   Sentry, PostHog, HubSpot or Slack in Integrations. Start a task from an
   issue, an error (with its stack) or a ticket; let a workflow comment on
@@ -121,6 +127,36 @@ Workflows can be started from an issue (`from:` on an input) and post
 when they end (`notify:`); see [packages/orchestrator](packages/orchestrator/README.md).
 The connectors and the endpoints they use are in
 [packages/integrations](packages/integrations/README.md).
+
+## Factories
+
+Put a `.sochen/factory.yaml` in a repo, or use Start a factory on the
+Factory page, which writes one from a short form. The schema and an
+example are in [packages/orchestrator](packages/orchestrator/README.md#factories).
+
+- **Work in.** GitHub or Linear issues with a label you choose, Sentry's
+  unresolved errors (through Integrations), a schedule in your local time,
+  or work you add. Each item is claimed once and survives restarts; one
+  already open in another task is skipped, and one you dismiss is never
+  started again. Text from an issue or error reaches the agent as a
+  report, not as instructions.
+- **Stations.** Each item goes to the first workflow whose rule it
+  matches (a label, where it came from, words in its title), with that
+  station's agent and permission.
+- **Limits.** Runs at once, attempts and time per day, quiet hours, and
+  retries per item. Pause and resume on the Factory page.
+- **A person merges.** Every station's workflow must ask you before it
+  merges; the merge waits in Needs you with a passkey.
+- **Judged by what happened.** Lead time, tests green the first time,
+  attempts per merge, time waiting on you, merges later reverted, and
+  files a person edited again soon after, from the local record and your
+  repo's history; with Sentry and PostHog connected, new errors in the
+  release and an insight before and after. Below three items a number
+  says "not enough data". Nothing leaves your computer except those reads
+  of your own services.
+- **The stop rule.** When the share of reverted merges or red test runs
+  over the last items reaches its limit, the factory pauses itself and
+  says why.
 
 ## Teams
 

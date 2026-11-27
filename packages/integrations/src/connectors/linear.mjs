@@ -63,6 +63,7 @@ export const linear = {
           code: errors[0]?.extensions?.code ?? null,
           retryable: limited,
           notSent: true,
+          permanent: !limited,
         });
       }
       return res.data?.data ?? {};

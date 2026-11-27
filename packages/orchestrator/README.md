@@ -47,10 +47,11 @@ steps:
 |---|---|---|
 | `name` | required | Lowercase letters, digits and dashes. |
 | `description` | | One line. |
-| `inputs` | | Named values a run is started with. Each takes `description`, `required` (default true) and `default`. |
+| `inputs` | | Named values a run is started with. Each takes `description`, `required` (default true), `default`, and `from`: services an issue, error or ticket can fill it from (`github`, `linear`, `sentry`, `hubspot`). |
 | `budget` | | `time`: the most a run may take, start to finish (default `8h`). `attempts`: the most tries across all steps, retries included (default 30). Either one spent stops the run. |
 | `defaults` | | `agent` (default `claude`), `permission` (default `ask`) and `silence` for agent steps that do not say. |
 | `steps` | required | The steps, in any order. A step runs once every step in its `needs` has succeeded, so a run is a graph; a circle is an error. |
+| `notify` | | Posts when a run ends. See [Notifications](#notifications). |
 
 Durations are a number and a unit: `30s`, `10m`, `4h`, `2d`.
 
@@ -76,6 +77,55 @@ Prompts, questions and merge messages can use `{{inputs.<name>}}`, and
 (agent), `replies` (fanout, join), `verdict` and `reason` (gate), `answer`
 (person) and `commit` (merge). In a fan-out's prompt, `{{item}}` is the
 child's item.
+
+### Notifications
+
+A run can say how it ended, once, through the services connected in
+Sochen Board's Integrations page. Each entry takes:
+
+| Key | |
+|---|---|
+| `to` | `slack` (the connected channel), `github`, `linear`, `hubspot`, or `source`: the issue, error or ticket the run started from. |
+| `on` | How the run ended: any of `succeeded`, `failed`, `canceled`. Default `[succeeded, failed]`. |
+| `issue` | For `github` (`owner/repo#12`), `linear` (`ENG-123`) and `hubspot` (`ticket/123` or `deal/123`). |
+| `state` | For Linear: the status to move the issue to, such as `Done`. |
+| `fields` | What the post may say: `workflow`, `status`, `repo`, `reason`, `duration`, `source`, `branch`, `tests`, `task`, `reply`. Default: every field the person allows. |
+| `note` | A line of your own, added as written. |
+
+```yaml
+name: fix-issue
+inputs:
+  task:
+    description: The issue to fix.
+    from: [github, linear, sentry]
+notify:
+  - to: source
+    on: [succeeded]
+  - to: slack
+steps:
+  - id: implement
+    prompt: "{{inputs.task}}"
+  - id: test
+    needs: [implement]
+    gate: { fix: implement }
+```
+
+A post carries only fields both the workflow names and the person ticked
+for that service in the app, so a workflow file in a repo cannot send
+more than the person allowed. The task text, the agent's reply and the
+test command are not ticked until the person ticks them.
+
+Each notification is an effect in the outbox, written in the same
+transaction that ends the run, with one key per ending. A post cut short
+by a crash is tried again with the same key, and the app checks whether
+it already landed before posting (see `@sochen/integrations`). A run
+retried and finished again posts again; one ending never posts twice. A
+notification that cannot be sent is shown on the run and never changes
+how the run ended.
+
+Starting a run from an issue (the New task form's "From…") fills the
+input with the issue's title, links, text and, for an error, its stack,
+and keeps the issue on the run for `to: source`.
 
 ## How a run behaves
 
@@ -110,4 +160,6 @@ child's item.
 
 Everything a run does is recorded in the local store's event log, next to
 the board's tasks. The orchestrator itself sends nothing anywhere; the
-agents it starts talk to their own services, as they do in your terminal.
+agents it starts talk to their own services, as they do in your terminal,
+and a workflow's `notify` posts go through the app's integrations, from
+your computer to the services you connected.

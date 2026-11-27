@@ -31,8 +31,9 @@ export class IntegrationError extends Error {
    * @param {boolean} [o.retryable] trying again later may work
    * @param {boolean} [o.notSent] true when the request certainly did not take effect
    * @param {number|null} [o.retryAfterMs] how long the service asked us to wait
+   * @param {boolean} [o.permanent] no retry can fix it; by default, a 4xx that is not a rate limit
    */
-  constructor(message, { service = null, status = null, code = null, retryable = false, notSent = true, retryAfterMs = null } = {}) {
+  constructor(message, { service = null, status = null, code = null, retryable = false, notSent = true, retryAfterMs = null, permanent } = {}) {
     super(message);
     this.name = "IntegrationError";
     this.service = service;
@@ -42,7 +43,8 @@ export class IntegrationError extends Error {
     this.notSent = notSent;
     this.retryAfterMs = retryAfterMs;
     // An error no retry fixes: a bad token, a missing repo, a malformed request.
-    this.permanent = !retryable && status !== null && status >= 400 && status < 500;
+    // A refusal (4xx) or a request we would not send at all (no status).
+    this.permanent = permanent ?? (!retryable && (status === null || (status >= 400 && status < 500)));
   }
 }
 

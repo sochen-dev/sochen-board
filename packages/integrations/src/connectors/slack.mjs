@@ -71,7 +71,7 @@ export const slack = {
       const res = await http.post(`${api}/${method}`, { headers: { ...headers, "content-type": "application/json; charset=utf-8" }, json });
       if (res.data?.ok !== true) {
         const code = res.data?.error ?? "unknown_error";
-        throw new IntegrationError(`slack: ${code}`, { service: "slack", status: res.status, code, retryable: code === "ratelimited", notSent: true });
+        throw new IntegrationError(`slack: ${code}`, { service: "slack", status: res.status, code, retryable: code === "ratelimited", notSent: true, permanent: code !== "ratelimited" });
       }
       return res;
     }

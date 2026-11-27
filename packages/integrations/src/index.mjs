@@ -22,6 +22,7 @@ import { slack } from "./connectors/slack.mjs";
 
 export { IntegrationError, createHttp, linkNext, redact, retryAfterMs, rateLimitWait } from "./http.mjs";
 export { Deliveries } from "./deliveries.mjs";
+export { createRunNotifier } from "./notify.mjs";
 export { NEED_FIELDS, RUN_FIELDS, allowedFields, defaultFields, needMessage, promptFor, runMessage, tagOf, uuidOf } from "./message.mjs";
 
 export const CONNECTORS = { github, linear, sentry, posthog, hubspot, slack };

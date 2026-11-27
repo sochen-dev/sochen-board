@@ -114,3 +114,10 @@ export declare function needMessage(need: object, options?: { fields?: string[] 
 export declare function promptFor(item: SourceDetail, options?: { max?: number }): string;
 export declare function tagOf(key: string): string;
 export declare function uuidOf(key: string): string;
+
+/** The orchestrator's notifier: posts a finished run's `notify` entry once, with only the allowed fields. */
+export declare function createRunNotifier(options: {
+  deliveries: Deliveries;
+  open(service: string): (Connector & { id: string }) | null;
+  ticked(service: string): string[] | null;
+}): (request: { key: string; target: { to: string; issue?: string; state?: string; fields?: string[]; note?: string }; status: string; run: object; retry?: boolean }) => Promise<object>;

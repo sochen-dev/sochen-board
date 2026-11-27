@@ -146,7 +146,7 @@ function Card({ it, fields, keyring, onChange }: { it: Integration; fields: Fiel
         <summary className="muted" style={{ cursor: "pointer" }}>What this sends and where</summary>
         <ul style={{ margin: "8px 0 0", paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
           {it.sends.map((line) => <li key={line}>{line}</li>)}
-          <li>Only to <span className="mono">{where}</span>, over https, straight from this computer. Redirects are not followed.</li>
+          <li>Over https to <span className="mono">{where}</span>, straight from this computer. Redirects are not followed.</li>
         </ul>
       </details>
 

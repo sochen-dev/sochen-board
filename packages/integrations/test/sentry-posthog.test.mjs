@@ -19,8 +19,8 @@ async function serve(routes) {
 const sentryIssue = (id) => ({ id: String(id), shortId: `WEB-${id}`, title: `TypeError ${id}`, culprit: "cart/total", permalink: `https://acme.sentry.io/issues/${id}/`, count: "12", firstSeen: "2026-11-01T00:00:00Z", lastSeen: "2026-11-02T00:00:00Z", status: "unresolved", level: "error" });
 
 test("the hosts a connector may reach follow its config: Sentry regions or self-hosted, PostHog US, EU or self-hosted", () => {
-  assert.deepEqual(CONNECTORS.sentry.hosts({}), ["sentry.io"]);
-  assert.deepEqual(CONNECTORS.sentry.hosts({ host: "de.sentry.io" }), ["de.sentry.io"]);
+  assert.deepEqual(CONNECTORS.sentry.hosts({}), ["sentry.io", "us.sentry.io", "de.sentry.io"]);
+  assert.deepEqual(CONNECTORS.sentry.hosts({ host: "de.sentry.io" }), ["de.sentry.io", "sentry.io", "us.sentry.io"]);
   assert.deepEqual(CONNECTORS.sentry.hosts({ host: "https://sentry.acme.internal/" }), ["sentry.acme.internal"]);
   assert.deepEqual(CONNECTORS.posthog.hosts({}), ["us.posthog.com"]);
   assert.deepEqual(CONNECTORS.posthog.hosts({ host: "eu.posthog.com" }), ["eu.posthog.com"]);

@@ -51,7 +51,7 @@ export const posthog = {
     hint: "Settings → Personal API keys, with insight:read, query:read and feature_flag:read for this project.",
   },
   fields: [
-    { key: "host", label: "Host", placeholder: "us.posthog.com (or eu.posthog.com, your own)" },
+    { key: "host", label: "Host: us. or eu.posthog.com, or your own", placeholder: "us.posthog.com" },
     { key: "projectId", label: "Project id", placeholder: "12345" },
   ],
   hosts: (config = {}) => [hostOf(config.host, "us.posthog.com")],

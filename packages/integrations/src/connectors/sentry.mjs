@@ -81,11 +81,15 @@ export const sentry = {
     hint: "User settings → Personal Tokens, or an internal integration's token, with event:read and org:read.",
   },
   fields: [
-    { key: "host", label: "Host", placeholder: "sentry.io (or us.sentry.io, de.sentry.io, your own)" },
+    { key: "host", label: "Host: sentry.io, us. or de.sentry.io, or your own", placeholder: "sentry.io" },
     { key: "org", label: "Organization slug", placeholder: "acme" },
     { key: "project", label: "Project", placeholder: "web" },
   ],
-  hosts: (config = {}) => [hostOf(config.host, "sentry.io")],
+  // Sentry's cloud may answer, and link its next page, on any of its region hosts.
+  hosts: (config = {}) => {
+    const host = hostOf(config.host, "sentry.io");
+    return SENTRY_HOSTS.includes(host) ? [host, ...SENTRY_HOSTS.filter((h) => h !== host)] : [host];
+  },
   sends: (config = {}) => [
     `Reads unresolved issues, and the latest event of one with its stack, from ${hostOf(config.host, "sentry.io")}.`,
     "Sends nothing back to Sentry.",

@@ -464,3 +464,9 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .pill-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; border: 0; background: transparent; padding: 0; color: var(--ink); }
 .peek { width: 340px; padding: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--control); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; animation: fade 150ms var(--ease); }
 .step .tick-ok { color: var(--pass); font-weight: 600; }
+
+/* New task → From…: issues, errors and tickets from a connected service. */
+.from-list { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.from-list li + li { border-top: 1px solid var(--line); }
+.from-list button { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px 10px; border: 0; background: transparent; text-align: left; font: inherit; cursor: pointer; }
+.from-list button:hover:not(:disabled) { background: var(--hover); }

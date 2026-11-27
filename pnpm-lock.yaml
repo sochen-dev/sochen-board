@@ -193,6 +193,9 @@ importers:
       '@sochen/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@sochen/integrations':
+        specifier: workspace:*
+        version: link:../../packages/integrations
       '@sochen/orchestrator':
         specifier: workspace:*
         version: link:../../packages/orchestrator
@@ -241,6 +244,18 @@ importers:
 
   packages/engine:
     dependencies:
+      '@sochen/store':
+        specifier: workspace:*
+        version: link:../store
+
+  packages/integrations:
+    devDependencies:
+      '@sochen/engine':
+        specifier: workspace:*
+        version: link:../engine
+      '@sochen/orchestrator':
+        specifier: workspace:*
+        version: link:../orchestrator
       '@sochen/store':
         specifier: workspace:*
         version: link:../store

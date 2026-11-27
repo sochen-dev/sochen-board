@@ -1,10 +1,12 @@
 /**
  * New task: what to do, where (repo, own worktree, branch name), which
  * agent with which model and permission, attachments, and the "Then…"
- * steps; or a workflow from the repo's .sochen/workflows instead.
+ * steps; or a workflow from the repo's .sochen/workflows instead. "From…"
+ * starts either from an issue, error or ticket in a connected service.
  */
 import { useEffect, useMemo, useState } from "react";
 import { api, folderName, isError, type AppState, type Permission, type WorkflowInfo } from "../api";
+import { FromPicker, type Picked } from "../From";
 import { Clip, Close } from "../icons";
 import type { Navigate } from "../Shell";
 import { useAction } from "../ui";
@@ -27,6 +29,8 @@ export function NewTask({ state, go, prefill }: { state: AppState; go: Navigate;
   const [info, setInfo] = useState<Inspect | null>(null);
   const [workflow, setWorkflow] = useState<number | null>(null);
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [from, setFrom] = useState<Picked | null>(null);
+  const [picking, setPicking] = useState(false);
   const { error, run, busy } = useAction();
 
   const entry = state.agents.find((a) => a.id === agent);
@@ -53,6 +57,14 @@ export function NewTask({ state, go, prefill }: { state: AppState; go: Navigate;
   }, [repo]);
 
   const wf = info?.workflows.find((w) => w.id === workflow) ?? null;
+  // The input an issue fills: the first that says where it can come from, else the first.
+  const fromInput = wf ? (Object.entries(wf.inputs).find(([, i]) => i.from?.length)?.[0] ?? Object.keys(wf.inputs)[0] ?? null) : null;
+  const picked = (p: Picked) => {
+    setFrom(p);
+    setPicking(false);
+    if (mode === "task") setPrompt(p.prompt);
+    else if (fromInput) setInputs({ ...inputs, [fromInput]: p.prompt });
+  };
   const canStart = mode === "task" ? Boolean(repo && prompt.trim() && entry?.available) : Boolean(repo && wf && Object.entries(wf.inputs).every(([k, i]) => !i.required || (inputs[k] ?? i.default ?? "").trim()));
   const isRepo = Boolean(info?.repo);
 
@@ -60,12 +72,12 @@ export function NewTask({ state, go, prefill }: { state: AppState; go: Navigate;
     if (!canStart || busy) return;
     if (mode === "workflow" && wf) {
       const values = Object.fromEntries(Object.entries(wf.inputs).map(([k, i]) => [k, inputs[k] ?? i.default ?? ""]));
-      const r = await run(api().startRun({ repo, workflow: wf.id, inputs: values }));
+      const r = await run(api().startRun({ repo, workflow: wf.id, inputs: values, source: from?.source ?? null }));
       if (!isError(r)) go({ route: "workflows", runId: r.runId });
       return;
     }
     const r = await run(
-      api().start({ agent, cwd: repo, prompt, queue: then, worktree: worktree && isRepo, branch: worktree && branch.trim() ? branch.trim() : null, model: model.trim() || null, permission, attachments: files }),
+      api().start({ agent, cwd: repo, prompt, queue: then, worktree: worktree && isRepo, branch: worktree && branch.trim() ? branch.trim() : null, model: model.trim() || null, permission, attachments: files, source: from?.source ?? null }),
     );
     if (!isError(r)) go({ route: "task", taskId: r.session.id });
   };
@@ -136,6 +148,26 @@ export function NewTask({ state, go, prefill }: { state: AppState; go: Navigate;
             <input className="field mono" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="sochen/<task id>" disabled={!worktree || !isRepo || mode === "workflow"} />
           </label>
         </div>
+
+        <div className="row wrap">
+          <button type="button" className="btn" aria-expanded={picking} onClick={() => setPicking(!picking)} disabled={mode === "workflow" && !fromInput}>From…</button>
+          {from ? (
+            <span className="chip">
+              From {from.label}
+              <button type="button" className="icon-btn" style={{ width: 18, height: 18 }} aria-label="Forget where it came from" onClick={() => setFrom(null)}><Close size={8} /></button>
+            </span>
+          ) : (
+            <span className="hint">Start from an issue, an error or a ticket in a service you connected.</span>
+          )}
+        </div>
+        {picking && (
+          <FromPicker
+            only={mode === "workflow" && fromInput ? wf?.inputs[fromInput]?.from : undefined}
+            onPick={picked}
+            onClose={() => setPicking(false)}
+            onSetUp={() => go({ route: "integrations" })}
+          />
+        )}
 
         {mode === "task" ? (
           <>

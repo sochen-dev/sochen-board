@@ -34,18 +34,40 @@ export type Step =
   | (StepBase & { kind: "merge"; message: string | null })
   | (StepBase & { kind: "wait"; forMs?: number; until?: string; days?: string[] });
 
+export type SourceService = "github" | "linear" | "sentry" | "hubspot";
+export type NotifyTarget = "slack" | "github" | "linear" | "hubspot" | "source";
+
+/** A post when a run ends: where to, on which endings, and what it may say. */
+export type Notify = {
+  to: NotifyTarget;
+  on: ("succeeded" | "failed" | "canceled")[];
+  /** owner/repo#12, ENG-123 or ticket/123, for github, linear and hubspot. */
+  issue?: string;
+  /** A Linear status to move the issue to. */
+  state?: string;
+  fields?: string[];
+  note?: string;
+};
+
 export type Workflow = {
   name: string;
   description: string | null;
-  inputs: Record<string, { description: string | null; required: boolean; default: string | null }>;
+  inputs: Record<string, { description: string | null; required: boolean; default: string | null; from?: SourceService[] }>;
   budget: { timeMs: number; attempts: number };
   steps: Step[];
+  notify?: Notify[];
 };
+
+/** Where a run came from: an issue, an error, a ticket. */
+export type RunSource = { service: string; ref: string; url: string | null; title: string | null };
 
 /** One problem in a definition, at the line and column to fix. */
 export type DefinitionError = { file: string | null; line: number; col: number; message: string };
 
 export declare const WORKFLOW_DIR: string;
+export declare const SOURCE_SERVICES: SourceService[];
+export declare const NOTIFY_TARGETS: NotifyTarget[];
+export declare const NOTIFY_FIELDS: string[];
 export declare function parseWorkflow(source: string, options?: { file?: string | null; agents?: Record<string, string> }): { workflow: Workflow | null; errors: DefinitionError[] };
 export declare function loadWorkflows(repo: string, options?: { agents?: Record<string, string> }): Promise<{ workflows: { file: string; workflow: Workflow }[]; errors: DefinitionError[] }>;
 export declare function formatError(error: DefinitionError): string;
@@ -69,6 +91,9 @@ export type RunView = {
   version: number | null;
   repo: string;
   inputs: Record<string, string>;
+  source: RunSource | null;
+  /** The workflow's notifications for this run, once it has ended. */
+  notifications: { to: NotifyTarget | null; on: string; status: "pending" | "sent" | "uncertain" | "failed"; url: string | null; error: string | null }[];
   status: RunStatus;
   reason: string | null;
   worktree: string | null;
@@ -143,6 +168,8 @@ export type OrchestratorOptions = {
   worktrees?: string | null;
   /** False holds new and resumed runs, such as while on battery. */
   canStart?: () => boolean;
+  /** Posts a finished run's notifications (the app's integrations). Without one they fail, and the run keeps its result. */
+  notifier?: ((request: { key: string; target: Notify; status: RunStatus; run: RunView; retry: boolean }) => Promise<{ url?: string | null; already?: boolean; uncertain?: boolean }>) | null;
   faults?: { afterPerform?: (row: object, result: object) => unknown };
   log?: (line: string) => void;
 };
@@ -169,7 +196,7 @@ export declare class Orchestrator extends EventEmitter {
     workflows: { id: number; name: string; version: number; added: boolean; description: string | null; inputs: Workflow["inputs"]; file: string }[];
     errors: DefinitionError[];
   }>;
-  startRun(request: { workflow: string | number; repo: string; inputs?: Record<string, string>; requestId?: string | null }): string;
+  startRun(request: { workflow: string | number; repo: string; inputs?: Record<string, string>; source?: Partial<RunSource> | null; requestId?: string | null }): string;
   answer(request: { runId: string; step: string; approve?: boolean; text?: string | null; requestId?: string | null }): { message: number; duplicate?: true };
   cancel(runId: string, options?: { requestId?: string | null }): { message: number; duplicate?: true };
   retry(runId: string, options?: { requestId?: string | null }): { message: number; duplicate?: true };

@@ -15,6 +15,12 @@ agent. Read them before your first change.
   on the store. Every state change and the side effects it implies are
   written in one transaction (the `outbox`); time comes from an injectable
   clock. Its README is the public schema of `.sochen/workflows/*.yaml`.
+- `packages/integrations` (`@sochen/integrations`): one connector per
+  service (`src/connectors/`), all through `src/http.mjs` (allowlisted
+  hosts, timeouts, rate-limit waits, token redaction) on Node's own
+  `fetch`, no vendor SDKs. Posts go through `Deliveries` so a retry never
+  posts twice. Each connector cites the API docs it follows; tests use the
+  fake server in `test/fake-service.mjs`, never a real service.
 - `packages/context` (`@sochen/context`): runs the local compaction
   server as a child process (`127.0.0.1`, random port and token, SQLite
   under the app's data folder) and fails open: every call resolves to
@@ -28,7 +34,7 @@ agent. Read them before your first change.
   (`renderer/`, built with Vite). Logic lives in `main/` as small modules
   with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
   `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
-  `context-help.mjs`);
+  `context-help.mjs`, `integrations.mjs`, `secrets.mjs`);
   `index.mjs` wires them to Electron, and the pages only render what it
   sends. The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
   icons` writes every icon file from it.
@@ -42,6 +48,7 @@ pnpm --filter engine test
 pnpm --filter store test
 pnpm --filter orchestrator test
 pnpm --filter context test
+pnpm --filter integrations test
 pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
 pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source
@@ -55,7 +62,11 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
 
 - **No telemetry.** No analytics, usage IDs, crash reporters or update
   pings. The app makes no outbound connections of its own; anything that
-  would add one needs an issue and an explicit decision first.
+  would add one needs an issue and an explicit decision first. The one
+  exception is Integrations: the main process calls the services the
+  person connected, with their token, through `@sochen/integrations`.
+  Integration tokens are kept with `safeStorage` in `secrets.mjs`, never
+  in settings, the store, a window or a log.
 - **Never touch anyone's login.** Agents run as the user's own,
   unmodified CLIs. Never read, store or forward their tokens. Launched
   agents never inherit `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,

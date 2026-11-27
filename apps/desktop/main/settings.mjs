@@ -41,6 +41,9 @@ export const DEFAULTS = {
   collapsedAgents: [],
   // The local context server for long sessions; null looks on PATH. Never downloaded.
   contextServerPath: null,
+  // Connected services: settings, account names and ticked fields, per service.
+  // Never a token: those are in integrations.secrets.json, encrypted (secrets.mjs).
+  integrations: {},
 };
 
 export class Settings {

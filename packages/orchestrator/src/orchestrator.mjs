@@ -80,6 +80,19 @@ export class PermanentError extends Error {
   }
 }
 
+/** The run's own record of where it came from, kept beside its inputs. Not a valid input name. */
+const SOURCE_KEY = "_source";
+
+/** A source item, checked: { service, ref, url, title }, all short text. */
+function sourceOf(source) {
+  if (!source) return null;
+  const text = (v, max) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+  const out = { service: text(source.service, 40), ref: text(source.ref, 200), url: text(source.url, 2_000), title: text(source.title, 300) };
+  if (!out.service || !out.ref) throw new Error("a run's source needs a service and a ref");
+  if (out.url && !/^https:\/\//.test(out.url)) out.url = null;
+  return out;
+}
+
 const runOf = (r) =>
   r && {
     id: r.id,
@@ -163,6 +176,8 @@ export class Orchestrator extends EventEmitter {
    * @param {{ now(): number, setTimeout(fn: () => void, ms: number): unknown, clearTimeout(t: unknown): void }} [options.clock]
    * @param {(cwd: string, opts: object) => Promise<object|null>} [options.verify] the test gate's runner
    * @param {() => boolean} [options.canStart] false holds new and resumed runs (on battery, say)
+   * @param {(request: object) => Promise<object>} [options.notifier] posts a finished run's
+   *   notifications (the app's integrations); the orchestrator itself sends nothing
    * @param {{ afterPerform?: (row: object, result: object) => unknown }} [options.faults] for tests:
    *   awaited between performing an effect and recording it, to freeze a worker there
    */
@@ -182,6 +197,7 @@ export class Orchestrator extends EventEmitter {
     tickMs = 1_000,
     worktrees = null,
     canStart = () => true,
+    notifier = null,
     faults = {},
     log = () => {},
   } = {}) {
@@ -203,6 +219,7 @@ export class Orchestrator extends EventEmitter {
     this.tickMs = tickMs;
     this.worktrees = worktrees;
     this.canStart = canStart;
+    this.notifier = notifier;
     this.faults = faults;
     this.log = log;
     this.owner = `orchestrator-${randomBytes(6).toString("hex")}`;
@@ -337,8 +354,9 @@ export class Orchestrator extends EventEmitter {
   // ── Requests from the person (each carries an optional request id) ──
 
   /** Queue a run of a workflow's latest version. Returns its id. */
-  startRun({ workflow, repo, inputs = {}, requestId = null }) {
+  startRun({ workflow, repo, inputs = {}, source = null, requestId = null }) {
     if (!repo || !existsSync(repo)) throw new Error("pick a folder that exists");
+    const from = sourceOf(source);
     const id = this.tx(() => {
       if (requestId) {
         const done = this.receipt(requestId);
@@ -356,6 +374,8 @@ export class Orchestrator extends EventEmitter {
         if (input.required && !String(value).trim()) throw new Error(`workflow "${def.name}" needs its "${key}" input`);
         values[key] = String(value);
       }
+      // Where the run came from (an issue, an error, a ticket), for "notify: to: source".
+      if (from) values[SOURCE_KEY] = JSON.stringify(from);
       const runId = `run-${randomBytes(6).toString("hex")}`;
       const at = iso(this.now());
       this.sql(
@@ -369,7 +389,7 @@ export class Orchestrator extends EventEmitter {
         );
       });
       // The run is a task on the board: its title, its repo, and later what it needs from you.
-      this.event("started", runId, { title: `${def.name} · ${basename(repo)}`, project: repo, agent: "workflow", workflow: def.name, version: wf.version });
+      this.event("started", runId, { title: `${def.name} · ${basename(repo)}`, project: repo, agent: "workflow", workflow: def.name, version: wf.version, ...(from ? { source: from } : {}) });
       if (requestId) this.sql("INSERT INTO receipts (request_id, scope, result, created_at) VALUES (?, 'run.start', ?, ?)").run(requestId, JSON.stringify({ runId }), at);
       return runId;
     });
@@ -751,6 +771,7 @@ export class Orchestrator extends EventEmitter {
     }
     this.sql("UPDATE steps SET status = 'canceled', reason = 'the run ended', updated_at = ? WHERE run_id = ? AND status IN ('pending', 'running', 'waiting')").run(at, runId);
     this.event(`run.${status}`, runId, reason ? { reason } : {});
+    this.queueNotifications(runId, status);
     if (status === "failed") this.event("attention", runId, { reason: clip(`workflow stopped: ${reason}`, 300) });
     if (status === "canceled") this.event("closed", runId, { reason: reason ?? "canceled" });
     if (status === "succeeded") {
@@ -761,6 +782,25 @@ export class Orchestrator extends EventEmitter {
         this.event("turn", runId, { verdict: gate?.output?.verdict ?? null, reply: "The workflow finished; its work is in its worktree." });
       }
     }
+  }
+
+  /**
+   * The workflow's `notify` entries for the way this run ended, as effects
+   * in the same transaction. Each finish of the run is its own round, so a
+   * retried run that finishes again says so again, but one finish is never
+   * posted twice. Inside a transaction.
+   */
+  queueNotifications(runId, status) {
+    const run = this.run(runId);
+    const notify = this.workflow(run.workflowId)?.definition?.notify ?? [];
+    if (!notify.length) return;
+    const round = this.sql(
+      "SELECT count(*) AS n FROM events WHERE task_id = ? AND kind IN ('run.succeeded', 'run.failed', 'run.canceled')",
+    ).get(runId).n;
+    notify.forEach((n, index) => {
+      if (!n.on.includes(status)) return;
+      this.enqueue("notify.send", { runId, index, status, round }, `notify.send:${runId}:${index}:${round}`, runId);
+    });
   }
 
   /** A fan-out is done when its children are: all of them, or any one with `require: any`. */
@@ -1239,7 +1279,7 @@ export class Orchestrator extends EventEmitter {
   mergeMessage(run, step) {
     if (step.spec.message) return this.render(run, step.spec.message);
     const wf = this.workflow(run.workflowId);
-    const task = firstLine(Object.values(run.inputs)[0] ?? "") || run.id;
+    const task = firstLine(Object.entries(run.inputs).find(([k]) => k !== SOURCE_KEY)?.[1] ?? "") || run.id;
     const gate = this.steps(run.id).filter((s) => s.kind === "gate" && s.output).at(-1);
     const subject = clip(`${wf?.name ?? "workflow"}: ${task}`, 72);
     const body = gate ? `\n\nChecked by Sochen Board: ${gate.output.command ?? "tests"} ${gate.output.verdict}, ${gate.output.reason}.` : "";
@@ -1306,7 +1346,9 @@ export class Orchestrator extends EventEmitter {
       workflow: wf?.name ?? null,
       version: wf?.version ?? null,
       repo: run.repo,
-      inputs: run.inputs,
+      inputs: Object.fromEntries(Object.entries(run.inputs).filter(([k]) => k !== SOURCE_KEY)),
+      source: json(run.inputs[SOURCE_KEY]),
+      notifications: this.notifications(run),
       status: run.status,
       reason: run.reason,
       worktree: run.worktree?.path ?? null,
@@ -1320,6 +1362,23 @@ export class Orchestrator extends EventEmitter {
       steps,
       waiting: steps.filter((s) => s.ask !== undefined).map((s) => ({ step: s.name, ask: s.ask, answer: s.answer })),
     };
+  }
+
+  /** What became of a run's notifications: where to, and sent, waiting, or why not. */
+  notifications(run) {
+    const notify = this.workflow(run.workflowId)?.definition?.notify ?? [];
+    if (!notify.length) return [];
+    return this.sql("SELECT * FROM outbox WHERE run_id = ? AND kind = 'notify.send' ORDER BY id").all(run.id).map((row) => {
+      const payload = json(row.payload, {});
+      const receipt = row.status === "done" ? this.receipt(row.idempotency_key)?.result ?? {} : {};
+      return {
+        to: notify[payload.index]?.to ?? null,
+        on: payload.status,
+        status: row.status === "done" ? (receipt.uncertain ? "uncertain" : "sent") : row.status === "failed" ? "failed" : "pending",
+        url: receipt.url ?? null,
+        error: row.last_error ?? null,
+      };
+    });
   }
 
   /** Runs with work under way (an agent, a test run, a merge), the ones worth keeping the machine awake for. */
@@ -1338,6 +1397,26 @@ export class Orchestrator extends EventEmitter {
 // orchestrator.
 
 const EFFECTS = {
+  "notify.send": {
+    async perform({ runId, index, status, round }, row) {
+      if (!this.notifier) throw new PermanentError("no integrations are set up to send this notification");
+      const run = this.get(runId);
+      const target = this.workflow(this.run(runId)?.workflowId)?.definition?.notify?.[index];
+      if (!run || !target) return { skipped: true };
+      // One key per notification per finish: the same post on every try.
+      const result = (await this.notifier({ key: `${runId}/notify/${index}/${round}`, target, status, run, retry: row.tries > 1 })) ?? {};
+      return { result, receipt: { url: result.url ?? null, already: Boolean(result.already), uncertain: Boolean(result.uncertain) } };
+    },
+    apply({ runId, index }, { result }) {
+      const target = this.workflow(this.run(runId)?.workflowId)?.definition?.notify?.[index];
+      this.event("run.notified", runId, { to: target?.to ?? null, url: result.url ?? null, ...(result.already ? { already: true } : {}), ...(result.uncertain ? { uncertain: true } : {}) });
+    },
+    fail({ runId, index }, err) {
+      const target = this.workflow(this.run(runId)?.workflowId)?.definition?.notify?.[index];
+      this.event("run.notify-failed", runId, { to: target?.to ?? null, error: String(err?.message ?? err).slice(0, 500) });
+    },
+  },
+
   "worktree.create": {
     async perform({ runId }) {
       const run = this.run(runId);

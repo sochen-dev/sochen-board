@@ -10,5 +10,5 @@
 export { ManualClock, systemClock } from "./clock.mjs";
 export { NUDGE_PROMPT, Orchestrator, PermanentError, RESUME_PROMPT, nextTimeOfDay } from "./orchestrator.mjs";
 export { FleetRunner } from "./runner.mjs";
-export { WORKFLOW_DIR, WorkflowError, digestOf, formatError, knownAgents, loadWorkflows, parseDuration, parseWorkflow } from "./schema.mjs";
+export { NOTIFY_FIELDS, NOTIFY_TARGETS, SOURCE_SERVICES, WORKFLOW_DIR, WorkflowError, digestOf, formatError, knownAgents, loadWorkflows, parseDuration, parseWorkflow } from "./schema.mjs";
 export { CHECKPOINT_PREFIX, checkpointRef, restoreCheckpoint, saveCheckpoint, treeOf } from "./git.mjs";

@@ -74,7 +74,7 @@ steps:
 `);
   assert.deepEqual(errors, [
     "w.yaml:1:7: name should be lowercase letters, digits and dashes, such as implement-and-review",
-    'w.yaml:2:1: a workflow has no "colour"; it takes "name", "description", "inputs", "budget", "defaults", "steps"',
+    'w.yaml:2:1: a workflow has no "colour"; it takes "name", "description", "inputs", "budget", "defaults", "steps", "notify"',
     'w.yaml:5:13: {{inputs.missing}} names input "missing", which "inputs" does not declare',
     'w.yaml:6:12: step "build" names agent "robot", which Sochen Board does not know; use one of "claude", "codex", "goose"',
     'w.yaml:7:17: step "build"\'s permission should be one of "read-only", "ask", "edits"',

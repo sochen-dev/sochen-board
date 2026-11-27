@@ -24,6 +24,14 @@ const INPUT = /^[a-z][a-z0-9_]{0,39}$/;
 const TIME_OF_DAY = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const PERMISSIONS = ["read-only", "ask", "edits"];
 export const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+/** Services an input can be filled from: an issue, an error, a ticket. */
+export const SOURCE_SERVICES = ["github", "linear", "sentry", "hubspot"];
+/** Where a finished run can be told about; "source" is the item the run started from. */
+export const NOTIFY_TARGETS = ["slack", "github", "linear", "hubspot", "source"];
+/** What a notification may say; the person's own ticks in the app narrow it further. */
+export const NOTIFY_FIELDS = ["workflow", "status", "repo", "reason", "duration", "source", "branch", "tests", "task", "reply"];
+const RUN_ENDS = ["succeeded", "failed", "canceled"];
+const MAX_NOTIFY = 10;
 
 /** The key that makes a step what it is; exactly one per step. */
 const KIND_KEYS = { prompt: "agent", gate: "gate", person: "person", fanout: "fanout", join: "join", merge: "merge", wait: "wait" };
@@ -177,7 +185,7 @@ export function parseWorkflow(source, { file = null, agents = knownAgents() } = 
 
   const root = entries(doc.contents, "a workflow");
   if (!root) return { workflow: null, errors };
-  onlyKeys(root, ["name", "description", "inputs", "budget", "defaults", "steps"], "a workflow");
+  onlyKeys(root, ["name", "description", "inputs", "budget", "defaults", "steps", "notify"], "a workflow");
 
   const nameEntry = root.get("name");
   let name = null;
@@ -199,7 +207,7 @@ export function parseWorkflow(source, { file = null, agents = knownAgents() } = 
       if (!isEmpty(entry)) {
         const fields = entries(entry.node, `input "${key}"`);
         if (fields) {
-          onlyKeys(fields, ["description", "required", "default"], `input "${key}"`);
+          onlyKeys(fields, ["description", "required", "default", "from"], `input "${key}"`);
           input.description = text(fields.get("description"), "description");
           if (fields.has("required")) {
             const value = isScalar(fields.get("required").node) ? fields.get("required").node.value : null;
@@ -209,6 +217,12 @@ export function parseWorkflow(source, { file = null, agents = knownAgents() } = 
           if (fields.has("default")) {
             input.default = text(fields.get("default"), "default");
             input.required = false;
+          }
+          if (fields.has("from")) {
+            const from = words(fields.get("from"), `input "${key}"'s from`);
+            for (const f of from) if (!SOURCE_SERVICES.includes(f.value)) error(f.node, `input "${key}" can be filled from ${quoteList(SOURCE_SERVICES)}, not "${f.value}"`);
+            // Only when given, so existing definitions keep their digest.
+            if (from.length) input.from = [...new Set(from.map((f) => f.value))];
           }
         }
       }
@@ -238,6 +252,57 @@ export function parseWorkflow(source, { file = null, agents = knownAgents() } = 
       if (map.has("agent")) defaults.agent = text(map.get("agent"), "the default agent", { required: true }) ?? defaults.agent;
       defaults.permission = oneOf(map.get("permission"), PERMISSIONS, "the default permission", defaults.permission);
       if (map.has("silence")) defaults.silenceMs = duration(map.get("silence"), "the default silence");
+    }
+  }
+
+  // ── Notifications ──────────────────────────────────────────────────
+
+  let notify = null;
+  if (root.has("notify") && !isEmpty(root.get("notify"))) {
+    const entry = root.get("notify");
+    if (!isSeq(entry.node)) error(where(entry), 'notify should be a list, each item starting with "- to:"');
+    else if (entry.node.items.length > MAX_NOTIFY) error(where(entry), `a workflow has at most ${MAX_NOTIFY} notifications`);
+    else {
+      notify = [];
+      for (const item of entry.node.items) {
+        const map = entries(item, "a notification");
+        if (!map) continue;
+        onlyKeys(map, ["to", "on", "issue", "state", "fields", "note"], "a notification");
+        if (!map.has("to")) {
+          error(item, `a notification needs "to": one of ${quoteList(NOTIFY_TARGETS)}`);
+          continue;
+        }
+        const to = oneOf(map.get("to"), NOTIFY_TARGETS, "a notification's to", null);
+        if (!to) continue;
+        const n = { to, on: ["succeeded", "failed"] };
+        if (map.has("on")) {
+          const on = words(map.get("on"), "a notification's on");
+          for (const w of on) if (!RUN_ENDS.includes(w.value)) error(w.node, `"${w.value}" is not how a run ends; use ${quoteList(RUN_ENDS)}`);
+          if (on.length) n.on = [...new Set(on.map((w) => w.value))];
+        }
+        const needsIssue = ["github", "linear", "hubspot"].includes(to);
+        if (map.has("issue")) {
+          if (!needsIssue) error(map.get("issue").key, `a notification to ${to} takes no "issue"`);
+          n.issue = text(map.get("issue"), "a notification's issue", { required: true });
+          const shape = { github: /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+$/, linear: /^[A-Za-z][A-Za-z0-9_]{0,9}-\d+$/, hubspot: /^(ticket|deal)\/\d+$/ }[to];
+          const example = { github: "owner/repo#12", linear: "ENG-123", hubspot: "ticket/123" }[to];
+          if (n.issue && shape && !shape.test(n.issue)) error(where(map.get("issue")), `a ${to} issue looks like ${example}`);
+        } else if (needsIssue) error(map.get("to").key, `a notification to ${to} needs "issue", such as ${{ github: "owner/repo#12", linear: "ENG-123", hubspot: "ticket/123" }[to]}`);
+        if (map.has("state")) {
+          if (to !== "linear" && to !== "source") error(map.get("state").key, 'only a notification to linear (or to a Linear source) takes "state"');
+          n.state = text(map.get("state"), "a notification's state", { required: true });
+        }
+        if (map.has("fields")) {
+          const fields = words(map.get("fields"), "a notification's fields");
+          for (const f of fields) if (!NOTIFY_FIELDS.includes(f.value)) error(f.node, `"${f.value}" is not a field a notification can carry; use ${quoteList(NOTIFY_FIELDS)}`);
+          n.fields = [...new Set(fields.map((f) => f.value))];
+        }
+        if (map.has("note")) n.note = text(map.get("note"), "a notification's note", { required: true });
+        if (to === "source" && !Object.values(inputs).some((i) => i.from)) {
+          error(map.get("to").node, 'a notification to "source" needs an input with "from", so the run has an issue to answer');
+        }
+        notify.push(n);
+      }
     }
   }
 
@@ -470,7 +535,7 @@ export function parseWorkflow(source, { file = null, agents = knownAgents() } = 
   errors.sort((a, b) => a.line - b.line || a.col - b.col);
   if (errors.length) return { workflow: null, errors };
   return {
-    workflow: { name, description, inputs, budget, steps },
+    workflow: { name, description, inputs, budget, steps, ...(notify?.length ? { notify } : {}) },
     errors,
   };
 }

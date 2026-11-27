@@ -36,6 +36,8 @@ jobs:
         run: pnpm --filter orchestrator test
       - name: Context tests
         run: pnpm --filter context test
+      - name: Sync relay tests
+        run: pnpm --filter sync test
       - name: Desktop tests
         run: pnpm --filter desktop test
       - name: Renderer typecheck

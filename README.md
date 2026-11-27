@@ -47,6 +47,11 @@ It lives in your tray.
   starts. It checkpoints every agent turn, nudges an agent that goes
   quiet, and does not redo a finished step. See
   [packages/orchestrator](packages/orchestrator/README.md).
+- **Teams (optional).** See teammates' tasks next to yours, get warned
+  when two live tasks touch the same files, and ask a teammate (or another
+  agent here) for a review. Updates go through a small relay you run
+  yourself, encrypted on your computer; each person's agents run only on
+  their own computer and plan. See Teams below.
 - **Context help for long sessions (optional).** If you have the local
   compaction server installed (`pagefault-server` or `pagefault` on
   `PATH`, or a path in Settings), see Context help below.
@@ -86,6 +91,29 @@ Board never downloads it; without it, nothing changes.
   runs as a plain service), or watch a parent process id given as
   `PAGEFAULT_PARENT_PID` and exit when it is gone. For the version in
   Settings it would need to answer `--version` (it does not yet).
+
+## Teams
+
+Make a team on the Team page with a relay's address, invite people with a
+one-time code, and choose in Settings which repos teammates see (each is
+off until you turn it on; the preview shows exactly what is sent).
+
+- **What is shared:** for each task in a shared repo, its title, agent,
+  status, your name, the files it touched, the test gate's result and its
+  branch. Never prompts, replies, transcripts or code, unless you send one
+  diff for a review or one prompt for a teammate to run.
+- **The conflict radar** marks two live tasks, yours or a teammate's, that
+  touched the same files, on both rows and in the workspace.
+- **Reviews and runs** you ask of a teammate land in their Needs you and
+  run on their computer, with their own agent and plan, only after they
+  accept. What comes back is what they choose to send.
+- **The relay** (`apps/sync`) stores and forwards ciphertext only. Run it
+  anywhere your team can reach: `node apps/sync/src/main.mjs`, or its
+  Dockerfile. See [apps/sync](apps/sync/README.md).
+
+[docs/teams.md](docs/teams.md) has the details and the threat model: the
+relay sees the team id, members' public keys, message sizes and timing;
+it never sees a team key, a name, a task or a file.
 
 ## Install from source
 
@@ -144,6 +172,9 @@ no account to sign in to.
 
 - The app itself makes no outbound network connections. The agents you
   launch talk to their own services, exactly as they do in your terminal.
+  The one exception is a team, if you make or join one: then the app talks
+  to the relay whose address you gave, and sends it only encrypted
+  updates (see Teams).
   Picking an agent that runs through `npx` (such as the Claude Code and
   Codex ACP adapters) downloads that adapter from npm.
 - It listens only on `127.0.0.1`: a permission relay on a random port that
@@ -179,6 +210,7 @@ no account to sign in to.
   server you install yourself on `127.0.0.1`, and falls back to the
   agent's own compaction whenever it is missing or fails.
 - `apps/desktop`: the Electron tray app and its React pages.
+- `apps/sync`: the team relay, for teams to run themselves.
 
 See [AGENTS.md](AGENTS.md) for how to work on it.
 

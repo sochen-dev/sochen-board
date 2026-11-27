@@ -47,6 +47,11 @@ It lives in your tray.
   starts. It checkpoints every agent turn, nudges an agent that goes
   quiet, and does not redo a finished step. See
   [packages/orchestrator](packages/orchestrator/README.md).
+- **Your issues in, word back out (optional).** Connect GitHub, Linear,
+  Sentry, PostHog, HubSpot or Slack in Integrations. Start a task from an
+  issue, an error (with its stack) or a ticket; let a workflow comment on
+  the issue it fixed or post to Slack when it ends; get a Slack line when
+  something needs you. See Integrations below.
 - **Context help for long sessions (optional).** If you have the local
   compaction server installed (`pagefault-server` or `pagefault` on
   `PATH`, or a path in Settings), see Context help below.
@@ -86,6 +91,34 @@ Board never downloads it; without it, nothing changes.
   runs as a plain service), or watch a parent process id given as
   `PAGEFAULT_PARENT_PID` and exit when it is gone. For the version in
   Settings it would need to answer `--version` (it does not yet).
+
+## Integrations
+
+Integrations (under Agents and settings) connects the services you use,
+each with a token you make there. The app talks to each one directly from
+your computer; there is no server of ours in between.
+
+- **Tokens** are encrypted with your system's keyring (DPAPI on Windows,
+  GNOME Keyring or KWallet on Linux) in one file in the app's data folder,
+  and used only by the app's main process. They are never written to
+  settings or the local store, never shown to a window again after you
+  paste them, and never logged. Where Linux has no keyring running,
+  nothing is saved until you start one.
+- **Hosts.** Each connection reaches only its own hosts, over https,
+  without following redirects. Sentry and PostHog can point at your own
+  server; changing that removes the token, so it is never sent somewhere
+  it was not checked against.
+- **What it sends** is on each card. Posts carry only the fields you
+  tick; your prompts, agents' replies and test commands are off until you
+  tick them, and a workflow file can ask for fewer fields, never more.
+- **Never twice.** Every post has a key. If the app stops mid-post, it
+  asks the service before trying again; a Slack webhook cannot be asked,
+  so such a post is skipped and shown as maybe sent.
+
+Workflows can be started from an issue (`from:` on an input) and post
+when they end (`notify:`); see [packages/orchestrator](packages/orchestrator/README.md).
+The connectors and the endpoints they use are in
+[packages/integrations](packages/integrations/README.md).
 
 ## Install from source
 
@@ -142,8 +175,10 @@ off **Use my Claude Code settings** to start it with only the repo's.
 Sochen Board collects no telemetry, no analytics and no usage IDs, and has
 no account to sign in to.
 
-- The app itself makes no outbound network connections. The agents you
-  launch talk to their own services, exactly as they do in your terminal.
+- The app itself makes no outbound network connections, except to the
+  services you connect in Integrations, from its main process, with your
+  token, when you use them. The agents you launch talk to their own
+  services, exactly as they do in your terminal.
   Picking an agent that runs through `npx` (such as the Claude Code and
   Codex ACP adapters) downloads that adapter from npm.
 - It listens only on `127.0.0.1`: a permission relay on a random port that
@@ -164,7 +199,8 @@ no account to sign in to.
   sessions it ran under `~/.sochen/acp`, and task worktrees under your
   local data folder. Workflow runs also keep a checkpoint of each agent
   turn in your repo, as hidden refs under `refs/sochen/checkpoints/`
-  that no branch or log shows.
+  that no branch or log shows. Integration tokens are in
+  `integrations.secrets.json` in the app's data folder, encrypted.
 
 ## Repository layout
 
@@ -175,6 +211,8 @@ no account to sign in to.
   from it.
 - `packages/orchestrator`: durable workflow runs on the store, with
   their YAML schema.
+- `packages/integrations`: connectors for GitHub, Linear, Sentry,
+  PostHog, HubSpot and Slack, and posts that are never sent twice.
 - `packages/context`: optional context help. Runs a local compaction
   server you install yourself on `127.0.0.1`, and falls back to the
   agent's own compaction whenever it is missing or fails.

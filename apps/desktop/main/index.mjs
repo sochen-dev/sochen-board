@@ -10,17 +10,19 @@
  * local store and journal (@sochen/store), workflow runs
  * (@sochen/orchestrator, whose agent steps are sessions in the same
  * fleet), the permission relay Claude Code asks through (relay.mjs),
- * notifications (notify.mjs), passkey checks (passkey.mjs) and the tray
+ * notifications (notify.mjs), passkey checks (passkey.mjs), connected
+ * services and their tokens (integrations.mjs, secrets.mjs) and the tray
  * icon. The pages render what it sends and ask it to act over IPC; all
  * logic stays here.
  *
  * The pages are served to the app's own windows from 127.0.0.1 with a
  * per-run token (serve.mjs), because WebAuthn needs a localhost origin.
  * The windows' session refuses every request that is not to the app's
- * own pages or a task's own local dev server, so the app makes no
- * outbound connection of its own.
+ * own pages or a task's own local dev server. The only outbound
+ * connections the app makes are this process's own, to services the
+ * person connected in Integrations, with their token.
  */
-import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, screen, session as electronSession, shell } from "electron";
+import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell } from "electron";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -43,12 +45,14 @@ import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
 import { createContextHelp } from "./context-help.mjs";
+import { createIntegrations } from "./integrations.mjs";
 import { leftOff } from "./left-off.mjs";
 import { leadsToMerge, needsQueue } from "./needs.mjs";
 import { createNotifier } from "./notify.mjs";
 import { NotificationGate } from "./notify-policy.mjs";
 import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
+import { SecretBox } from "./secrets.mjs";
 import { TOKEN_HEADER, servePages } from "./serve.mjs";
 import { Settings } from "./settings.mjs";
 import { buildTimeline } from "./timeline.mjs";
@@ -96,6 +100,7 @@ let away = null; // the digest shown after a while away, until dismissed
 let hookServer = null;
 let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
+let integrations = null; // connected services; their tokens never leave this process
 let tray = null;
 let panel = null;
 let pill = null;
@@ -176,8 +181,8 @@ function snapshot() {
     sessions,
     agents,
     editors,
-    // The hook token stays in this process.
-    settings: { ...settings.get(), hookToken: undefined },
+    // The hook token stays in this process; integrations are asked for on their own.
+    settings: { ...settings.get(), hookToken: undefined, integrations: undefined },
     hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
     context: contextHelp?.status() ?? null,
     today: digest(today(journal.events)),
@@ -202,6 +207,8 @@ function pushState() {
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     const state = snapshot();
+    // Slack, when the person turned it on: what needs them, and runs that ended.
+    integrations?.watch({ needs: state.needs, runs: state.runs });
     for (const win of [panel, full, pill]) {
       if (win && !win.isDestroyed()) win.webContents.send("state", state);
     }
@@ -826,9 +833,17 @@ function applySettings() {
 
 const PERMISSIONS = new Set(["read-only", "ask", "edits"]);
 
+/** Where a task or run came from, as the page sends it: plain short text only. */
+function sourceOf(source) {
+  if (!source || typeof source !== "object") return null;
+  const text = (v, max) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+  const out = { service: text(source.service, 40), ref: text(source.ref, 200), url: text(source.url, 2_000), title: text(source.title, 300) };
+  return out.service && out.ref ? out : null;
+}
+
 function registerIpc() {
   ipcMain.handle("state:get", (event) => (String(event.senderFrame?.url ?? "").startsWith(pageOrigin()) ? snapshot() : null));
-  handle("task:start", async ({ agent, cwd, prompt, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [] }) => {
+  handle("task:start", async ({ agent, cwd, prompt, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
     if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
     let text = String(prompt ?? "").trim();
     if (!text) throw new Error("say what the agent should do");
@@ -847,7 +862,7 @@ function registerIpc() {
       model: model || null,
       permission: permission ?? settings.get().defaultPermission?.[agent] ?? "ask",
     });
-    journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: text });
+    journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: text, ...(sourceOf(source) ? { source: sourceOf(source) } : {}) });
     return { session: started };
   });
   handle("task:answer", (id, optionId, text) => {
@@ -927,10 +942,23 @@ function registerIpc() {
       errors: errors.map(formatError),
     };
   });
-  handle("run:start", ({ repo, workflow, inputs = {} } = {}) => {
+  handle("run:start", ({ repo, workflow, inputs = {}, source = null } = {}) => {
     if (!orchestrator) throw new Error("workflows need the local store, which could not open");
-    return { runId: orchestrator.startRun({ repo, workflow, inputs }) };
+    return { runId: orchestrator.startRun({ repo, workflow, inputs, source: sourceOf(source) }) };
   });
+  // Integrations: tokens come in once, on connect, and never go back out.
+  const needIntegrations = () => {
+    if (!integrations) throw new Error("integrations are not available");
+    return integrations;
+  };
+  handle("integrations:list", () => ({ integrations: needIntegrations().list(), keyring: needIntegrations().keyring(), fields: needIntegrations().fields }));
+  handle("integrations:connect", async (id, { token, values } = {}) => ({ integration: await needIntegrations().connect(String(id), { token, values }) }));
+  handle("integrations:test", async (id) => ({ integration: await needIntegrations().test(String(id)) }));
+  handle("integrations:disconnect", async (id) => ({ integration: await needIntegrations().disconnect(String(id)) }));
+  handle("integrations:configure", async (id, patch) => ({ integration: await needIntegrations().configure(String(id), patch ?? {}) }));
+  handle("integrations:sendTest", (id) => needIntegrations().sendTest(String(id)));
+  handle("integrations:browse", async (id, source, params) => ({ items: await needIntegrations().browse(String(id), String(source), params ?? {}) }));
+  handle("integrations:item", (id, source, ref) => needIntegrations().item(String(id), String(source), String(ref)));
   handle("run:answer", (runId, step, approve, text, proof) => answerRun(runId, step, approve, text, proof));
   handle("run:cancel", (runId) => orchestrator?.cancel(runId));
   handle("run:retry", (runId) => orchestrator?.retry(runId));
@@ -953,7 +981,8 @@ function registerIpc() {
   });
   handle("settings:set", async (input = {}) => {
     // Hooks are switched only through hooks:enable / hooks:disable, after the person has seen the plan.
-    const { hookToken, hookPort, terminalSessions, ...patch } = input;
+    // Integrations change only through their own calls, which guard their tokens.
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, ...patch } = input;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
     const contextPath = settings.get().contextServerPath;
     await settings.set(patch);
@@ -1073,6 +1102,8 @@ function startOrchestrator() {
   orchestrator = new Orchestrator({
     store,
     runner: workflowRunner,
+    // A workflow's `notify` posts, through the services the person connected.
+    notifier: integrations?.notifier() ?? null,
     canStart: () => !(onBattery && settings.get().pauseRunsOnBattery),
     log,
   });
@@ -1153,6 +1184,16 @@ if (!app.requestSingleInstanceLock()) {
       wasNotified: (key) => store.wasNotified(key),
       record: (key) => store.appendEvent({ kind: "notified", payload: { key } }),
       getSettings: () => settings.get(),
+    });
+
+    // Connected services. Their tokens are encrypted with the system's keyring.
+    const secrets = await new SecretBox({ file: join(app.getPath("userData"), "integrations.secrets.json"), safeStorage }).load();
+    integrations = createIntegrations({
+      secrets,
+      getConfig: () => settings.get().integrations ?? {},
+      setConfig: (next) => settings.set({ integrations: next }),
+      store: typeof store.transaction === "function" ? store : null,
+      log,
     });
 
     fleet = new Fleet({ log, defaults: { verify: true } });

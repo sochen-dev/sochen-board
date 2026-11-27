@@ -94,12 +94,22 @@ export type StepKind = "agent" | "gate" | "person" | "fanout" | "join" | "merge"
 export type StepStatus = "pending" | "running" | "waiting" | "succeeded" | "failed" | "canceled";
 
 /** One workflow run, as the orchestrator describes it. */
+/** Where a task or run came from: an issue, an error, a ticket. */
+export interface SourceRef {
+  service: string;
+  ref: string;
+  url: string | null;
+  title: string | null;
+}
+
 export interface Run {
   id: string;
   workflow: string | null;
   version: number | null;
   repo: string;
   inputs: Record<string, string>;
+  source?: SourceRef | null;
+  notifications?: { to: string | null; on: string; status: "pending" | "sent" | "uncertain" | "failed"; url: string | null; error: string | null }[];
   status: "queued" | "running" | "succeeded" | "failed" | "canceled";
   reason: string | null;
   worktree: string | null;
@@ -142,7 +152,49 @@ export interface WorkflowInfo {
   name: string;
   version: number;
   description: string | null;
-  inputs: Record<string, { description: string | null; required: boolean; default: string | null }>;
+  inputs: Record<string, { description: string | null; required: boolean; default: string | null; from?: string[] }>;
+}
+
+/** A field a post may carry, and whether it is ticked unless the person says otherwise. */
+export interface PostField {
+  key: string;
+  label: string;
+  default: boolean;
+  sensitive?: boolean;
+}
+
+/** One service, as the main process shows it: never its token. */
+export interface Integration {
+  id: "github" | "linear" | "sentry" | "posthog" | "hubspot" | "slack";
+  label: string;
+  docs: string;
+  secret: { label: string; hint: string };
+  fields: { key: string; label: string; placeholder?: string; options?: [string, string][] }[];
+  hosts: string[];
+  sends: string[];
+  sources: Record<string, { label: string; params: string[] }>;
+  signals: Record<string, { label: string; params: string[] }>;
+  actions: Record<string, { label: string; params: string[]; dedupe?: string }>;
+  connected: boolean;
+  values: Record<string, string>;
+  account: string | null;
+  scopes: string[] | null;
+  detail: string | null;
+  checkedAt: string | null;
+  error: string | null;
+  /** The run fields ticked for posts to this service. */
+  ticked: string[];
+  needFields: string[];
+  notifyNeeds: boolean;
+  notifyRuns: boolean;
+}
+
+/** Something a connected service has that can become a task. */
+export interface SourceItem {
+  ref: string;
+  title: string;
+  url: string | null;
+  meta: string[];
 }
 
 export interface Settings {
@@ -390,13 +442,13 @@ export type Proof =
   | { kind: "typed"; challenge: string; text: string };
 
 export type Go = { route?: Route; taskId?: string; runId?: string };
-export type Route = "timeline" | "needs" | "threads" | "task" | "workflows" | "repos" | "accounts" | "settings" | "new";
+export type Route = "timeline" | "needs" | "threads" | "task" | "workflows" | "repos" | "accounts" | "integrations" | "settings" | "new";
 
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
 
 export interface Bridge {
   state(): Promise<AppState>;
-  start(spec: { agent: string; cwd: string; prompt: string; queue?: string[]; worktree?: boolean; branch?: string | null; model?: string | null; permission?: Permission; attachments?: string[] }): Result<{ session: Session }>;
+  start(spec: { agent: string; cwd: string; prompt: string; queue?: string[]; worktree?: boolean; branch?: string | null; model?: string | null; permission?: Permission; attachments?: string[]; source?: SourceRef | null }): Result<{ session: Session }>;
   answer(id: string, optionId: string, text?: string): Result;
   prompt(id: string, text: string): Result<{ sent?: boolean; queued?: boolean }>;
   comment(id: string, comment: { path: string; line: number | null; text: string; code?: string }): Result<{ sent?: boolean; queued?: boolean }>;
@@ -426,7 +478,7 @@ export interface Bridge {
   uiSet(id: string, patch: Partial<Record<keyof TaskUi, unknown>>): Result<{ state: TaskUi }>;
   uiLast(current: string | null): Result<{ taskId: string | null }>;
   workflows(repo: string): Result<{ workflows: WorkflowInfo[]; errors: string[] }>;
-  startRun(spec: { repo: string; workflow: number; inputs: Record<string, string> }): Result<{ runId: string }>;
+  startRun(spec: { repo: string; workflow: number; inputs: Record<string, string>; source?: SourceRef | null }): Result<{ runId: string }>;
   answerRun(runId: string, step: string, approve: boolean, text?: string, proof?: Proof): Result;
   cancelRun(runId: string): Result;
   retryRun(runId: string): Result;
@@ -442,6 +494,14 @@ export interface Bridge {
   hooksPlan(): Result<{ plan: { file: string; adds: unknown } }>;
   hooksEnable(): Result;
   hooksDisable(): Result;
+  integrations(): Result<{ integrations: Integration[]; keyring: { ok: boolean; reason: string | null }; fields: { run: PostField[]; need: PostField[] } }>;
+  connectIntegration(id: string, input: { token: string; values: Record<string, string> }): Result<{ integration: Integration }>;
+  testIntegration(id: string): Result<{ integration: Integration }>;
+  disconnectIntegration(id: string): Result<{ integration: Integration }>;
+  configureIntegration(id: string, patch: { values?: Record<string, string>; fields?: string[]; needFields?: string[]; notifyNeeds?: boolean; notifyRuns?: boolean }): Result<{ integration: Integration }>;
+  sendTestPost(id: string): Result;
+  browseSource(id: string, source: string, params?: Record<string, string>): Result<{ items: SourceItem[] }>;
+  sourceItem(id: string, source: string, ref: string): Result<{ prompt: string; source: SourceRef; label: string }>;
   dismissDigest(): Result;
   clearDigest(): Result;
   panelHeight(height: number): void;

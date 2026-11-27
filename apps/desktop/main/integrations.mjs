@@ -1,0 +1,244 @@
+/**
+ * Integrations in the app: connect, test and disconnect each service, read
+ * issues and errors into new tasks, and post to Slack, GitHub, Linear or
+ * HubSpot when the person (or a workflow they started) says to.
+ *
+ * Tokens stay here, in the main process (secrets.mjs). The windows see
+ * which account a token belongs to and its scopes, never the token. What
+ * a connection may reach and send is fixed by its connector
+ * (@sochen/integrations): its hosts, its posts, and only the fields the
+ * person ticked. Settings keep the rest, none of it secret.
+ *
+ * Posts go through Deliveries, on the local store, so none is sent twice.
+ */
+import {
+  CONNECTORS, Deliveries, NEED_FIELDS, RUN_FIELDS, connect, createRunNotifier, defaultFields, describe, needMessage, promptFor, redact, runMessage,
+} from "@sochen/integrations";
+
+/** Settings that decide where a token goes: changing one removes the token. */
+const WHERE = { sentry: ["host"], posthog: ["host"], slack: ["mode"] };
+
+const clean = (value) => String(value ?? "").trim();
+
+/**
+ * @param {object} o
+ * @param {import("./secrets.mjs").SecretBox} o.secrets
+ * @param {() => Record<string, any>} o.getConfig  settings.integrations
+ * @param {(next: Record<string, any>) => Promise<unknown>} o.setConfig
+ * @param {{ sql(text: string): any } | null} o.store  the local store, for Deliveries
+ * @param {(line: string) => void} [o.log]
+ * @param {typeof fetch} [o.fetch]
+ * @param {Record<string, string>} [o.bases] other addresses per service, for tests
+ * @param {() => number} [o.now]
+ */
+export function createIntegrations({ secrets, getConfig, setConfig, store, log = () => {}, fetch, bases = {}, now = Date.now }) {
+  const deliveries = store ? new Deliveries({ store, now }) : null;
+  const handled = new Set(); // Slack posts for needs and runs, already sent or in flight
+  const cfg = (id) => getConfig()?.[id] ?? {};
+  const known = (id) => {
+    if (!CONNECTORS[id]) throw new Error(`there is no integration "${id}"`);
+    return CONNECTORS[id];
+  };
+
+  async function save(id, patch) {
+    const all = { ...(getConfig() ?? {}) };
+    all[id] = { ...(all[id] ?? {}), ...patch };
+    await setConfig(all);
+    return all[id];
+  }
+
+  function open(id, token = secrets.get(id)) {
+    if (!token) return null;
+    return connect(id, { config: cfg(id).values ?? {}, token, fetch, base: bases[id] ?? null, log: (line) => log(redact(line, [token])) });
+  }
+
+  /** What a window may know about one integration. Never the token. */
+  function view(id) {
+    const c = cfg(id);
+    const values = c.values ?? {};
+    return {
+      ...describe(id, values),
+      connected: secrets.has(id),
+      values,
+      account: c.account ?? null,
+      scopes: c.scopes ?? null,
+      detail: c.detail ?? null,
+      checkedAt: c.checkedAt ?? null,
+      error: c.error ?? null,
+      ticked: c.fields ?? defaultFields(RUN_FIELDS),
+      needFields: c.needFields ?? defaultFields(NEED_FIELDS),
+      notifyNeeds: Boolean(c.notifyNeeds),
+      notifyRuns: Boolean(c.notifyRuns),
+    };
+  }
+
+  async function check(id, token) {
+    const connector = open(id, token);
+    try {
+      const who = await connector.test();
+      return { account: who.account, scopes: who.scopes, detail: who.detail, checkedAt: new Date(now()).toISOString(), error: null };
+    } catch (err) {
+      throw new Error(redact(err.message, [token]));
+    }
+  }
+
+  /** Slack, for the app's own posts: connected and turned on for this kind. */
+  function slackFor(kind) {
+    const c = cfg("slack");
+    if (!deliveries || !secrets.has("slack") || !c[kind]) return null;
+    return { connector: open("slack"), since: c.notifySince ?? null, config: c };
+  }
+
+  async function post(key, text) {
+    const slack = open("slack");
+    const act = slack.actions.post;
+    return deliveries.deliver({ key, dedupe: act.dedupe, send: (o) => act.run({ text }, { key, ...o }) });
+  }
+
+  return {
+    keyring: () => secrets.available(),
+    fields: { run: RUN_FIELDS, need: NEED_FIELDS },
+
+    list() {
+      return Object.keys(CONNECTORS).map(view);
+    },
+
+    /** Check a token, and keep it only if the service accepts it. */
+    async connect(id, { token, values = {} } = {}) {
+      const spec = known(id);
+      const secret = clean(token);
+      if (!secret) throw new Error(`paste the ${spec.secret.label.toLowerCase()}`);
+      const { ok, reason } = secrets.available();
+      if (!ok) throw new Error(reason);
+      const kept = Object.fromEntries(spec.fields.map((f) => [f.key, clean(values[f.key] ?? cfg(id).values?.[f.key])]).filter(([, v]) => v));
+      await save(id, { values: kept });
+      const status = await check(id, secret);
+      await secrets.set(id, secret);
+      await save(id, status);
+      return view(id);
+    },
+
+    async test(id) {
+      known(id);
+      const token = secrets.get(id);
+      if (!token) throw new Error("not connected");
+      try {
+        await save(id, await check(id, token));
+      } catch (err) {
+        await save(id, { error: err.message, checkedAt: new Date(now()).toISOString() });
+        throw err;
+      }
+      return view(id);
+    },
+
+    async disconnect(id) {
+      known(id);
+      await secrets.delete(id);
+      await save(id, { account: null, scopes: null, detail: null, checkedAt: null, error: null, notifyNeeds: false, notifyRuns: false });
+      return view(id);
+    },
+
+    /** Change settings: the connector's own fields, the ticked fields, Slack's switches. */
+    async configure(id, patch = {}) {
+      const spec = known(id);
+      const c = cfg(id);
+      const next = {};
+      if (patch.values) {
+        const values = { ...(c.values ?? {}) };
+        for (const f of spec.fields) if (f.key in patch.values) values[f.key] = clean(patch.values[f.key]);
+        // A token is for the host it was checked against: a new host needs it again.
+        const moved = (WHERE[id] ?? []).some((k) => clean(values[k]) !== clean(c.values?.[k]));
+        if (moved && secrets.has(id)) {
+          await secrets.delete(id);
+          Object.assign(next, { account: null, scopes: null, checkedAt: null, error: "Where it connects changed, so the token was removed. Connect again." });
+        }
+        next.values = Object.fromEntries(Object.entries(values).filter(([, v]) => v));
+      }
+      const pick = (list, ticked) => (Array.isArray(ticked) ? ticked.filter((k) => list.some((f) => f.key === k)) : undefined);
+      if ("fields" in patch) next.fields = pick(RUN_FIELDS, patch.fields);
+      if (id === "slack") {
+        if ("needFields" in patch) next.needFields = pick(NEED_FIELDS, patch.needFields);
+        for (const k of ["notifyNeeds", "notifyRuns"]) {
+          if (k in patch) {
+            next[k] = Boolean(patch[k]);
+            // Only what happens from now on: turning it on never posts the backlog.
+            if (next[k] && !c[k]) next.notifySince = new Date(now()).toISOString();
+          }
+        }
+      }
+      await save(id, next);
+      return view(id);
+    },
+
+    /** Items that can become tasks. */
+    async browse(id, source, params = {}) {
+      known(id);
+      const connector = open(id);
+      if (!connector) throw new Error("not connected");
+      const src = connector.sources[source];
+      if (!src) throw new Error(`${CONNECTORS[id].label} has no "${source}"`);
+      const defaults = cfg(id).values ?? {};
+      const merged = Object.fromEntries(src.params.map((p) => [p, clean(params[p]) || defaults[p] || null]));
+      return src.list({ ...merged, limit: 50 });
+    },
+
+    /** One item in full, and the prompt a task starts with. */
+    async item(id, source, ref) {
+      known(id);
+      const connector = open(id);
+      if (!connector) throw new Error("not connected");
+      const src = connector.sources[source];
+      if (!src) throw new Error(`${CONNECTORS[id].label} has no "${source}"`);
+      const item = await src.get(ref);
+      return {
+        prompt: promptFor(item),
+        source: { service: id, ref: item.ref, url: item.url, title: item.title },
+        label: `${item.service} ${item.ref}`,
+      };
+    },
+
+    /** One line to Slack, so the person sees where posts land. */
+    async sendTest(id) {
+      if (id !== "slack") throw new Error("only Slack has a test post");
+      if (!secrets.has("slack")) throw new Error("not connected");
+      await post(`slack:test:${now()}`, "Sochen Board is connected. Posts about tasks and runs you turn on will appear here.");
+    },
+
+    /** The orchestrator's notifier for workflow `notify` entries. */
+    notifier() {
+      if (!deliveries) return null;
+      return createRunNotifier({ deliveries, open: (svc) => (CONNECTORS[svc] ? open(svc) : null), ticked: (svc) => cfg(svc).fields ?? null });
+    },
+
+    /**
+     * Post Needs-you items and finished runs to Slack, when turned on. Only
+     * what happened after it was turned on; each once.
+     */
+    watch({ needs = [], runs = [] } = {}) {
+      const tasks = [];
+      const needsTo = slackFor("notifyNeeds");
+      if (needsTo) {
+        for (const n of needs) {
+          const at = n.since ?? null;
+          if (!at || (needsTo.since && at < needsTo.since)) continue;
+          const key = `slack:need:${n.key}:${at}`;
+          if (handled.has(key)) continue;
+          handled.add(key);
+          tasks.push(post(key, needMessage(n, { fields: needsTo.config.needFields ?? null })).catch((err) => log(`slack: ${redact(err.message)}`)));
+        }
+      }
+      const runsTo = slackFor("notifyRuns");
+      if (runsTo) {
+        for (const r of runs) {
+          if (!r.finishedAt || !["succeeded", "failed", "canceled"].includes(r.status)) continue;
+          if (runsTo.since && r.finishedAt < runsTo.since) continue;
+          const key = `slack:run:${r.id}:${r.finishedAt}`;
+          if (handled.has(key)) continue;
+          handled.add(key);
+          tasks.push(post(key, runMessage(r, { fields: runsTo.config.fields ?? null })).catch((err) => log(`slack: ${redact(err.message)}`)));
+        }
+      }
+      return Promise.all(tasks);
+    },
+  };
+}

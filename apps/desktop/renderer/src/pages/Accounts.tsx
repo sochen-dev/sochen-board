@@ -228,7 +228,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               <Row label="Use my Claude Code settings and CLAUDE.md" hint="Off starts Claude Code with only the repo's own settings."><Toggle label="Use my Claude Code settings" checked={s.useMySettings} onChange={(v) => set({ useMySettings: v })} /></Row>
               <TerminalSessions hooks={state.hooks} />
               <ContextHelp status={state.context} path={s.contextServerPath ?? null} save={(path) => set({ contextServerPath: path })} />
-              <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–6 sections · in Needs you: J K A D R">
+              <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–7 sections · in Needs you: J K A D R">
                 <span className="mono muted">{s.shortcut.replace("CommandOrControl", "Ctrl")}: the popup</span>
               </Row>
               <div className="row" style={{ paddingTop: 12 }}>
@@ -273,7 +273,12 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
           </div>
           <div className="card card-pad label" style={{ color: "var(--ink)" }}>
             <h2>What leaves this computer</h2>
-            <span>Nothing, except what your agents send to their own providers, exactly as they do in your terminal. No analytics, no usage IDs, no update pings.</span>
+            <span>What your agents send to their own providers, exactly as they do in your terminal, and requests to the services you connect in Integrations, with your own token. No analytics, no usage IDs, no update pings.</span>
+          </div>
+          <div className="card card-pad label" style={{ color: "var(--ink)" }}>
+            <h2>Integrations</h2>
+            <span>Start tasks from GitHub, Linear, Sentry and HubSpot, read PostHog numbers, and post to Slack when something needs you.</span>
+            <div><button className="btn" onClick={() => go({ route: "integrations" })}>Integrations…</button></div>
           </div>
         </aside>
       </div>

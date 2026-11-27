@@ -31,6 +31,7 @@
   "dependencies": {
     "@sochen/context": "workspace:*",
     "@sochen/engine": "workspace:*",
+    "@sochen/integrations": "workspace:*",
     "@sochen/orchestrator": "workspace:*",
     "@sochen/store": "workspace:*"
   },

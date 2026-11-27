@@ -17,6 +17,8 @@ const STATUS: Record<Run["status"], { label: string; tone: "pass" | "failed" | "
   canceled: { label: "canceled", tone: "plain" },
 };
 
+const NOTIFIED = { pending: "sending", sent: "sent", uncertain: "maybe sent; not repeated", failed: "not sent" } as const;
+
 const BOX_H = 86;
 const GAP_X = 24;
 const GAP_Y = 14;
@@ -146,6 +148,18 @@ function RunDetail({ run, state }: { run: Run; state: AppState }) {
         {(run.status === "failed" || run.status === "canceled") && <button className="btn primary" onClick={() => call(api().retryRun(run.id))}>Retry</button>}
       </div>
       {run.reason && <p className={run.status === "failed" ? "error" : "muted"} style={{ marginTop: 0 }}>{run.reason}</p>}
+      {(run.source || run.notifications?.length) ? (
+        <div className="row wrap" style={{ gap: 6, marginBottom: 14 }}>
+          {run.source && <Chip>From {run.source.service} {run.source.ref}{run.source.title ? ` · ${run.source.title}` : ""}</Chip>}
+          {run.notifications?.map((n, i) => (
+            <span key={i} title={n.error ?? n.url ?? undefined}>
+              <Chip tone={n.status === "sent" ? "pass" : n.status === "failed" ? "failed" : "plain"}>
+                {n.status === "sent" ? "✓ " : ""}Told {n.to === "source" ? "the source" : n.to}: {NOTIFIED[n.status]}
+              </Chip>
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div ref={area} style={{ overflowX: "auto", marginBottom: 18 }}>
       <div className="dag" style={{ width, height }} role="group" aria-label="Steps">
         <svg width={width} height={height} aria-hidden="true">

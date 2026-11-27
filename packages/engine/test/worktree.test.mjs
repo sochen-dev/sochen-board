@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { taskDiff, parseDiff } from "../src/diff.mjs";
-import { checkBranchName, createWorktree, git, mergeWorktree, removeWorktree, sweepWorktrees, worktreeChanges } from "../src/worktree.mjs";
+import { checkBranchName, createWorktree, git, mergeWorktree, removeWorktree, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
 
 async function repo() {
   const dir = await mkdtemp(join(tmpdir(), "sochen-repo-"));
@@ -44,7 +44,7 @@ test("changes are counted, new files included, and merged as one commit", async 
   const wt = await createWorktree({ cwd: dir, id: "t2", root });
   await writeFile(join(wt.path, "a.txt"), "one\ntwo\n");
   await writeFile(join(wt.path, "b.txt"), "new\n");
-  assert.deepEqual(await worktreeChanges(wt), { files: 2, added: 2, removed: 0 });
+  assert.deepEqual(await worktreeChanges(wt), { files: 2, added: 2, removed: 0, paths: ["a.txt", "b.txt"] });
   await mergeWorktree(wt, { message: "task: add two" });
   assert.equal(await readFile(join(dir, "b.txt"), "utf8"), "new\n");
   assert.equal(await git(dir, ["log", "-1", "--format=%s"]), "task: add two");
@@ -67,7 +67,7 @@ test("a dependency link stays out of the merge even when the agent staged everyt
   const wt = await createWorktree({ cwd: dir, id: "t4", root });
   await writeFile(join(wt.path, "c.txt"), "agent\n");
   await git(wt.path, ["add", "-A"]);
-  assert.deepEqual(await worktreeChanges(wt), { files: 1, added: 1, removed: 0 });
+  assert.deepEqual(await worktreeChanges(wt), { files: 1, added: 1, removed: 0, paths: ["c.txt"] });
   await mergeWorktree(wt, { message: "task: add c" });
   assert.equal(await git(dir, ["ls-files", "node_modules"]), "");
   assert.equal(await readFile(join(dir, "c.txt"), "utf8"), "agent\n");
@@ -168,4 +168,19 @@ test("parseDiff reads renames, deletions and binary files", () => {
     ["gone.txt", null, "deleted", false, 2],
     ["img.png", null, "added", true, 0],
   ]);
+});
+
+test("a task's patch has every change, new files included, and applies to a fresh checkout", async () => {
+  const { dir, root } = await repo();
+  const wt = await createWorktree({ cwd: dir, id: "t6", root });
+  await writeFile(join(wt.path, "a.txt"), "one\nchanged\n");
+  await writeFile(join(wt.path, "d.txt"), "made by the agent\n");
+  const patch = await worktreePatch(wt);
+  assert.match(patch, /\+changed/);
+  assert.match(patch, /\+made by the agent/);
+  assert.ok(patch.endsWith("\n"));
+  const other = await repo();
+  await writeFile(join(other.dir, "x.patch"), patch);
+  await git(other.dir, ["apply", "--check", "x.patch"]);
+  await removeWorktree(wt);
 });

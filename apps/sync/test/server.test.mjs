@@ -107,6 +107,8 @@ test("only members read a team; an invite works once and only with its secret", 
   const twice = await call(r.url, carol, "POST", `/v1/teams/${team}/join`, { invite, auth: b64u(secret), box: carol.box });
   assert.equal(twice.status, 403);
   assert.equal(twice.body.error, wrong.body.error, "a used invite and a wrong secret look the same");
+  assert.deepEqual((await call(r.url, alice, "GET", `/v1/teams/${team}/invites`)).body.invites, [], "a used invite is gone");
+  assert.equal((await call(r.url, carol, "GET", `/v1/teams/${team}/invites`)).status, 403);
   await r.close();
 });
 

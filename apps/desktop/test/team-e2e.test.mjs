@@ -62,6 +62,7 @@ test("two desktops share tasks and a review through the relay, which only ever h
     assert.match(code, /^sochen-team-1\./);
     await bob.join({ code, name: "Bob Example" });
     await until("both to trust each other", () => trusted(alice, bob.me) && trusted(bob, alice.me));
+    await until("the used code to drop off alice's open invites", () => alice.view().team.invites.length === 0);
     assert.equal(bob.view().team.name, "Acme payments");
     assert.equal(alice.view().team.members.find((m) => m.key === bob.me).name, "Bob Example");
 

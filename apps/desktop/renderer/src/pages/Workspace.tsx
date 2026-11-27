@@ -426,7 +426,9 @@ function ReviewMenu({ s, state, go, finished }: { s: Session; state: AppState; g
   const [note, setNote] = useState("");
   const [sent, setSent] = useState<string | null>(null);
   const { error, run, busy } = useAction();
-  const agents = state.agents.filter((a) => a.available && !a.assistant && a.id !== s.agent);
+  // A second agent of another kind: not the same CLI through another transport.
+  const family = (id: string) => id.replace(/-acp$/, "");
+  const agents = state.agents.filter((a) => a.available && !a.assistant && family(a.id) !== family(s.agent));
   const mates = state.team?.team?.members.filter((m) => !m.you && m.trusted) ?? [];
   const close = () => {
     setOpen(false);

@@ -119,8 +119,9 @@ stop working.
 **Your computer** keeps its private keys, the team keys and what teammates
 shared in one file encrypted with the operating system's protection for app
 secrets (Electron's safeStorage: DPAPI on Windows, the desktop keyring on
-Linux). On Linux without a keyring, that falls back to a fixed key and the
-Team page says so; with no protection at all, teams are off.
+Linux). On Linux without a keyring, teams stay off unless you choose, on
+the Team page, to keep these secrets with a fixed key instead; the page
+then says so. Anyone who can read your files could read them that way.
 
 **An invite code** is a secret: anyone who gets it before your teammate
 does can join once. Send it through a channel you trust, check the

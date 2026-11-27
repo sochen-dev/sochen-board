@@ -120,9 +120,9 @@ export function OverlapNote({ overlaps, long = false }: { overlaps: Overlap[] | 
     ? `Same files as ${who} task "${first.title}" (${first.agent})${overlaps.length > 1 ? ` and ${overlaps.length - 1} more` : ""}: ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}`
     : `${first.mine ? "yours" : first.owner}${overlaps.length > 1 ? ` +${overlaps.length - 1}` : ""}`;
   return (
-    <span className="overlap" title={title} aria-label={title}>
+    <span className={`overlap${long ? " long" : ""}`} title={title} aria-label={title}>
       <span className="overlap-mark" aria-hidden="true" />
-      <span className={long ? undefined : "ellipsis"}>{text}</span>
+      <span>{text}</span>
     </span>
   );
 }

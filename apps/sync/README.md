@@ -81,6 +81,7 @@ headers `x-sochen-key`, `x-sochen-time`, `x-sochen-nonce` and
 | `GET /v1/teams/:team/members` | members | keys, box keys, joined, owner |
 | `DELETE /v1/teams/:team/members/:key` | that member, or the owner | leave, or remove someone |
 | `POST /v1/teams/:team/invites` `{ id, auth, blob, ttlMs? }` | members | open a one-time invite; `auth` is a sha256 of its server half |
+| `GET /v1/teams/:team/invites` | members | open invites: id, who made it, expiry |
 | `DELETE /v1/teams/:team/invites/:id` | members | revoke it |
 | `POST /v1/teams/:team/join` `{ invite, auth, box }` | anyone with the invite | join once; returns the sealed blob |
 | `POST /v1/teams/:team/messages` `{ to?, blob }` | members | post to everyone, or to one member |

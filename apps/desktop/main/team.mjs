@@ -517,6 +517,9 @@ export class Team extends EventEmitter {
     t.members = members;
     const listed = new Set(members.map((m) => m.key));
     if (!listed.has(this.me)) throw new RelayError(403, "not a member");
+    // Codes someone used, or that ran out, are no longer listed as open.
+    const open = await this.relay().call("GET", `/v1/teams/${t.id}/invites`).then((r) => new Set(r.invites.map((i) => i.id)), () => null);
+    if (open) t.invites = (t.invites ?? []).filter((i) => open.has(i.id));
     const gone = Object.keys(t.roster).filter((key) => key !== this.me && !listed.has(key) && !this.leaving.has(key));
     for (const key of gone) this.drop(key);
     if (gone.length) {
@@ -570,7 +573,11 @@ export class Team extends EventEmitter {
         if (typeof body.box !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.box)) return;
         const isNew = !t.roster[m.from];
         t.roster[m.from] = { name: short(body.name, 60) || "Teammate", box: body.box, seenAt: this.now() };
-        if (isNew) await this.announce();
+        if (isNew) {
+          // Someone joined: look at the members (and the codes still open) on the next round.
+          this.membersAt = 0;
+          await this.announce();
+        }
         break;
       }
       case "tasks": {

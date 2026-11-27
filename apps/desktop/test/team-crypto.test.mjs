@@ -104,7 +104,10 @@ test("the vault keeps secrets only encrypted, and refuses without a way to encry
   assert.deepEqual((await vault.load()).secret, "TEAM-KEY-SENTINEL");
   assert.deepEqual(vault.available(), { ok: true, weak: false, reason: null });
   assert.equal(createVault({ file, safe: fakeSafe("basic_text") }).available().weak, true);
-  const none = createVault({ file, safe: { ...fakeSafe(), isEncryptionAvailable: () => false } });
+  const none = createVault({ file, safe: { ...fakeSafe(), isEncryptionAvailable: () => false }, platform: "win32" });
   assert.equal(none.available().ok, false);
+  assert.equal(none.available().fallback, undefined);
+  const linux = createVault({ file, safe: { ...fakeSafe(), isEncryptionAvailable: () => false }, platform: "linux" });
+  assert.deepEqual([linux.available().ok, linux.available().fallback], [false, true], "Linux offers the fixed key, only as a choice");
   await assert.rejects(() => none.save({ a: 1 }), /no way to encrypt/);
 });

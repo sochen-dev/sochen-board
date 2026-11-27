@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld("sochen", {
   teamCreate: call("team:create"),
   teamJoin: call("team:join"),
   teamName: call("team:name"),
+  teamUsePlainVault: call("team:usePlainVault"),
   teamInvite: call("team:invite"),
   teamRevokeInvite: call("team:revokeInvite"),
   teamLeave: call("team:leave"),

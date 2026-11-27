@@ -163,6 +163,7 @@ export interface Settings {
   collapsedAgents: string[];
   contextServerPath: string | null;
   teamSharedRepos: string[];
+  teamPlainVault: boolean;
 }
 
 /** The local context server, as the main process sees it. */
@@ -299,7 +300,7 @@ export interface TeamRequest {
 }
 
 export interface TeamView {
-  available: { ok: boolean; weak: boolean; reason: string | null };
+  available: { ok: boolean; weak: boolean; reason: string | null; fallback?: boolean };
   name: string | null;
   team: {
     id: string;
@@ -539,6 +540,7 @@ export interface Bridge {
   teamCreate(spec: { server: string; teamName: string; name: string }): Result;
   teamJoin(spec: { code: string; name: string }): Result;
   teamName(name: string): Result;
+  teamUsePlainVault(): Result;
   teamInvite(): Result<{ code: string; expiresAt: string }>;
   teamRevokeInvite(id: string): Result;
   teamLeave(): Result;

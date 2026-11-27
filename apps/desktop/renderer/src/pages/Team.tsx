@@ -48,6 +48,7 @@ function NoTeam({ view, user }: { view: TeamView; user: string }) {
   const [code, setCode] = useState("");
   const make = useAction();
   const join = useAction();
+  const plain = useAction();
   const blocked = !view.available.ok;
   return (
     <div className="page">
@@ -62,6 +63,15 @@ function NoTeam({ view, user }: { view: TeamView; user: string }) {
         </div>
       )}
       {blocked && <p className="error" role="alert">{view.available.reason}</p>}
+      {blocked && view.available.fallback && (
+        <div className="box" style={{ marginBottom: 12 }}>
+          <span>You can keep them with a fixed key instead. Anyone who can read your files could then read your team keys and what teammates share. Installing a keyring is safer.</span>
+          <span className="row">
+            <button className="btn" onClick={() => plain.run(api().teamUsePlainVault())}>Use a fixed key on this computer</button>
+            {plain.error && <span className="error">{plain.error}</span>}
+          </span>
+        </div>
+      )}
       {view.available.weak && <p className="hint">{view.available.reason}</p>}
       <div style={{ display: "flex", gap: 24, alignItems: "flex-start" }}>
         <div className="grow" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
@@ -326,6 +336,7 @@ function InTeam({ state, view, go }: { state: AppState; view: TeamView; go: Navi
             </span>
             {view.connection.error && view.connection.state === "offline" && <span className="hint">{view.connection.error}</span>}
             <span className="mono muted ellipsis" title={t.server}>{t.server}</span>
+            {view.available.weak && <span className="hint">Team keys on this computer are kept with a fixed key, not a keyring.</span>}
             {t.plainHttp && <span className="hint">This relay is reached without TLS. Contents stay encrypted, but anyone on the network can see who talks to it and when.</span>}
             <span className="hint">Your key <span className="mono">{t.fingerprint}</span> · team key {t.generation}</span>
             <form className="row" onSubmit={(e) => { e.preventDefault(); run(api().teamName(name)); }}>

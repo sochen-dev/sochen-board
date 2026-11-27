@@ -4,9 +4,10 @@
  * Linux). It holds this device's private keys, the team keys and what
  * teammates shared, so none of it sits on disk in the clear.
  *
- * Linux without a keyring falls back to a fixed key ("basic_text"); the
- * vault says so, and the Team page tells the person plainly. With no
- * encryption at all it refuses to keep anything.
+ * Linux without a keyring has only a fixed key ("basic_text"), which
+ * Electron does not use unless asked. The vault refuses until the person
+ * chooses it on the Team page (index.mjs then calls
+ * safeStorage.setUsePlainTextEncryption), and from then on says it is weak.
  */
 import { readFile, rename, writeFile } from "node:fs/promises";
 
@@ -15,7 +16,7 @@ import { readFile, rename, writeFile } from "node:fs/promises";
  * @param {string} o.file
  * @param {{ isEncryptionAvailable(): boolean, encryptString(text: string): Buffer, decryptString(data: Buffer): string, getSelectedStorageBackend?(): string }} o.safe
  */
-export function createVault({ file, safe }) {
+export function createVault({ file, safe, platform = process.platform }) {
   let writing = Promise.resolve();
 
   function available() {
@@ -24,6 +25,9 @@ export function createVault({ file, safe }) {
       ok = Boolean(safe?.isEncryptionAvailable());
     } catch {
       ok = false;
+    }
+    if (!ok && platform === "linux") {
+      return { ok: false, weak: false, fallback: true, reason: "No desktop keyring (such as GNOME Keyring or KWallet) was found, so team keys can't be kept encrypted here." };
     }
     if (!ok) return { ok: false, weak: false, reason: "This computer offers no way to encrypt secrets for this app, so team keys can't be kept here." };
     let backend = null;

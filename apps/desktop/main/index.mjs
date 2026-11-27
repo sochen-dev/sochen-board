@@ -1101,6 +1101,12 @@ function registerIpc() {
     await team.join({ code, name });
   });
   handle("team:name", (name) => team.setName(name));
+  // Linux without a keyring: the person may choose a fixed key, after being told what that means.
+  handle("team:usePlainVault", async () => {
+    if (process.platform !== "linux") throw new Error("only Linux needs this");
+    await settings.set({ teamPlainVault: true });
+    safeStorage.setUsePlainTextEncryption?.(true);
+  });
   handle("team:invite", () => inTeam().invite());
   handle("team:revokeInvite", (id) => inTeam().revokeInvite(String(id)));
   handle("team:leave", () => inTeam().leave());
@@ -1361,6 +1367,7 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     // Teams: secrets in a safeStorage-encrypted file; nothing connects until the person creates or joins one.
+    if (process.platform === "linux" && settings.get().teamPlainVault) safeStorage.setUsePlainTextEncryption?.(true);
     team = new Team({ vault: createVault({ file: join(app.getPath("userData"), "team.bin"), safe: safeStorage }), log });
     await team.load();
     team.on("change", () => pushState());

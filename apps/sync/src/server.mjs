@@ -105,6 +105,7 @@ const ROUTES = [
   ["GET", /^\/v1\/teams\/([^/]+)\/members$/, "members"],
   ["DELETE", /^\/v1\/teams\/([^/]+)\/members\/([^/]+)$/, "removeMember"],
   ["POST", /^\/v1\/teams\/([^/]+)\/invites$/, "createInvite"],
+  ["GET", /^\/v1\/teams\/([^/]+)\/invites$/, "invites"],
   ["DELETE", /^\/v1\/teams\/([^/]+)\/invites\/([^/]+)$/, "revokeInvite"],
   ["POST", /^\/v1\/teams\/([^/]+)\/join$/, "join"],
   ["POST", /^\/v1\/teams\/([^/]+)\/messages$/, "post"],
@@ -237,6 +238,13 @@ export function createSync({ db: file = ":memory:", now = () => Date.now(), limi
         q("INSERT INTO invites (team, id, auth_hash, blob, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?)").run(team, id, auth, blob, signer, now() + ttl);
       });
       return { status: 201, body: { id, expiresAt: now() + ttl } };
+    },
+
+    /** The invites still open: ids and expiry only, so a member sees which of theirs are unused. */
+    invites(signer, [team]) {
+      mustBeMember(team, signer);
+      const rows = q("SELECT id, created_by, expires_at FROM invites WHERE team = ? AND expires_at >= ? ORDER BY expires_at").all(team, now());
+      return { body: { invites: rows.map((r) => ({ id: r.id, createdBy: r.created_by, expiresAt: r.expires_at })) } };
     },
 
     revokeInvite(signer, [team, id]) {

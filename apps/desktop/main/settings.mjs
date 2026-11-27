@@ -43,6 +43,8 @@ export const DEFAULTS = {
   contextServerPath: null,
   // Repos whose tasks teammates see (title, status, files touched...). Off for every repo until chosen.
   teamSharedRepos: [],
+  // Linux without a keyring: keep team secrets with a fixed key, only once the person chose that.
+  teamPlainVault: false,
 };
 
 export class Settings {

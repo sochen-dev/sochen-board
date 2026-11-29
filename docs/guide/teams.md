@@ -79,7 +79,9 @@ Check it: `curl https://relay.example.org/v1/health` answers `{"ok":true}`.
    team name and the relay's address, such as `https://relay.example.org`.
 2. **Invite:** **Invite someone → Make a code**, and send the code yourself
    through a channel you trust. It works once and expires after a day;
-   anyone who gets it first can join.
+   anyone who gets it first can join. Your teammate gets the team key
+   when your app next sees their hello, so keep Sochen Board running (or
+   open it again) after they join.
 3. **Join:** your teammate opens Team, **Join with a code**, and pastes it.
 4. **Share:** in **Agents and settings → Settings → What your team sees**,
    turn on each repo to share. Every repo is off until you do, and

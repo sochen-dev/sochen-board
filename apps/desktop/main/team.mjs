@@ -11,8 +11,12 @@
  *
  * Removing someone makes a new team key and wraps it to each remaining
  * teammate; when someone leaves on their own, the remaining teammate
- * with the smallest key does the same. Invites made before a new key
- * stop working.
+ * with the smallest key does the same.
+ *
+ * An invite never carries the team key. It carries a one-time key; the
+ * joiner says hello under it, and the inviter, the only one holding it,
+ * wraps the current team key to the joiner's X25519 key and forgets the
+ * one-time key. A code and invite that leak after use open nothing.
  *
  * Who may make a key: any current teammate, but only one generation
  * ahead of the newest key here (or the same generation, when two rotate
@@ -35,6 +39,8 @@ import {
 const MAX_PATCH = 200_000;
 const MAX_TEXT = 20_000;
 const MAX_REQUESTS = 60;
+// How long after an invite expires its one-time key is kept, for a hello still on its way.
+const PENDING_GRACE_MS = 7 * 24 * 3_600_000;
 
 const text = (v, max) => {
   const s = typeof v === "string" ? v : "";
@@ -211,14 +217,20 @@ export class Team extends EventEmitter {
     return this.view();
   }
 
-  /** A one-time code for one person. It carries the team key sealed with a secret the relay never sees. */
+  /**
+   * A one-time code for one person. It carries a one-time key (never the
+   * team key) sealed with a secret the relay never sees; this device
+   * keeps that key until the joiner's hello under it arrives.
+   */
   async invite({ ttlMs = 24 * 3_600_000 } = {}) {
     const t = this.mustHaveTeam();
     const { invite, secret } = newInvite();
-    const key = currentKey(t.keys);
-    const blob = sealInvite(secret, { name: t.name, key, from: this.me, fromName: this.data.name, fromBox: this.keys.box }, { team: t.id, invite });
+    const once = newTeamKey(-1, this.me); // generation 0: never a team key
+    const blob = sealInvite(secret, { name: t.name, once: { id: once.id, key: once.key }, from: this.me, fromName: this.data.name, fromBox: this.keys.box }, { team: t.id, invite });
     const res = await this.relay().call("POST", `/v1/teams/${t.id}/invites`, { id: invite, auth: inviteKeys(secret).authHash, blob, ttlMs });
-    t.invites = [...(t.invites ?? []).filter((i) => i.expiresAt > this.now()), { id: invite, expiresAt: res.expiresAt ?? this.now() + ttlMs }];
+    const expiresAt = res.expiresAt ?? this.now() + ttlMs;
+    t.invites = [...(t.invites ?? []).filter((i) => i.expiresAt > this.now()), { id: invite, expiresAt }];
+    t.pending = [...(t.pending ?? []).filter((p) => p.expiresAt + PENDING_GRACE_MS > this.now()), { invite, id: once.id, n: 0, key: once.key, expiresAt }];
     this.persist();
     return { code: encodeInvite({ server: t.server, team: t.id, invite, secret }), expiresAt: new Date(res.expiresAt ?? this.now() + ttlMs).toISOString() };
   }
@@ -227,6 +239,7 @@ export class Team extends EventEmitter {
     const t = this.mustHaveTeam();
     await this.relay().call("DELETE", `/v1/teams/${t.id}/invites/${id}`);
     t.invites = (t.invites ?? []).filter((i) => i.id !== id);
+    t.pending = (t.pending ?? []).filter((p) => p.invite !== id);
     this.persist();
   }
 
@@ -240,6 +253,7 @@ export class Team extends EventEmitter {
     let sealed;
     try {
       sealed = openInvite(secret, res.blob, { team, invite });
+      if (typeof sealed?.once?.id !== "string" || typeof sealed.once.key !== "string" || typeof sealed.fromBox !== "string") throw new Error("no one-time key");
     } catch {
       // Joined at the relay, but the code's secret does not open its invite: leave again.
       await this.relay(url).call("DELETE", `/v1/teams/${team}/members/${this.me}`).catch(() => {});
@@ -251,7 +265,9 @@ export class Team extends EventEmitter {
       server: url,
       name: short(sealed.name, 60) || "Team",
       owner: sealed.from,
-      keys: [{ id: sealed.key.id, n: sealed.key.n, key: sealed.key.key, by: sealed.from }],
+      // No team key yet: the inviter wraps it to this device after the hello under the one-time key.
+      keys: [],
+      joining: { inviter: sealed.from, once: { id: sealed.once.id, n: 0, key: sealed.once.key } },
       cursor: 0,
       roster: {
         [this.me]: { name: this.data.name, box: this.keys.box, seenAt: this.now() },
@@ -264,7 +280,7 @@ export class Team extends EventEmitter {
       invites: [],
     };
     await this.flush();
-    // The loop's first round says hello, so teammates learn this key.
+    // The loop's first round says hello to the inviter, under the one-time key.
     this.start();
     this.emit("change");
     return this.view();
@@ -338,11 +354,10 @@ export class Team extends EventEmitter {
       await this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to: key, blob });
     }
     t.keys = [...t.keys, next].slice(-8);
-    // Invites made before carry the old key; nobody will hand them the new one.
-    for (const invite of t.invites ?? []) await this.relay().call("DELETE", `/v1/teams/${t.id}/invites/${invite.id}`).catch(() => {});
-    t.invites = [];
+    // Invites carry no team key, so open ones keep working: a joiner gets the newest key.
     this.persist();
     await this.announce(true);
+    await this.retryUnopened();
   }
 
   // ── Sending ────────────────────────────────────────────────────────
@@ -370,9 +385,17 @@ export class Team extends EventEmitter {
 
   /** Say who this is (and what is shared), so teammates trust this key and can wrap keys to it. */
   async announce(force = false) {
-    if (!this.data.team) return;
+    const t = this.data.team;
+    if (!t) return;
     if (!force && this.now() - this.lastAnnounce < 10_000) return;
     this.lastAnnounce = this.now();
+    if (t.joining) {
+      // Still joining: only the inviter holds the one-time key this hello is sealed with.
+      const blob = seal(t.joining.once, { team: t.id, from: this.me, body: { kind: "join", name: this.data.name ?? "Teammate", box: this.keys.box }, signPrivate: this.keys.signPrivate, at: this.now() });
+      await this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to: t.joining.inviter, blob });
+      return;
+    }
+    if (!currentKey(t.keys)) return;
     await this.send({ kind: "hello", name: this.data.name ?? "Teammate", box: this.keys.box });
     if (this.outgoing) await this.sendTasks(true);
   }
@@ -386,7 +409,7 @@ export class Team extends EventEmitter {
   }
 
   async sendTasks(force) {
-    if (!this.data.team || !this.outgoing) return;
+    if (!this.data.team || !this.outgoing || !currentKey(this.data.team.keys)) return;
     const body = JSON.stringify(this.outgoing);
     if (!force && body === this.lastSent.tasks) return;
     await this.send({ kind: "tasks", tasks: this.outgoing });
@@ -548,6 +571,8 @@ export class Team extends EventEmitter {
     // Codes someone used, or that ran out, are no longer listed as open.
     const open = await this.relay().call("GET", `/v1/teams/${t.id}/invites`).then((r) => new Set(r.invites.map((i) => i.id)), () => null);
     if (open) t.invites = (t.invites ?? []).filter((i) => open.has(i.id));
+    // A used invite's one-time key stays until the joiner's hello arrives, or a while after it expired.
+    t.pending = (t.pending ?? []).filter((p) => p.expiresAt + PENDING_GRACE_MS > this.now());
     const gone = Object.keys(t.roster).filter((key) => key !== this.me && !listed.has(key) && !this.leaving.has(key));
     for (const key of gone) this.drop(key);
     if (gone.length) {
@@ -563,6 +588,38 @@ export class Team extends EventEmitter {
     this.persist();
   }
 
+  /** Messages under a key that was not here yet, once one arrives. */
+  async retryUnopened() {
+    const later = this.unopened;
+    this.unopened = [];
+    for (const x of later) await this.receive(x).catch(() => {});
+  }
+
+  /**
+   * A joiner's hello under one of this device's invite keys: they hold the
+   * code. The invite key is forgotten at once (it works once), the joiner
+   * is trusted, and the current team key is wrapped to their X25519 key.
+   */
+  async welcome(m, pending) {
+    const t = this.data.team;
+    const key = currentKey(t.keys);
+    if (!key) {
+      // Between a removal and its rotation: try again once the new key is here.
+      this.unopened = [...this.unopened, m].slice(-50);
+      return;
+    }
+    const opened = open([pending], m.blob, { team: t.id, from: m.from });
+    const body = opened.body ?? {};
+    if (body.kind !== "join" || typeof body.box !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.box)) return;
+    t.pending = t.pending.filter((p) => p !== pending);
+    t.roster[m.from] = { name: short(body.name, 60) || "Teammate", box: body.box, seenAt: this.now() };
+    this.persist();
+    const blob = wrapFor(body.box, { kind: "key", key: { id: key.id, n: key.n, key: key.key } }, { team: t.id, from: this.me, signPrivate: this.keys.signPrivate });
+    await this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to: m.from, blob });
+    this.membersAt = 0;
+    await this.announce(true);
+  }
+
   async receive(m) {
     const t = this.data.team;
     if (m.from === this.me) return;
@@ -574,16 +631,24 @@ export class Team extends EventEmitter {
       const { payload } = unwrap(m.blob, { team: t.id, from: m.from, box: this.keys.box, boxPrivate: this.keys.boxPrivate });
       const k = payload?.key;
       if (payload?.kind !== "key" || typeof k?.id !== "string" || !Number.isInteger(k.n) || typeof k.key !== "string") return;
-      // One generation ahead at most; who wrapped it is recorded here, not taken from the payload.
-      if (!acceptableKey(t.keys, k, t.keyFloor)) return;
+      if (k.n < 1) return;
+      if (t.joining) {
+        // The first team key comes from the inviter, whatever its generation.
+        if (m.from !== t.joining.inviter) return;
+        delete t.joining;
+      } else if (!acceptableKey(t.keys, k, t.keyFloor)) {
+        // One generation ahead at most.
+        return;
+      }
+      // Who wrapped it is recorded here, never taken from the payload.
       t.keys = [...t.keys, { id: k.id, n: k.n, key: k.key, by: m.from }].sort((a, b) => a.n - b.n).slice(-8);
-      t.invites = [];
+      this.persist();
       await this.announce(true);
-      const later = this.unopened;
-      this.unopened = [];
-      for (const x of later) await this.receive(x).catch(() => {});
+      await this.retryUnopened();
       return;
     }
+    const pending = (t.pending ?? []).find((p) => p.id === String(m.blob).split(".")[1]);
+    if (pending) return this.welcome(m, pending);
     if (String(m.blob).startsWith("d1.")) {
       // Sealed to this device alone, and signed for it: what the relay says about `to` does not matter.
       if (!t.roster[m.from]) return;
@@ -594,8 +659,9 @@ export class Team extends EventEmitter {
     try {
       opened = open(t.keys, m.blob, { team: t.id, from: m.from });
     } catch (err) {
-      // From a teammate, under a key whose wrap is still on its way.
-      if (/does not hold/.test(err.message) && t.roster[m.from]) this.unopened = [...this.unopened, m].slice(-50);
+      // From a teammate, under a key whose wrap is still on its way; or, while
+      // joining, anything before the team key arrived (teammates' hellos among it).
+      if (/does not hold/.test(err.message) && (t.roster[m.from] || t.joining)) this.unopened = [...this.unopened, m].slice(-200);
       throw err;
     }
     if (!t.roster[m.from]) {

@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { startSync } from "@sochen/sync";
 import { b64u } from "@sochen/sync/protocol.mjs";
 import { Team } from "../main/team.mjs";
-import { currentKey, newTeamKey, open, openFrom, seal, wrapFor } from "../main/team-crypto.mjs";
+import { currentKey, decodeInvite, newTeamKey, open, openFrom, openInvite, seal, wrapFor } from "../main/team-crypto.mjs";
 import { shareTask } from "../main/team-share.mjs";
 import { SECRET, secretSession } from "./team-fixtures.mjs";
 
@@ -258,6 +258,40 @@ test("a key a teammate planted far ahead is refused, and one they made is droppe
     assert.notEqual(currentKey(victim.data.team.keys).id, near.id);
   } finally {
     for (const t of [alice, victim, mallory]) t.stop();
+    await relay.close();
+  }
+});
+
+test("a used code and its invite, leaked later, give neither the team key nor a place in the team", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const bob = member();
+  const eve = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    const teamId = alice.view().team.id;
+    const { code } = await alice.invite();
+    const { invite, secret } = decodeInvite(code);
+    // The relay keeps the sealed invite; whoever runs it can copy it.
+    const kept = relay.sync.db.prepare("SELECT blob FROM invites WHERE id = ?").get(invite).blob;
+    const teamKey = currentKey(alice.data.team.keys).key;
+    assert.ok(!JSON.stringify(openInvite(secret, kept, { team: teamId, invite })).includes(teamKey), "the invite carries the team key");
+
+    await bob.join({ code, name: "Bob" });
+    await until("bob to be welcomed with the team key", () => trusted(alice, bob.me) && trusted(bob, alice.me) && currentKey(bob.data.team.keys)?.key === teamKey);
+
+    // Later, the code leaks too. The relay lists eve as a member and she says hello under the invite's key.
+    const once = openInvite(secret, kept, { team: teamId, invite }).once;
+    relay.sync.db.prepare("INSERT INTO members (team, key, box, joined_at) VALUES (?, ?, ?, ?)").run(teamId, eve.me, eve.keys.box, Date.now());
+    const hello = seal({ ...once, n: 0 }, { team: teamId, from: eve.me, body: { kind: "join", name: "Eve", box: eve.keys.box }, signPrivate: eve.keys.signPrivate });
+    const { seq } = await eve.relay(relay.url).call("POST", `/v1/teams/${teamId}/messages`, { to: alice.me, blob: hello });
+    await until("alice to read past eve's hello", () => alice.data.team.cursor >= seq);
+    await new Promise((done) => setTimeout(done, 200));
+    assert.equal(trusted(alice, eve.me), false);
+    assert.equal(relay.sync.db.prepare("SELECT count(*) AS n FROM messages WHERE recipient = ?").get(eve.me).n, 0, "no key was wrapped to eve");
+  } finally {
+    for (const t of [alice, bob, eve]) t.stop();
     await relay.close();
   }
 });

@@ -19,7 +19,9 @@
  *     relay cannot hand it to anyone else.
  *   - An invite is a one-time code that carries a 32-byte secret out of
  *     band. HKDF splits it into a half the relay checks (it stores only
- *     its hash) and a half that seals the team key for the joiner.
+ *     its hash) and a half that seals, for the joiner, a one-time key
+ *     (never the team key: team.mjs wraps that to the joiner after their
+ *     hello under the one-time key).
  */
 import { createCipheriv, createDecipheriv, createHash, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, sign, verify } from "node:crypto";
 import { b64u, boxKey, privateKey, randomId, rawPublic, signingKey, unb64u } from "@sochen/sync/protocol.mjs";
@@ -200,7 +202,7 @@ export function inviteKeys(secret) {
   return { auth: b64u(auth), authHash: createHash("sha256").update(auth).digest("hex"), wrap: both.subarray(32) };
 }
 
-/** Seal what a joiner needs (the team key and the inviter's key) with the invite's wrap half. */
+/** Seal what a joiner needs (a one-time key and the inviter's keys) with the invite's wrap half. */
 export function sealInvite(secret, payload, { team, invite }) {
   const { nonce, body } = gcmSeal(inviteKeys(secret).wrap, json(payload), `sochen-team-invite-v1|${team}|${invite}`);
   return `i1.${b64u(nonce)}.${b64u(body)}`;

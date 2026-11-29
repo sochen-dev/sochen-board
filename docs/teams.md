@@ -100,9 +100,9 @@ AES-256-GCM under a team key that is made on members' computers and never
 sent to it; messages for one member (requests, answers, results) are
 sealed to that member's X25519 key, so a member who also runs the relay
 reads none that were not for them.
-Invites hold the team key sealed with a secret that travels only in the code
-you pass on; the relay keeps a hash of a separate half of that secret, which
-cannot open the invite.
+An invite holds no team key: it holds a one-time key, sealed with a secret
+that travels only in the code you pass on; the relay keeps a hash of a
+separate half of that secret, which cannot open the invite.
 
 **It cannot forge:** every message is signed inside the ciphertext by its
 sender's Ed25519 key, so it cannot pass one member's message off as
@@ -112,8 +112,9 @@ replayed (five-minute window, nonces remembered).
 
 **It cannot add a teammate:** a key the relay lists becomes a teammate only
 once this computer has opened a message that key signed under the newest
-team key. A key nobody has heard from is shown as "not heard from yet" and
-never receives a team key.
+team key, and the relay never holds a team key, not even in an invite. A
+key nobody has heard from is shown as "not heard from yet" and never
+receives a team key.
 
 **What it can still do:** refuse service, delay or drop messages, show you
 an old member list (which can only make you trust fewer people), and keep
@@ -122,8 +123,8 @@ ciphertext longer than it says.
 **Removing someone** deletes their messages and invites on the relay and
 makes a new team key, wrapped to each remaining teammate's X25519 key and
 signed by whoever made it. Their old key still opens anything they already
-downloaded; it opens nothing sent afterwards. Invites made before a new key
-stop working.
+downloaded; it opens nothing sent afterwards. Open invites keep working:
+they carry no team key, and a joiner is handed the newest one.
 
 **Who may make a new key.** Any current teammate may rotate, but a key is
 taken only if it is exactly one generation ahead of the newest key this
@@ -147,6 +148,20 @@ then says so. Anyone who can read your files could read them that way.
 does can join once. Send it through a channel you trust, check the
 fingerprint on the Team page with the person, and remove anyone you do
 not recognise.
+
+**How an invite works once, even if it leaks later.** The code opens the
+invite the relay holds, and the invite holds a one-time key, never the
+team key. The joiner says hello under that key, signed with their own
+key. Only the person who made the invite holds the one-time key: on the
+first such hello they trust the joiner, wrap the current team key to the
+joiner's X25519 key, and forget the one-time key. So a code and invite
+that leak after use (old chat history, a relay that kept the invite) open
+nothing: a hello under that key is ignored, and the relay alone cannot
+add a member. The joiner gets the team key once the inviter's app has
+seen the hello, so the inviter's app has to come online once after the
+code is used. We chose this over rotating the team key after each join:
+rotation would also keep a leaked invite from opening later traffic, but
+the invite would still carry the key that was current until then.
 
 **Not covered:** a teammate's own computer, or what they do with what you
 shared; traffic analysis by someone watching the network (use TLS to the

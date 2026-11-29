@@ -262,6 +262,49 @@ test("a key a teammate planted far ahead is refused, and one they made is droppe
   }
 });
 
+test("a same-generation key a removed member planted earlier is dropped before anything is sealed with it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const victim = member();
+  const mallory = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await victim.join({ code: (await alice.invite()).code, name: "Victor" });
+    await mallory.join({ code: (await alice.invite()).code, name: "Mallory" });
+    await until("everyone to trust everyone", () =>
+      trusted(alice, victim.me) && trusted(alice, mallory.me) && trusted(victim, mallory.me) && trusted(mallory, victim.me) && trusted(victim, alice.me) && trusted(mallory, alice.me));
+    const teamId = alice.view().team.id;
+    const base = currentKey(victim.data.team.keys).n;
+
+    // While still a member, mallory wraps the victim a key one generation
+    // ahead, with an id that wins any tie at that generation.
+    const planted = { ...newTeamKey(base), id: "zzzzzzzzzzzz" };
+    const blob = wrapFor(victim.keys.box, { kind: "key", key: planted }, { team: teamId, from: mallory.me, signPrivate: mallory.keys.signPrivate });
+    await mallory.relay().call("POST", `/v1/teams/${teamId}/messages`, { to: victim.me, blob });
+    await until("the victim to take it", () => victim.data.team.keys.some((k) => k.id === planted.id));
+
+    // The victim's loop is paused so its routine look at the members cannot
+    // hide the window: only what receiving the owner's new key does counts.
+    victim.stop();
+    await new Promise((done) => setTimeout(done, 50));
+    const mark = relay.sync.db.prepare("SELECT max(seq) AS s FROM messages").get().s;
+    await alice.remove(mallory.me);
+    assert.equal(currentKey(alice.data.team.keys).n, base + 1, "the owner's rotation is at the same generation as the planted key");
+    const { messages } = await victim.relay().call("GET", `/v1/teams/${teamId}/messages?after=${victim.data.team.cursor}&wait=0`);
+    for (const m of messages) await victim.receive(m).catch(() => {});
+
+    assert.ok(!victim.data.team.keys.some((k) => k.id === planted.id), "the planted key is still held");
+    assert.equal(currentKey(victim.data.team.keys).id, currentKey(alice.data.team.keys).id);
+    const since = relay.sync.db.prepare("SELECT blob FROM messages WHERE sender = ? AND seq > ?").all(victim.me, mark);
+    assert.ok(since.length > 0, "the victim announced after the new key");
+    assert.equal(since.filter((r) => r.blob.startsWith(`m1.${planted.id}.`)).length, 0, "something was sealed under the planted key");
+  } finally {
+    for (const t of [alice, victim, mallory]) t.stop();
+    await relay.close();
+  }
+});
+
 test("a used code and its invite, leaked later, give neither the team key nor a place in the team", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
   const relay = await startSync({ port: 0, db: join(dir, "relay.db") });

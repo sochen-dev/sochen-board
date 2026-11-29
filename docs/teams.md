@@ -148,7 +148,10 @@ rotation. Each key remembers who wrapped it to this computer. When a
 member is removed or leaves, every key they wrapped is discarded and the
 rotation that follows replaces it, so a key they slipped to one teammate
 before going stops being used. Until that rotation arrives, nothing is
-sent under a discarded key.
+sent under a discarded key. Each time a new key arrives, this computer
+looks at the member list before it sends anything under it, so a key a
+removed member planted at the same generation is gone before it could
+win the tie.
 
 **Your computer** keeps its private keys, the team keys and what teammates
 shared in one file encrypted with the operating system's protection for app

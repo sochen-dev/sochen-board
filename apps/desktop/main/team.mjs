@@ -668,6 +668,11 @@ export class Team extends EventEmitter {
       // Who wrapped it is recorded here, never taken from the payload.
       t.keys = [...t.keys, { id: k.id, n: k.n, key: k.key, by: m.from }].sort((a, b) => a.n - b.n).slice(-8);
       this.persist();
+      // Look at the members before sealing anything with the new key: a
+      // rotation usually means someone was removed, and a key they planted
+      // earlier at the same generation could otherwise win the tie in
+      // currentKey until the next routine look. Dropping them drops it.
+      await this.refreshMembers();
       await this.announce(true);
       await this.retryUnopened();
       return;

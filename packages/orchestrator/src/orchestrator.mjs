@@ -54,6 +54,8 @@ export const NUDGE_PROMPT =
   "Otherwise, carry on with the task and finish this turn.";
 
 const TERMINAL_STEP = new Set(["succeeded", "failed", "canceled"]);
+const ACTIVE_STEP = new Set(["running", "waiting"]);
+const fanoutNote = (note) => (note ? { note } : {});
 const TERMINAL_RUN = new Set(["succeeded", "failed", "canceled"]);
 /** Kinds whose attempts do work that can fail; losing one to a restart is a strike. */
 const STRIKE_ON_LOSS = new Set(["agent", "gate", "join", "merge"]);
@@ -653,6 +655,9 @@ export class Orchestrator extends EventEmitter {
   advanceRun(runId) {
     const steps = this.steps(runId);
     const byName = new Map(steps.map((s) => [s.name, s]));
+    // Children of each fan-out under way, counting the ones started below.
+    const busy = new Map();
+    for (const s of steps) if (s.parent && ACTIVE_STEP.has(s.status)) busy.set(s.parent, (busy.get(s.parent) ?? 0) + 1);
     for (const step of steps) {
       if (this.run(runId).status !== "running") return;
       // A fan-out's children wait for their fan-out to be under way.
@@ -662,6 +667,11 @@ export class Orchestrator extends EventEmitter {
         if (needs.some((n) => !n || n.status === "failed" || n.status === "canceled")) {
           this.tx(() => this.setStep(step, "canceled", "a step it needs did not succeed"));
         } else if (needs.every((n) => n.status === "succeeded")) {
+          if (step.parent) {
+            const { parallel } = this.fanoutParallel(byName.get(step.parent));
+            if ((busy.get(step.parent) ?? 0) >= parallel) continue;
+            busy.set(step.parent, (busy.get(step.parent) ?? 0) + 1);
+          }
           this.tx(() => this.newAttempt(step, "start"));
         }
       } else if (step.kind === "fanout" && step.status === "running") {
@@ -680,6 +690,20 @@ export class Orchestrator extends EventEmitter {
       const failed = after.find((s) => s.status !== "succeeded" && !(s.parent && settled.get(s.parent) === "succeeded"));
       this.tx(() => this.finishRun(runId, failed ? "failed" : "succeeded", failed ? `${failed.name}: ${failed.reason ?? failed.status}` : null));
     }
+  }
+
+  /**
+   * How many of a fan-out's children run at once: its own `parallel`, or,
+   * unset, one at a time when its agent is on a personal plan (with a
+   * note saying an API key allows more), and all of them otherwise.
+   */
+  fanoutParallel(fanout) {
+    const spec = fanout?.spec ?? {};
+    if (Number.isInteger(spec.parallel)) return { parallel: spec.parallel, note: null };
+    if (spec.agent && this.policyOf(spec.agent)?.onPlan) {
+      return { parallel: 1, note: `one child at a time: ${spec.agent} runs on your personal plan. Sign it in with an API key, or set parallel, to run more at once.` };
+    }
+    return { parallel: Infinity, note: null };
   }
 
   setStep(step, status, reason = null, output = undefined) {
@@ -1383,6 +1407,7 @@ export class Orchestrator extends EventEmitter {
         attempt: a && { id: a.id, generation: a.generation, status: a.status, cause: a.cause, reason: a.reason },
         ...(s.kind === "person" && a?.status === "waiting_person" ? { ask: a.output?.ask ?? s.spec.ask, answer: s.spec.answer } : {}),
         ...(s.kind === "wait" && s.status === "waiting" ? { wakeAt: s.wakeAt } : {}),
+        ...(s.kind === "fanout" ? fanoutNote(this.fanoutParallel(s).note) : {}),
         output: s.output,
       };
     });
@@ -1647,7 +1672,8 @@ const EFFECTS = {
           run.id, `${step.name}.${i + 1}`, JSON.stringify({ ...spec, item }), step.name, step.ord + i + 1, iso(this.now()),
         );
       });
-      this.event("fanout", run.id, { step: step.name, children: each.length });
+      const { parallel, note } = this.fanoutParallel(step);
+      this.event("fanout", run.id, { step: step.name, children: each.length, ...(Number.isFinite(parallel) ? { parallel } : {}), ...(note ? { note } : {}) });
     },
     fail(payload, err) {
       this.effectGaveUp(payload, err);

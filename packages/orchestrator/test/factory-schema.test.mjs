@@ -49,7 +49,8 @@ test("the smallest factory: one station, intake by hand, the defaults", () => {
   assert.deepEqual(errors, []);
   const { factory } = factories[0];
   assert.deepEqual(factory.intake, [{ kind: "manual" }]);
-  assert.deepEqual(factory.limits, { concurrent: 2, daily: { attempts: 40, timeMs: 8 * 3_600_000 }, quiet: null, retries: 1, stop: { reverts: 0.2, red: 0.5, last: 10 } });
+  // concurrent unset: the factory decides from its agents' sign-in (factory.test.mjs).
+  assert.deepEqual(factory.limits, { concurrent: null, daily: { attempts: 40, timeMs: 8 * 3_600_000 }, quiet: null, retries: 1, stop: { reverts: 0.2, red: 0.5, last: 10 } });
 });
 
 test("a station's agent and permission become its workflow's defaults; a step's own setting still wins", () => {

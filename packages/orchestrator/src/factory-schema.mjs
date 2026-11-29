@@ -40,7 +40,10 @@ const MAX_STATIONS = 20;
 
 export const FACTORY_DEFAULTS = {
   everyMs: 10 * 60_000,
+  // Runs at once when the file does not say: one when a station's agent is
+  // on a personal plan (factory.mjs decides, as it is signed in now).
   concurrent: 2,
+  planConcurrent: 1,
   daily: { attempts: 40, timeMs: 8 * 3_600_000 },
   retries: 1,
   stop: { reverts: 0.2, red: 0.5, last: 10 },
@@ -346,7 +349,8 @@ export function parseFactories(source, { file = null, agents = knownAgents(), wo
     }
 
     // Limits.
-    const limits = { concurrent: FACTORY_DEFAULTS.concurrent, daily: { ...FACTORY_DEFAULTS.daily }, quiet: null, retries: FACTORY_DEFAULTS.retries, stop: { ...FACTORY_DEFAULTS.stop } };
+    // concurrent stays null unless the file sets it, so the default can follow the sign-in.
+    const limits = { concurrent: null, daily: { ...FACTORY_DEFAULTS.daily }, quiet: null, retries: FACTORY_DEFAULTS.retries, stop: { ...FACTORY_DEFAULTS.stop } };
     if (map.has("limits") && !isEmpty(map.get("limits").node)) {
       const l = entries(map.get("limits").node, "limits");
       if (l) {

@@ -33,7 +33,7 @@ import { EventEmitter } from "node:events";
 import { createHash, randomBytes } from "node:crypto";
 import { iso } from "./clock.mjs";
 import { dayStart, inQuiet, lastOccurrence, localDay, nextOccurrence, parseCron, parseQuiet, quietEnds } from "./cron.mjs";
-import { factoryDigest, loadFactories, route } from "./factory-schema.mjs";
+import { FACTORY_DEFAULTS, factoryDigest, loadFactories, route } from "./factory-schema.mjs";
 import { METRICS, findFollowUps, findReverts, laterCommits, mergedByUs, mergedCommit, releaseOf, rollup, runFacts } from "./measure.mjs";
 
 /** Services whose items were written by someone else. */
@@ -190,7 +190,7 @@ export class Factories extends EventEmitter {
         }
         return found.id;
       });
-      this.loaded.set(id, { id, repo, factory, workflows: stations, file });
+      this.loaded.set(id, { id, repo, factory, workflows: stations, specs: workflows, file });
       ids.push(id);
     }
     for (const [id, f] of this.loaded) if (f.repo === repo && !ids.includes(id)) this.loaded.delete(id);
@@ -420,11 +420,27 @@ export class Factories extends EventEmitter {
     ).all(factoryId);
   }
 
+  /**
+   * Runs at once: the file's `limits.concurrent`, or, unset, one when any
+   * agent its stations run is on a personal plan (with a note saying an
+   * API key allows more), else the usual default.
+   */
+  concurrency(f) {
+    if (Number.isInteger(f.factory.limits.concurrent)) return { concurrent: f.factory.limits.concurrent, note: null };
+    const agents = [...new Set(Object.values(f.specs ?? {}).flatMap((wf) => wf.steps.filter((s) => s.agent).map((s) => s.agent)))];
+    const onPlan = agents.filter((a) => this.orch.policyOf(a)?.onPlan);
+    if (!onPlan.length) return { concurrent: FACTORY_DEFAULTS.concurrent, note: null };
+    return {
+      concurrent: FACTORY_DEFAULTS.planConcurrent,
+      note: `One run at a time: ${onPlan.join(", ")} ${onPlan.length > 1 ? "run" : "runs"} on your personal plan. Sign in with an API key, or set limits.concurrent, to run more at once.`,
+    };
+  }
+
   /** What may start now, and if nothing, why not. */
   limitsNow(f) {
     const now = this.now();
     const row = this.row(f.id);
-    const lim = f.factory.limits;
+    const lim = { ...f.factory.limits, concurrent: this.concurrency(f).concurrent };
     const today = iso(dayStart(now));
     const attempts = this.sql(
       `SELECT count(*) AS n FROM attempts WHERE created_at >= ? AND run_id IN
@@ -820,7 +836,7 @@ export class Factories extends EventEmitter {
         permission: s.permission ?? null,
       })),
       people: f.factory.people,
-      limits: { ...f.factory.limits, now: this.limitsNow(f) },
+      limits: { ...f.factory.limits, ...this.concurrency(f), set: Number.isInteger(f.factory.limits.concurrent), now: this.limitsNow(f) },
       stop: this.stopState(f),
       items: [...live, ...recent],
       measures: {

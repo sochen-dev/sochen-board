@@ -29,7 +29,7 @@ export type Step =
   | (StepBase & AgentFields & { kind: "agent"; prompt: string })
   | (StepBase & { kind: "gate"; command: string | null; timeoutMs: number | null; fix: string | null })
   | (StepBase & { kind: "person"; ask: string; answer: "approve" | "text" })
-  | (StepBase & AgentFields & { kind: "fanout"; each: string[]; prompt: string; require: "all" | "any" })
+  | (StepBase & AgentFields & { kind: "fanout"; each: string[]; prompt: string; require: "all" | "any"; parallel?: number })
   | (StepBase & { kind: "join"; from: string })
   | (StepBase & { kind: "merge"; message: string | null })
   | (StepBase & { kind: "wait"; forMs?: number; until?: string; days?: string[] });
@@ -245,7 +245,8 @@ export type Factory = {
   intake: Intake[];
   stations: Station[];
   limits: {
-    concurrent: number;
+    /** Null when the file does not set it: then 1 on a personal plan, else 2. */
+    concurrent: number | null;
     daily: { attempts: number; timeMs: number };
     quiet: string | null;
     retries: number;

@@ -7,6 +7,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { policyFor } from "@sochen/engine/agent-policy.mjs";
 import { Factories, untrustedNote } from "../src/factory.mjs";
 import { CHECK, FakeSources, HOLD, factories, factoryRepo } from "./factory-helpers.mjs";
 import { cleanupAll, reopen, settle, setup } from "./helpers.mjs";
@@ -333,4 +334,42 @@ test("a service that is not connected is said so, and nothing is claimed from it
   await ctx.f.pass();
   assert.equal(items(ctx.store).length, 0);
   assert.equal(ctx.f.get(ctx.id).intake[0].error, "GitHub is not connected; connect it in Integrations");
+});
+
+// ── Plan-friendly defaults ──────────────────────────────────────────────
+
+/** A station whose one step is an agent's, so it runs on that agent's sign-in. */
+const AGENT_WORK = `name: hold
+inputs:
+  task: {}
+steps:
+  - id: do
+    prompt: "{{inputs.task}}"
+`;
+
+test("on a personal plan, a factory runs one item at a time unless its file says more, and says why", async () => {
+  const ctx = await line({ workflows: { hold: AGENT_WORK } });
+  await ctx.f.pass();
+  assert.deepEqual(items(ctx.store).map((i) => i.status), ["running", "queued"]);
+  const { limits } = ctx.f.get(ctx.id);
+  assert.equal(limits.concurrent, 1);
+  assert.equal(limits.set, false);
+  assert.match(limits.note, /^One run at a time: claude runs on your personal plan\. Sign in with an API key, or set limits\.concurrent/);
+  assert.equal(limits.now.why, "1 of 1 running");
+});
+
+test("a factory's own limits.concurrent wins over the plan default", async () => {
+  const ctx = await line({ workflows: { hold: AGENT_WORK }, factory: LINE("    limits: { concurrent: 2 }\n") });
+  await ctx.f.pass();
+  assert.deepEqual(items(ctx.store).map((i) => i.status), ["running", "running"]);
+  const { limits } = ctx.f.get(ctx.id);
+  assert.deepEqual([limits.concurrent, limits.set, limits.note], [2, true, null]);
+});
+
+test("agents signed in with an API key keep the usual default", async () => {
+  const policyOf = (id) => ({ ...policyFor(id), onPlan: false });
+  const ctx = await line({ workflows: { hold: AGENT_WORK }, orch: { policyOf } });
+  await ctx.f.pass();
+  assert.deepEqual(items(ctx.store).map((i) => i.status), ["running", "running"]);
+  assert.deepEqual([ctx.f.get(ctx.id).limits.concurrent, ctx.f.get(ctx.id).limits.note], [2, null]);
 });

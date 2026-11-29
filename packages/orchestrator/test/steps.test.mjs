@@ -7,8 +7,10 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "@sochen/engine/worktree.mjs";
+import { policyFor } from "@sochen/engine/agent-policy.mjs";
 import { nextTimeOfDay } from "../src/orchestrator.mjs";
-import { ScriptedRunner, attempts, cleanupAll, kinds, reopen, settle, setup, stepRow, tempRepo, workflow } from "./helpers.mjs";
+import { parseWorkflow } from "../src/schema.mjs";
+import { AGENTS, ScriptedRunner, attempts, cleanupAll, kinds, reopen, settle, setup, stepRow, tempRepo, workflow } from "./helpers.mjs";
 
 after(cleanupAll);
 
@@ -107,6 +109,7 @@ steps:
     fanout:
       each: [alpha, beta, gamma]
       prompt: "write the {{item}} part"
+      parallel: 3
   - id: gather
     join: try
 `));
@@ -149,6 +152,7 @@ steps:
       each: [left, right]
       prompt: "write the {{item}} part"
       require: any
+      parallel: 2
   - id: gather
     join: try
 `));
@@ -412,4 +416,61 @@ test("a run's given title, then its source's, come before its input", async () =
   assert.equal(runTitle({ bug: "  \n  Null address on guest checkout\nmore" }, "fix"), "Null address on guest checkout");
   assert.equal(runTitle({}, "fix"), "fix");
   assert.ok(runTitle({ task: "x".repeat(400) }, "fix").length <= 120);
+});
+
+// ── Fan-out on a personal plan ─────────────────────────────────────────
+
+const SPREAD = (extra = "") => workflow(`name: spread
+steps:
+  - id: try
+    fanout:
+      each: [alpha, beta, gamma]
+      prompt: "write the {{item}} part"
+${extra}  - id: gather
+    join: try
+`);
+
+test("on a personal plan, a fan-out runs its children one at a time, and says an API key allows more", async () => {
+  const repo = await tempRepo();
+  const runner = new ScriptedRunner({ onStart: writeItem });
+  const { orch, store } = await setup({ runner, limits: { agents: { default: 3 } } });
+  orch.register(SPREAD());
+  orch.start();
+  const id = orch.startRun({ workflow: "spread", repo });
+  await settle(orch, () => runner.starts.length === 1);
+  const fanout = store.events({ taskId: id }).find((e) => e.kind === "fanout");
+  assert.equal(fanout.payload.parallel, 1);
+  assert.match(fanout.payload.note, /one child at a time: claude runs on your personal plan/);
+  for (let n = 1; n <= 3; n++) {
+    await settle(orch, () => runner.starts.length === n);
+    assert.equal(runner.starts.length, n, "the next child waits for the one before");
+    runner.finish(runner.starts[n - 1]);
+  }
+  await settle(orch, () => orch.run(id).status === "succeeded");
+});
+
+test("a fan-out's own parallel, or an API-key sign-in, runs children together", async () => {
+  for (const [options, extra] of [[{}, "      parallel: 3\n"], [{ policyOf: (agent) => ({ ...policyFor(agent), onPlan: false }) }, ""]]) {
+    const repo = await tempRepo();
+    const runner = new ScriptedRunner({ onStart: writeItem });
+    const { orch } = await setup({ runner, limits: { agents: { default: 3 } }, ...options });
+    orch.register(SPREAD(extra));
+    orch.start();
+    const id = orch.startRun({ workflow: "spread", repo });
+    await settle(orch, () => runner.starts.length === 3);
+    for (const child of runner.starts) runner.finish(child);
+    await settle(orch, () => orch.run(id).status === "succeeded");
+  }
+});
+
+test("a fan-out's parallel is a whole number of children", () => {
+  const { errors } = parseWorkflow(`name: w
+steps:
+  - id: try
+    fanout:
+      each: [a, b]
+      prompt: "{{item}}"
+      parallel: 0
+`, { agents: AGENTS });
+  assert.match(errors.map((e) => e.message).join("\n"), /try's parallel should be a whole number from 1 to 16|parallel should be a whole number from 1 to 16/);
 });

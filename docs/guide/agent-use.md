@@ -104,6 +104,16 @@ Each documents running its CLI in scripts and CI on your own plan:
 `copilot --acp`, `agent acp` ([Cursor and ACP](https://cursor.com/docs/cli/acp))
 and `kiro-cli acp`.
 
+## Automation on a personal plan
+
+An agent that may run on its own on your personal plan (Claude Code,
+Codex, Copilot, Cursor, Kiro) still runs on that plan's limits, and its
+makers expect ordinary, individual use. So on a plan login a factory runs
+one item at a time, and a workflow's `fanout` one child at a time, unless
+the file says otherwise (`limits.concurrent`, or `parallel` on the
+fanout). The Factory page and the run say so. Sign the agent in with an
+API key to run more at once.
+
 These rules change. Each agent's are one entry in the agent registry
 (`packages/engine/src/agents/registry.mjs`), with the terms pages they
 were read from and when; `pnpm agents:check` lists the ones not read in

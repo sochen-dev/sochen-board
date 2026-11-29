@@ -47,6 +47,11 @@ when you drive it (Antigravity on a personal Google plan, say) is listed
 as an error with the step, the agent and why; see
 [Which agents can run on their own](agent-use.md).
 
+On your personal plan, a `fanout` runs its children one at a time, so a
+workflow does not spend a plan's limits in a burst; the run's log says so.
+Set `parallel: 3` on the fanout to run more at once, or sign the agent in
+with an API key.
+
 ## Run one
 
 1. Open **Workflows** (`Ctrl 4`), or `Ctrl N` and choose **A workflow**.

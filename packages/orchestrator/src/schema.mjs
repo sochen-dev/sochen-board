@@ -423,7 +423,7 @@ export function parseWorkflow(source, { file = null, agents = knownAgents(), def
         const fields = isEmpty(entry) ? new Map() : entries(entry.node, `${label}'s fanout`);
         if (fields && !fields.size) error(where(entry), `${label}'s fanout needs "each" and "prompt"`);
         else if (fields) {
-          onlyKeys(fields, ["each", "prompt", "agent", "permission", "require", "silence"], `${label}'s fanout`);
+          onlyKeys(fields, ["each", "prompt", "agent", "permission", "require", "silence", "parallel"], `${label}'s fanout`);
           const each = words(fields.get("each"), `${label}'s each`);
           if (!fields.has("each")) error(where(entry), `${label}'s fanout needs "each": a list of 2 to ${MAX_CHILDREN} items, one child each`);
           else if (each.length < 2 || each.length > MAX_CHILDREN) error(where(fields.get("each")), `${label}'s each should list 2 to ${MAX_CHILDREN} items`);
@@ -432,6 +432,13 @@ export function parseWorkflow(source, { file = null, agents = knownAgents(), def
           if (!fields.has("prompt")) error(where(entry), `${label}'s fanout needs "prompt"; {{item}} in it is each item`);
           else info.refs.push({ text: step.prompt, node: where(fields.get("prompt")), item: true });
           step.require = oneOf(fields.get("require"), ["all", "any"], `${label}'s require`, "all");
+          // Children at once. Unset: one at a time on a personal plan, else all of them.
+          if (fields.has("parallel")) {
+            const p = fields.get("parallel");
+            const value = isScalar(p.node) ? p.node.value : null;
+            if (!Number.isInteger(value) || value < 1 || value > MAX_CHILDREN) error(where(p), `${label}'s parallel should be a whole number from 1 to ${MAX_CHILDREN}`);
+            else step.parallel = value;
+          }
           Object.assign(step, agentFields(fields, label));
         }
       } else if (kind === "join") {

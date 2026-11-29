@@ -246,3 +246,12 @@ export function needsQueue({ sessions = [], runs = [], stored = [] }) {
   ];
   return items.sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
 }
+
+/**
+ * What a window is sent of the queue: its top `limit` items and how many
+ * there are in all; the page asks for the rest when it shows them. Only
+ * windows get the cut list: Slack, the tray and notifications see every item.
+ */
+export function boundNeeds(needs, limit = 50) {
+  return { items: needs.slice(0, limit), total: needs.length };
+}

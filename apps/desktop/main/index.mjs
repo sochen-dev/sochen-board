@@ -48,6 +48,7 @@ import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
 import { createContextHelp } from "./context-help.mjs";
+import { createEffects } from "./effects.mjs";
 import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations } from "./integrations.mjs";
 import { leftOff } from "./left-off.mjs";
@@ -301,17 +302,32 @@ async function sendBack(id) {
   await team.sendResult(id, { text: s.snapshot().lastReply ?? "", patch, branch: s.worktree.branch });
 }
 
+/** Everything that waits on the person, unbounded: tasks, runs, the store's and teammates' requests. */
+function needsNow(sessions, runs) {
+  const forRequests = requestAgent(catalog(), settings.get().defaultAgent);
+  return [
+    ...needsQueue({ sessions, runs, stored: storedNeeds() }),
+    ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: forRequests.agent?.label ?? null, refusal: forRequests.reason }),
+  ].sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
+}
+
+const workingCount = (sessions) => sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
+
+/** What Slack, the tray and the team list need, whether or not a window is open (effects.mjs). */
+function effectsView() {
+  const sessions = liveSessions();
+  const runs = runList();
+  const needs = needsNow(sessions, runs);
+  return { sessions, runs, needs, counts: { needs: needs.length, working: workingCount(sessions) }, preview: team?.data.team ? sharedNow(sessions) : null };
+}
+
 function snapshot() {
   const sessions = liveSessions();
   const runs = runList();
   const mates = teammates();
   const conflictMap = radar(sessions, mates);
-  const forRequests = requestAgent(catalog(), settings.get().defaultAgent);
-  const needs = [
-    ...needsQueue({ sessions, runs, stored: storedNeeds() }),
-    ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: forRequests.agent?.label ?? null, refusal: forRequests.reason }),
-  ].sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
-  const working = sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
+  const needs = needsNow(sessions, runs);
+  const working = workingCount(sessions);
   return {
     sessions,
     agents,
@@ -345,20 +361,32 @@ function snapshot() {
   };
 }
 
+let effects = null; // Slack, the tray and the team list, on their own signal (effects.mjs)
 let pushTimer = null;
 function pushState() {
+  effects?.changed();
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     const state = snapshot();
-    // Slack, when the person turned it on: what needs them, and runs that ended.
-    integrations?.watch({ needs: state.needs, runs: state.runs });
     for (const win of [panel, full, pill]) {
       if (win && !win.isDestroyed()) win.webContents.send("state", state);
     }
-    updateTray(state);
-    // Teammates get the same list the preview shows; team.mjs sends it only when it changed.
-    if (team?.data.team) team.publish(state.teamShare.preview);
   }, 40);
+}
+
+function startEffects() {
+  effects = createEffects({
+    view: effectsView,
+    sinks: {
+      // Slack, when the person turned it on: what needs them, and runs that ended.
+      slack: (v) => integrations?.watch({ needs: v.needs, runs: v.runs }),
+      tray: (v) => updateTray(v),
+      // Teammates get the same list the preview shows; team.mjs sends it only when it changed.
+      team: (v) => v.preview && team.publish(v.preview),
+    },
+    wait: 250,
+    log,
+  });
 }
 
 // ── Tray ─────────────────────────────────────────────────────────────
@@ -377,7 +405,7 @@ function trayImage(kind) {
 }
 
 let lastTrayKind = null;
-function updateTray(state = snapshot()) {
+function updateTray(state = effectsView()) {
   if (!tray) return;
   const kind = trayState(state);
   if (kind !== lastTrayKind) {
@@ -1672,6 +1700,7 @@ if (!app.requestSingleInstanceLock()) {
 
     registerIpc();
     applySettings();
+    startEffects();
     createTray();
     createPanel();
     syncPill();
@@ -1688,6 +1717,7 @@ if (!app.requestSingleInstanceLock()) {
     globalShortcut.unregisterAll();
     uiState?.flush();
     updates?.stop();
+    effects?.stop();
     notifier?.close();
     // Runs stop listening before their agents are closed: quitting is not
     // a failure, and the next start finds what was running and resumes it.

@@ -12,7 +12,7 @@ const TIMELINE = ".timeline h1";
 const secs = (o, full, quick) => (o.quick ? quick : full) * 1000;
 
 function start(o, data, opts = {}) {
-  return launch(data, { cores: o.cores, throttle: o.throttle, ...opts });
+  return launch(data, { cores: o.cores, throttle: o.throttle, cgroups: o.cgroups ?? [], ...opts });
 }
 
 const go = (page, detail) => page.eval(`window.dispatchEvent(new CustomEvent("sochen:go", { detail: ${JSON.stringify(detail)} })), true`);
@@ -33,10 +33,57 @@ function settled(page, count) {
   );
 }
 
-/** When the timeline first showed, and when the main process said it was ready, from the process start. */
-async function startupTimes(app) {
-  const shown = await whenShown(app.page, TIMELINE);
-  return { timelineMs: Math.round(shown.at - app.spawnedAt), mainReadyMs: app.readyAt ? app.readyAt - app.spawnedAt : null };
+/**
+ * The first moment the window takes a key: Ctrl K is sent, again and again,
+ * until the switcher it opens is on the page (the app's own handler ran).
+ * Each key waits for the check before it, so the switcher is never toggled shut.
+ */
+async function firstInput(app) {
+  const end = Date.now() + 60_000;
+  while (Date.now() < end) {
+    try {
+      await app.page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", modifiers: 2, windowsVirtualKeyCode: 75 });
+      await app.page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", modifiers: 2, windowsVirtualKeyCode: 75 });
+      if (await app.page.eval(`document.querySelector(".switcher input") !== null`)) {
+        const at = Date.now();
+        await app.page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+        await app.page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+        return at;
+      }
+    } catch {
+      // the first, blank document is being replaced
+    }
+    await sleep(10);
+  }
+  return null;
+}
+
+/**
+ * From the process starting: the first contentful paint, the first key the
+ * window takes, the timeline drawn ("settled": secondary), and the main
+ * process's "ready"; and the window's size.
+ */
+async function startupTimes(app, { input = true } = {}) {
+  const [shown, inputAt] = await Promise.all([whenShown(app.page, TIMELINE), input ? firstInput(app) : null]);
+  const fcp = await until(app.page, `(() => { const e = performance.getEntriesByName("first-contentful-paint")[0]; return e ? performance.timeOrigin + e.startTime : null; })()`, { timeout: 10_000, every: 20 }).catch(() => null);
+  const size = await app.page.eval(`[outerWidth, outerHeight]`).catch(() => null);
+  return {
+    fcpMs: fcp ? Math.round(fcp - app.spawnedAt) : null,
+    inputMs: inputAt ? inputAt - app.spawnedAt : null,
+    timelineMs: Math.round(shown.at - app.spawnedAt),
+    mainReadyMs: app.readyAt ? app.readyAt - app.spawnedAt : null,
+    window: size,
+  };
+}
+
+/** Median and range of each figure over runs. */
+function spread(runs, keys) {
+  const out = {};
+  for (const k of keys) {
+    const v = runs.map((r) => r[k]).filter((x) => typeof x === "number");
+    out[k] = v.length ? { median: median(v), min: Math.min(...v), max: Math.max(...v), n: v.length } : null;
+  }
+  return out;
 }
 
 // ── Startup ──────────────────────────────────────────────────────────
@@ -55,14 +102,15 @@ export async function startup(o) {
   runs.cold = { ...(await startupTimes(app)), cacheDropped: dropped };
   await sleep(1_500);
   await app.close();
-  for (let i = 0; i < (o.quick ? 2 : 4); i++) {
+  for (let i = 0; i < (o.runs ?? (o.quick ? 2 : 4)); i++) {
     app = await start(o, data);
     runs.warm.push(await startupTimes(app));
     await sleep(1_500);
     await app.close();
   }
-  const pick = (k) => median(runs.warm.map((r) => r[k]));
-  return { ...runs, warmMedian: { timelineMs: pick("timelineMs"), mainReadyMs: pick("mainReadyMs") } };
+  const keys = ["fcpMs", "inputMs", "timelineMs", "mainReadyMs"];
+  const pick = (k) => median(runs.warm.map((r) => r[k]).filter((x) => typeof x === "number"));
+  return { ...runs, warmMedian: Object.fromEntries(keys.map((k) => [k, pick(k)])), warmSpread: spread(runs.warm, keys) };
 }
 
 // ── Idle ─────────────────────────────────────────────────────────────
@@ -163,7 +211,7 @@ export async function history(o, { tasks = 2000 } = {}) {
   const data = await prepare(join(o.root, "history"), { history: tasks });
   const app = await start(o, data, { inspect: true });
   try {
-    const first = await startupTimes(app);
+    const first = await startupTimes(app, { input: false });
     await sleep(3_000);
     const out = { tasks, startup: first };
     out.api = {
@@ -257,6 +305,71 @@ export async function workspace(o, { lines = 20000, diffLines = 5000 } = {}) {
     const diffScroll = await scrollTest(app.page, ".diff-list, .diff-lines");
     const mem = await steadyMemory(app.pid, { samples: 1 });
     return { lines, diffLines, mainHeapMB, openMs: { thread: threadMs, diff: diffMs }, open: { longTasks: open.longTasks, domNodes: open.domNodes, jsHeapMB: open.jsHeapMB }, threadScroll, diffScroll, memory: mem };
+  } finally {
+    await app.close();
+  }
+}
+
+// ── Soak ─────────────────────────────────────────────────────────────
+
+/** Least-squares slope of y over x. */
+function slope(points) {
+  const n = points.length;
+  if (n < 2) return null;
+  const mx = points.reduce((s, p) => s + p[0], 0) / n;
+  const my = points.reduce((s, p) => s + p[1], 0) / n;
+  const num = points.reduce((s, p) => s + (p[0] - mx) * (p[1] - my), 0);
+  const den = points.reduce((s, p) => s + (p[0] - mx) ** 2, 0);
+  return den ? num / den : null;
+}
+
+/**
+ * Hours of ordinary work, to see whether memory keeps growing: one agent
+ * streams slowly into its open workspace (5 messages a second, a turn
+ * every few minutes), two more make a tool call every 2 s. Memory is
+ * sampled every 30 s; after a warm-up, the slope of PSS (per process kind
+ * too) and of the main heap, in MB per hour. Two hours by default.
+ */
+export async function soak(o, { minutes = 120, warmupMinutes = 2 } = {}) {
+  const data = await prepare(join(o.root, "soak"), { history: 50 });
+  const app = await start(o, data, { inspect: true, throttle: 1 });
+  const samples = [];
+  try {
+    await whenShown(app.page, TIMELINE);
+    const turnSecs = 180;
+    const id = await startTask(app.page, data.repo, `Long stream [bench:stream rate=5 secs=${turnSecs}]`);
+    for (let i = 0; i < 2; i++) await startTask(app.page, data.repo, `Keep checking [bench:trickle every=2000] ${i}`);
+    await go(app.page, { route: "task", taskId: id });
+    await whenShown(app.page, ".composer textarea");
+    const start = Date.now();
+    const end = start + minutes * 60_000;
+    let turns = 1;
+    while (Date.now() < end) {
+      await sleep(30_000);
+      const mem = await steadyMemory(app.pid, { samples: 1 });
+      await mainLagStart(app.main);
+      const heap = (await mainLagReport(app.main)).heapMB;
+      samples.push({ min: (Date.now() - start) / 60_000, pssMB: mem.pssMB, byKind: Object.fromEntries(Object.entries(mem.byKind).map(([k, v]) => [k, v.pssMB])), mainHeapMB: heap });
+      // The streaming agent's turn ended: the next one, as a person would send it.
+      const idle = await app.page.eval(`window.sochen.state().then((s) => ["idle", "done"].includes(s.sessions.find((x) => x.id === ${JSON.stringify(id)})?.status))`).catch(() => false);
+      if (idle) {
+        await app.page.eval(`window.sochen.prompt(${JSON.stringify(id)}, "Again [bench:stream rate=5 secs=${turnSecs}]")`);
+        turns++;
+      }
+    }
+    const after = samples.filter((s) => s.min >= Math.min(warmupMinutes, minutes / 2));
+    const perHour = (pick) => {
+      const k = slope(after.map((s) => [s.min / 60, pick(s)]));
+      return k === null ? null : Math.round(k * 10) / 10;
+    };
+    const kinds = Object.keys(samples.at(-1)?.byKind ?? {});
+    return {
+      minutes,
+      turns,
+      pssMB: { first: after[0]?.pssMB ?? null, last: samples.at(-1)?.pssMB ?? null, max: Math.max(...samples.map((s) => s.pssMB)) },
+      slopeMBPerHour: { pss: perHour((s) => s.pssMB), mainHeap: perHour((s) => s.mainHeapMB), byKind: Object.fromEntries(kinds.map((k) => [k, perHour((s) => s.byKind[k] ?? 0)])) },
+      samples,
+    };
   } finally {
     await app.close();
   }

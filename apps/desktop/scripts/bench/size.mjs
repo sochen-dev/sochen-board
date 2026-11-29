@@ -42,6 +42,17 @@ export function rendererBundle(dist = join(APP, "dist", "renderer")) {
   for (const [k, list] of Object.entries(groups)) out[k] = { files: list.length, rawKB: kb(sum(list, "raw")), gzipKB: kb(sum(list, "gzip")) };
   out.largestJs = groups.js.sort((a, b) => b.raw - a.raw).slice(0, 3).map((x) => ({ file: x.file, rawKB: kb(x.raw), gzipKB: kb(x.gzip) }));
   out.totalKB = kb(sum(all.map((f) => ({ raw: statSync(f).size })), "raw"));
+  // What each page loads before it runs: its script and the chunks it preloads (lazy pages come later).
+  out.pages = {};
+  for (const page of all.filter((f) => f.endsWith(".html"))) {
+    const html = readFileSync(page, "utf8");
+    const refs = [...html.matchAll(/<(?:script[^>]*\bsrc|link[^>]*rel="modulepreload"[^>]*\bhref)="\.?\/?([^"]+\.js)"/g)].map((m) => join(dist, m[1]));
+    const list = refs.filter((f) => existsSync(f)).map((f) => {
+      const raw = readFileSync(f);
+      return { raw: raw.length, gzip: gzipSync(raw, { level: 9 }).length };
+    });
+    out.pages[relative(dist, page)] = { scripts: list.length, rawKB: kb(sum(list, "raw")), gzipKB: kb(sum(list, "gzip")) };
+  }
   return out;
 }
 

@@ -14,7 +14,16 @@
  *   --only a,b       scenarios: startup idle0 idle50x5 busy5 stream history workspace store size
  *   --quick          shorter windows (a smoke test; numbers are noisier)
  *   --cores N        pin the app to N CPUs        --throttle N  renderer CPU N times slower
- *   --profile old-laptop                          the same as --cores 2 --throttle 4
+ *   --profile old-laptop                          the same as --cores 2 --throttle 4 --memory 1536 --swap 2048 --io 60 --iops 150
+ *   --memory MB      the app's memory ceiling (a control group; page cache counts)
+ *   --swap MB        a swap file for the run when the machine has no swap
+ *   --io MBps        reads from the app's disk, at most this fast  --iops N  and this many a second
+ *   --no-limits      none of the four above, even with the old-laptop profile
+ *   --runs N         warm starts in startup (default 4; 10 or more for figures to publish)
+ *   --repeat N       every scenario N times, in a rotating order; the tables show the
+ *                    median of the rounds and a list of ranges (min–max)
+ *   --soak-minutes N the soak scenario's length (default 120); soak runs only when named in --only
+ *   --screen WxH     the virtual screen under xvfb (default 1920x1080; the window takes 1440x900 of it)
  *   --package        also lay the app out with electron-builder --dir (installed size)
  *   --installers     also build the Linux deb and AppImage (may fetch packaging tools once)
  *   --out DIR        where results go (default: bench-results/<time>)
@@ -28,6 +37,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { cpus, platform, release, tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { APP, ELECTRON } from "./launch.mjs";
+import { applyLimits } from "./limits.mjs";
 import { markdown } from "./report.mjs";
 import * as scenarios from "./scenarios.mjs";
 import { mainCode, packaged, rendererBundle } from "./size.mjs";
@@ -44,7 +54,8 @@ if (platform() !== "linux") {
   process.exit(2);
 }
 if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !process.env.SOCHEN_BENCH_XVFB) {
-  const r = spawnSync("xvfb-run", ["-a", "-s", "-screen 0 1920x1080x24", process.execPath, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, SOCHEN_BENCH_XVFB: "1" } });
+  const screen = /^\d+x\d+$/.test(option("screen") ?? "") ? option("screen") : "1920x1080";
+  const r = spawnSync("xvfb-run", ["-a", "-s", `-screen 0 ${screen}x24`, process.execPath, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, SOCHEN_BENCH_XVFB: "1" } });
   if (r.error) {
     console.error("No display, and xvfb-run is not installed.");
     process.exit(2);
@@ -59,11 +70,27 @@ const o = {
   quick: flag("quick"),
   cores: Number(option("cores", oldLaptop ? 2 : 0)) || null,
   throttle: Number(option("throttle", oldLaptop ? 4 : 1)) || 1,
+  runs: Number(option("runs", 0)) || null,
   root: join(tmpdir(), `sochen-bench-${process.pid}`),
   log: (line) => console.log(`[bench] ${line}`),
 };
 const ALL = ["size", "store", "startup", "idle0", "idle50x5", "busy5", "stream", "history", "workspace"];
 const only = option("only")?.split(",").map((s) => s.trim()) ?? ALL;
+const repeat = Math.max(1, Number(option("repeat", 1)) || 1);
+
+// A slow, small machine: a memory ceiling with swap behind it, and a hard disk's reads (limits.mjs).
+const limits = flag("no-limits")
+  ? null
+  : applyLimits({
+      memoryMB: Number(option("memory", oldLaptop ? 1536 : 0)) || null,
+      swapMB: Number(option("swap", oldLaptop ? 2048 : 0)) || null,
+      readMBps: Number(option("io", oldLaptop ? 60 : 0)) || null,
+      readIops: Number(option("iops", oldLaptop ? 150 : 0)) || null,
+      root: o.root,
+      disk: APP,
+    });
+o.cgroups = limits?.procs ?? [];
+for (const note of limits?.notes ?? []) o.log(note);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const out = option("out", join(APP, "bench-results", `${stamp}-${profile}${o.quick ? "-quick" : ""}`));
 mkdirSync(out, { recursive: true });
@@ -74,11 +101,36 @@ if (!existsSync(join(APP, "dist", "renderer", "index.html"))) {
   execFileSync("pnpm", ["build"], { cwd: APP, stdio: "inherit" });
 }
 
+/** Rounds of results as one: each figure's median, and its range [min, max]. */
+function combine(list) {
+  const walk = (values) => {
+    const present = values.filter((v) => v !== undefined && v !== null);
+    if (!present.length) return { median: null, range: null };
+    if (present.every((v) => typeof v === "number")) {
+      const sorted = [...present].sort((a, b) => a - b);
+      return { median: sorted[Math.floor((sorted.length - 1) / 2)], range: [sorted[0], sorted.at(-1)] };
+    }
+    if (present.every((v) => v && typeof v === "object" && !Array.isArray(v))) {
+      const keys = [...new Set(present.flatMap(Object.keys))];
+      const median = {};
+      const range = {};
+      for (const k of keys) {
+        const w = walk(present.map((v) => v[k]));
+        median[k] = w.median;
+        if (w.range !== null) range[k] = w.range;
+      }
+      return { median, range };
+    }
+    return { median: present[0], range: null };
+  };
+  return walk(list);
+}
+
 const electronVersion = execFileSync(ELECTRON, ["-p", "process.versions.electron"], { encoding: "utf8", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } }).trim();
 const report = {
   profile,
   quick: o.quick,
-  options: { cores: o.cores, throttle: o.throttle, settings: option("settings") },
+  options: { cores: o.cores, throttle: o.throttle, settings: option("settings"), limits: limits?.applied ?? null, limitNotes: limits?.notes ?? [], repeat, runs: o.runs },
   startedAt: new Date().toISOString(),
   machine: { cpu: cpus()[0]?.model ?? "?", cpus: cpus().length, memGB: Math.round(totalmem() / 1e8) / 10, os: `${platform()} ${release()}`, electron: electronVersion },
   results: {},
@@ -101,20 +153,32 @@ const steps = {
   stream: () => scenarios.streaming(o, { rate: Number(option("rate", 200)), seconds: 60 }),
   history: () => scenarios.history(o, { tasks: 2000 }),
   workspace: () => scenarios.workspace(o, { lines: 20000, diffLines: 5000 }),
+  soak: () => scenarios.soak(o, { minutes: Number(option("soak-minutes", 120)) || 120 }),
 };
 
-for (const name of ALL.filter((n) => only.includes(n))) {
-  o.log(`${name}…`);
-  const t = Date.now();
-  try {
-    report.results[name] = await steps[name]();
-  } catch (err) {
-    report.results[name] = { error: String(err?.stack ?? err).split("\n").slice(0, 3).join(" ") };
-    o.log(`${name} failed: ${err.message}`);
+const chosen = [...ALL, "soak"].filter((n) => only.includes(n));
+const rounds = [];
+for (let round = 0; round < repeat; round++) {
+  // Each round starts one scenario later, so no scenario always runs first, or after the same one.
+  const order = chosen.map((_, i) => chosen[(i + round) % chosen.length]);
+  const results = {};
+  rounds.push(results);
+  for (const name of order) {
+    o.log(`${repeat > 1 ? `round ${round + 1}/${repeat}: ` : ""}${name}…`);
+    const t = Date.now();
+    try {
+      results[name] = await steps[name]();
+    } catch (err) {
+      results[name] = { error: String(err?.stack ?? err).split("\n").slice(0, 3).join(" ") };
+      o.log(`${name} failed: ${err.message}`);
+    }
+    o.log(`${name} done in ${Math.round((Date.now() - t) / 1000)} s`);
+    report.results = repeat > 1 ? combine(rounds).median : results;
+    if (repeat > 1) Object.assign(report, { rounds, ranges: combine(rounds).range });
+    writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2));
   }
-  o.log(`${name} done in ${Math.round((Date.now() - t) / 1000)} s`);
-  writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2));
 }
+limits?.cleanup();
 report.finishedAt = new Date().toISOString();
 writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2));
 writeFileSync(join(out, "results.md"), markdown(report));

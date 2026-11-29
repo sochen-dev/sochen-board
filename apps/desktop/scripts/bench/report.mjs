@@ -11,15 +11,22 @@ const scrolled = (x) => (x.scrollable === false ? "nothing scrolls (the content 
 export function markdown(r) {
   const out = [`# Benchmark: ${r.profile}`, "", `${r.startedAt} · ${r.machine.cpus} × ${r.machine.cpu} · ${r.machine.memGB} GB · ${r.machine.os} · Electron ${r.machine.electron}${r.quick ? " · **quick run** (shorter windows)" : ""}`, ""];
   if (r.options.cores || r.options.throttle > 1) out.push(`Throttled: ${r.options.cores ? `${r.options.cores} CPU core(s)` : "all cores"}, renderer CPU ${r.options.throttle}x slower (not in the idle runs, where the throttling's own CPU use would swamp the figure).`, "");
+  const lim = r.options.limits;
+  if (lim && Object.keys(lim).length) out.push(`Limits: ${[lim.memoryMB ? `memory ${lim.memoryMB} MB (page cache included)` : null, lim.swapMB ? `swap ${lim.swapMB} MB` : null, lim.readMBps ? `disk reads ${lim.readMBps} MB/s` : null, lim.readIops ? `${lim.readIops} reads/s` : null].filter(Boolean).join(", ")}.`, "");
+  for (const note of r.options.limitNotes ?? []) out.push(`Not limited: ${note}.`, "");
+  if (r.options.repeat > 1) out.push(`Each figure is the median of ${r.options.repeat} rounds, run in a rotating order; ranges are at the end.`, "");
   const s = r.results;
 
   if (s.startup && !s.startup.error) {
     const t = s.startup;
-    out.push("## Start (from the process starting)", "", table(["", "timeline shown", "main process ready"], [
-      ["first run (new profile)", v(t.firstRun.timelineMs, " ms"), v(t.firstRun.mainReadyMs, " ms")],
-      [`cold (page cache ${t.cold.cacheDropped ? "dropped" : "NOT dropped"})`, v(t.cold.timelineMs, " ms"), v(t.cold.mainReadyMs, " ms")],
-      [`warm (median of ${t.warm.length})`, v(t.warmMedian.timelineMs, " ms"), v(t.warmMedian.mainReadyMs, " ms")],
+    const cols = (x) => [v(x.fcpMs, " ms"), v(x.inputMs, " ms"), v(x.timelineMs, " ms"), v(x.mainReadyMs, " ms")];
+    const range = (k) => (t.warmSpread?.[k] ? ` (${t.warmSpread[k].min}–${t.warmSpread[k].max})` : "");
+    out.push("## Start (from the process starting)", "", table(["", "first contentful paint", "first key taken", "timeline drawn", "main process ready"], [
+      ["first run (new profile)", ...cols(t.firstRun)],
+      [`cold (page cache ${t.cold.cacheDropped ? "dropped" : "NOT dropped"})`, ...cols(t.cold)],
+      [`warm (median of ${t.warm.length}, min–max)`, ...["fcpMs", "inputMs", "timelineMs", "mainReadyMs"].map((k) => `${v(t.warmMedian[k], " ms")}${range(k)}`)],
     ]), "");
+    if (t.warm[0]?.window) out.push(`Window: ${t.warm[0].window.join(" × ")} px.`, "");
   }
 
   const idles = ["idle0", "idle50x5", "busy5"].filter((k) => s[k] && !s[k].error);
@@ -96,6 +103,7 @@ export function markdown(r) {
     if (b && !b.error) {
       out.push(table(["renderer", "files", "raw", "gzip"], ["js", "css", "fonts", "other"].map((k) => [k, v(b[k].files), v(b[k].rawKB, " KB"), v(b[k].gzipKB, " KB")])), "");
       out.push(`Largest scripts: ${b.largestJs.map((x) => `${x.file} ${x.rawKB} KB (${x.gzipKB} KB gzip)`).join(", ")}.`, "");
+      if (b.pages) out.push(`Loaded at start, per page: ${Object.entries(b.pages).map(([p, x]) => `${p} ${x.rawKB} KB in ${x.scripts} script(s) (${x.gzipKB} KB gzip)`).join("; ")}.`, "");
     }
     out.push(`Main-process code: ${s.size.main.files} files, ${s.size.main.rawKB} KB.`, "");
     const p = s.size.packaged;
@@ -106,6 +114,28 @@ export function markdown(r) {
         for (const t of ["deb", "AppImage"]) if (p[t]) out.push(`${t}: ${p[t].error ? `failed: ${p[t].error.split("\n").at(-1)}` : `${p[t].MB} MB (${p[t].file})`}`, "");
       }
     }
+  }
+
+  if (s.soak && !s.soak.error) {
+    const k = s.soak;
+    out.push(`## Soak: ${k.minutes} minutes of ordinary work`, "", table(["", ""], [
+      ["PSS sum, after warm-up → end (max)", `${v(k.pssMB.first, " MB")} → ${v(k.pssMB.last, " MB")} (${v(k.pssMB.max, " MB")})`],
+      ["PSS slope", v(k.slopeMBPerHour.pss, " MB/hour")],
+      ["by process kind", Object.entries(k.slopeMBPerHour.byKind).map(([n, x]) => `${n} ${x} MB/h`).join(", ")],
+      ["main heap slope", v(k.slopeMBPerHour.mainHeap, " MB/hour")],
+      ["turns streamed", v(k.turns)],
+    ]), "");
+  }
+
+  if (r.ranges) {
+    const at = (path) => path.split(".").reduce((x, key) => x?.[key], r.ranges);
+    const keys = [
+      ["startup.warmMedian.timelineMs", "warm start, timeline drawn (ms)"], ["startup.warmMedian.fcpMs", "warm start, first paint (ms)"], ["startup.warmMedian.inputMs", "warm start, first key (ms)"],
+      ["idle0.cpu.percent", "idle, 0 tasks: CPU %"], ["idle0.memory.pssMB", "idle, 0 tasks: PSS MB"], ["idle50x5.cpu.percent", "45 + 5 live: CPU %"], ["idle50x5.memory.pssMB", "45 + 5 live: PSS MB"],
+      ["stream.page.droppedPct", "stream: frames dropped %"], ["stream.page.inputToFrameMs.p95", "stream: key to frame p95 (ms)"], ["stream.page.longTasks.totalMs", "stream: long tasks total (ms)"],
+      ["history.api.stateMs.p50", "2k tasks: state() p50 (ms)"], ["workspace.openMs.thread", "workspace: thread shown (ms)"], ["workspace.openMs.diff", "workspace: diff shown (ms)"],
+    ].filter(([p]) => Array.isArray(at(p)));
+    if (keys.length) out.push(`## Ranges over ${r.options.repeat} rounds (min–max)`, "", table(["", "min", "max"], keys.map(([p, label]) => [label, ...at(p)])), "");
   }
 
   const failed = Object.entries(s).filter(([, x]) => x?.error);

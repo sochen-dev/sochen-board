@@ -142,7 +142,7 @@ export function dropCaches() {
  * `inspect` opens the main process's inspector. Returns handles to the
  * main window's page and, when asked, the main process.
  */
-export async function launch(data, { inspect = false, cores = null, throttle = 1, args = [] } = {}) {
+export async function launch(data, { inspect = false, cores = null, throttle = 1, args = [], cgroups = [] } = {}) {
   const port = await freePort();
   const inspectPort = inspect ? await freePort() : null;
   const flags = [
@@ -153,8 +153,14 @@ export async function launch(data, { inspect = false, cores = null, throttle = 1
     APP,
     ...args,
   ];
-  const command = cores ? "taskset" : ELECTRON;
-  const argv = cores ? ["-c", Array.from({ length: cores }, (_, i) => i).join(","), ELECTRON, ...flags] : flags;
+  let command = cores ? "taskset" : ELECTRON;
+  let argv = cores ? ["-c", Array.from({ length: cores }, (_, i) => i).join(","), ELECTRON, ...flags] : flags;
+  // The old-laptop limits (limits.mjs): the first process joins the control groups, then
+  // becomes the app, so every process the app starts is inside them from its first instruction.
+  if (cgroups.length) {
+    argv = ["-c", `${cgroups.map((f) => `echo $$ > '${f}'`).join(" && ")} && exec "$0" "$@"`, command, ...argv];
+    command = "/bin/sh";
+  }
   const spawnedAt = Date.now();
   const child = spawn(command, argv, { env: data.env, stdio: ["ignore", "pipe", "pipe"] });
   const output = [];

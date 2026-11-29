@@ -30,6 +30,12 @@ accepted. Sochen Board checks the signature itself before anything
 happens, and keeps only the key's public half (Settings shows how many
 are registered).
 
+**Adding another key** (a spare security key, say): Settings, Approvals
+and passkeys, **Add a passkey**. You confirm with a key that is already
+registered, then use the new one. Once a key is registered, a new
+registration never confirms a merge or an approval by itself, and never
+adds a key without that first confirmation.
+
 **No authenticator at all** (common on Linux): until a key is registered,
 Sochen Board asks you to type the task's name instead. That stops a stray
 click, not someone at your keyboard. Once a key is registered, typing is

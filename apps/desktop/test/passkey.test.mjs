@@ -11,7 +11,7 @@ import { Passkeys, b64url, decodeCbor, encodeCbor, parseAuthData } from "../main
 const ORIGIN = "http://localhost:43123";
 const sha256 = (d) => createHash("sha256").update(d).digest();
 
-function authenticator({ alg = -7, rpId = "localhost", flags = 0x05 } = {}) {
+function authenticator({ alg = -7, rpId = "localhost", flags = 0x05, name = "credential-0001" } = {}) {
   const pair = alg === -8 ? generateKeyPairSync("ed25519") : alg === -257 ? generateKeyPairSync("rsa", { modulusLength: 2048 }) : generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = pair.publicKey.export({ format: "jwk" });
   const raw = (s) => Buffer.from(s, "base64url");
@@ -21,7 +21,7 @@ function authenticator({ alg = -7, rpId = "localhost", flags = 0x05 } = {}) {
       : alg === -8
         ? new Map([[1, 1], [3, -8], [-1, 6], [-2, raw(jwk.x)]])
         : new Map([[1, 3], [3, -257], [-1, raw(jwk.n)], [-2, raw(jwk.e)]]);
-  const id = Buffer.from("credential-0001");
+  const id = Buffer.from(name);
   let counter = 0;
   const authData = (attested, f = flags) => {
     const head = Buffer.alloc(37);
@@ -159,4 +159,73 @@ test("authenticator data reads its flags and counter", () => {
   assert.equal(parsed.up && parsed.uv, true);
   assert.equal(parsed.signCount, 9);
   assert.throws(() => parseAuthData(Buffer.alloc(10)), /too short/);
+});
+
+test("a registration never confirms anything once a key is registered", () => {
+  // A page that builds its own key pair can always make a valid-looking
+  // registration; with a key already here it must prove it holds that key.
+  const { store, keys } = setup();
+  const device = authenticator();
+  keys.confirm(device.create(keys.begin("merge:t1").challenge), "merge:t1");
+  const forged = authenticator({ name: "page-made-0002" });
+  const start = keys.begin("merge:t2");
+  assert.equal(start.mode, "assert");
+  assert.throws(() => keys.confirm(forged.create(start.challenge), "merge:t2"), /confirm with it/);
+  assert.equal(store.passkeys().length, 1);
+  // Only an assertion is a proof while keys exist; typed and register are not.
+  for (const kind of ["typed", "register", "other"]) {
+    const { challenge } = keys.begin("merge:t2");
+    assert.throws(() => keys.confirm({ kind, challenge, text: "x" }, "merge:t2", { expected: "x" }));
+  }
+  assert.equal(store.passkeys().length, 1);
+});
+
+test("with no key yet, an assertion is not a proof", () => {
+  const { keys } = setup();
+  const device = authenticator();
+  const { challenge } = keys.begin("merge:t1");
+  assert.throws(() => keys.confirm(device.get(challenge), "merge:t1"), /needs your confirmation|not registered/);
+});
+
+test("adding a passkey takes an assertion from a key already registered", () => {
+  const { store, keys } = setup();
+  const device = authenticator();
+  keys.confirm(device.create(keys.begin("merge:t1").challenge), "merge:t1");
+  const second = authenticator({ name: "credential-0002" });
+
+  // The first step asks the registered key.
+  const ask = keys.beginAdd();
+  assert.equal(ask.mode, "assert");
+  assert.deepEqual(ask.credentials, [device.id]);
+  // A registration in place of that assertion adds nothing.
+  assert.throws(() => keys.add(second.create(ask.challenge)), /registered key first/);
+  assert.equal(store.passkeys().length, 1);
+
+  // An assertion opens one registration, for adding a key only.
+  const again = keys.beginAdd();
+  const { next } = keys.add(device.get(again.challenge));
+  assert.equal(next.mode, "register");
+  assert.deepEqual(next.credentials, [device.id]);
+  assert.throws(() => keys.confirm(second.create(next.challenge), "merge:t1"), /confirm with it|something else/);
+
+  const third = keys.beginAdd();
+  const opened = keys.add(device.get(third.challenge)).next;
+  assert.deepEqual(keys.add(second.create(opened.challenge)), { added: second.id });
+  assert.deepEqual(store.passkeys().map((k) => k.credentialId).sort(), [device.id, second.id].sort());
+  // Each step counts once.
+  assert.throws(() => keys.add(second.create(opened.challenge)), /already used/);
+  // The new key confirms risky actions like the first one.
+  assert.deepEqual(keys.confirm(second.get(keys.begin("merge:t3").challenge), "merge:t3"), { credentialId: second.id });
+});
+
+test("with no key yet, adding one is a plain registration", () => {
+  const { store, keys } = setup();
+  const device = authenticator();
+  const ask = keys.beginAdd();
+  assert.equal(ask.mode, "register");
+  assert.equal(ask.typedAllowed, false);
+  assert.throws(() => keys.add({ kind: "typed", challenge: ask.challenge, text: "x" }), /needs a passkey/);
+  const fresh = keys.beginAdd();
+  assert.deepEqual(keys.add(device.create(fresh.challenge)), { added: device.id });
+  assert.equal(store.passkeys().length, 1);
 });

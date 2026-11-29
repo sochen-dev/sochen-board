@@ -9,16 +9,22 @@
  * registers a key on this computer. Where there is no authenticator at
  * all, and no key has been registered, the page says so and asks for the
  * name to be typed instead.
+ *
+ * Once a key is registered, only that key confirms. Adding another one
+ * (Settings) asks the registered key first, then registers the new one.
  */
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, isError, type Challenge, type Proof } from "./api";
 import { Fingerprint } from "./icons";
 
 type Request = { action: "merge" | "runApprove"; id: string; step?: string };
 type Confirm = (request: Request) => Promise<Proof | null>;
+type AddKey = () => Promise<boolean>;
 
-const Ctx = createContext<Confirm>(async () => null);
-export const useConfirm = () => useContext(Ctx);
+const Ctx = createContext<{ confirm: Confirm; addKey: AddKey }>({ confirm: async () => null, addKey: async () => false });
+export const useConfirm = () => useContext(Ctx).confirm;
+/** Add another passkey: the registered key confirms first. Resolves true once it is added. */
+export const useAddPasskey = () => useContext(Ctx).addKey;
 
 const toB64url = (buf: ArrayBuffer) => {
   const bytes = new Uint8Array(buf);
@@ -43,6 +49,7 @@ async function ceremony(c: Challenge, signal: AbortSignal): Promise<Proof> {
         challenge: fromB64url(c.challenge),
         pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -8 }, { type: "public-key", alg: -257 }],
         authenticatorSelection: { userVerification: "required", residentKey: "discouraged" },
+        excludeCredentials: c.credentials.map((id) => ({ type: "public-key" as const, id: fromB64url(id) })),
         attestation: "none",
         timeout: 60_000,
       },
@@ -89,17 +96,38 @@ export function ConfirmHost({ user, platform, children }: { user: string | null;
     window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.().then(setPlatformKey, () => setPlatformKey(false));
   }, []);
 
-  const confirm = useCallback<Confirm>(async (request) => {
-    const result = await api().confirmBegin(request);
-    if (isError(result)) throw new Error(result.error);
+  const ask = useCallback((challenge: Challenge) => {
     back.current = document.activeElement as HTMLElement | null;
     return new Promise<Proof | null>((resolve) => {
       setError(null);
       setTyped("");
       setPhase("ready");
-      setOpen({ challenge: result, resolve });
+      setOpen({ challenge, resolve });
     });
   }, []);
+
+  const confirm = useCallback<Confirm>(async (request) => {
+    const result = await api().confirmBegin(request);
+    if (isError(result)) throw new Error(result.error);
+    return ask(result);
+  }, [ask]);
+
+  const addKey = useCallback<AddKey>(async () => {
+    const first = await api().passkeyAddBegin();
+    if (isError(first)) throw new Error(first.error);
+    const proof = await ask(first);
+    if (!proof) return false;
+    const step = await api().passkeyAdd(proof);
+    if (isError(step)) throw new Error(step.error);
+    if (!step.next) return Boolean(step.added);
+    const fresh = await ask(step.next);
+    if (!fresh) return false;
+    const done = await api().passkeyAdd(fresh);
+    if (isError(done)) throw new Error(done.error);
+    return Boolean(done.added);
+  }, [ask]);
+
+  const value = useMemo(() => ({ confirm, addKey }), [confirm, addKey]);
 
   const finish = (proof: Proof | null) => {
     abort.current?.abort();
@@ -141,7 +169,7 @@ export function ConfirmHost({ user, platform, children }: { user: string | null;
   const c = open?.challenge;
   const linuxNoKey = platform === "linux" && platformKey === false;
   return (
-    <Ctx.Provider value={confirm}>
+    <Ctx.Provider value={value}>
       {children}
       {c && (
         <div className="scrim" onKeyDown={(e) => e.key === "Escape" && finish(null)}>
@@ -172,7 +200,9 @@ export function ConfirmHost({ user, platform, children }: { user: string | null;
               <>
                 <span id="confirm-why" className="hint" style={{ textAlign: "center" }}>
                   {c.mode === "register"
-                    ? "The first time, this registers a key on this computer; only its public key is kept, in Sochen Board's local store. "
+                    ? c.credentials.length
+                      ? "This registers the new key on this computer; only its public key is kept, in Sochen Board's local store. "
+                      : "The first time, this registers a key on this computer; only its public key is kept, in Sochen Board's local store. "
                     : ""}
                   {platform === "win32"
                     ? "Windows Hello, your PIN or a security key. Sochen Board checks the signature before anything happens."

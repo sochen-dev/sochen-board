@@ -1120,6 +1120,13 @@ function registerIpc() {
     const { purpose, expected, describe } = riskyPurpose(request ?? {});
     return { ...passkeys.begin(purpose), expected, describe };
   });
+  // Adding another passkey (Settings): an assertion from a registered key first.
+  handle("passkey:addBegin", () => ({ ...passkeys.beginAdd(), expected: "", describe: "Add a passkey or security key on this computer." }));
+  handle("passkey:add", (proof) => {
+    const result = passkeys.add(proof);
+    if (result.next) return { next: { ...result.next, expected: "", describe: "Now use the new passkey or security key to add it." } };
+    return result;
+  });
   handle("needs:act", (key, actionId, payload) => act(key, actionId, payload ?? {}));
   handle("timeline", (zoom) => ({ timeline: timelineFor(["1h", "today", "since"].includes(zoom) ? zoom : "today") }));
   handle("switcher", (request) => switcher(request ?? {}));

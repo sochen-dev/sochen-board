@@ -21,10 +21,22 @@
  * registered, and only then, a typed confirmation is accepted, for
  * computers with neither a platform authenticator nor a key; the page
  * says plainly that it stops a stray click and nothing more.
+ *
+ * Which proof counts depends on the state here, never on what the page
+ * says it sent: with no key, a registration or the typed name; with a
+ * key, only an assertion from it. A page can always make a new key pair
+ * and a valid-looking registration, so once a key exists a registration
+ * proves nothing. Adding another key is its own two-step flow (Settings):
+ * an assertion from a registered key opens one registration challenge,
+ * good only for adding a key.
  */
 import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto";
 
 const TTL_MS = 3 * 60_000;
+
+/** The purposes of the two steps of adding a key; never a risky action's purpose. */
+const ADD = "passkey:add";
+const ADD_NEW = "passkey:add:new";
 
 export const b64url = (buf) => Buffer.from(buf).toString("base64url");
 export const fromB64url = (text) => Buffer.from(String(text ?? ""), "base64url");
@@ -219,20 +231,53 @@ export class Passkeys {
    * names it ("merge:<task id>"); the answer counts only for that action.
    */
   begin(purpose) {
+    if (String(purpose).startsWith(`${ADD}`)) throw new Error("adding a key has its own flow");
+    return this.challengeFor(String(purpose));
+  }
+
+  challengeFor(purpose, { mode = null } = {}) {
     const challenge = b64url(randomBytes(32));
     for (const [key, p] of this.pending) if (p.expires < this.now()) this.pending.delete(key);
-    this.pending.set(challenge, { purpose: String(purpose), expires: this.now() + TTL_MS });
+    this.pending.set(challenge, { purpose, expires: this.now() + TTL_MS });
     const keys = this.registered();
     return {
       challenge,
       rpId: this.rpId,
       user: this.user,
       // No key yet: the page registers one, and the registration confirms.
-      mode: keys.length ? "assert" : "register",
+      mode: mode ?? (keys.length ? "assert" : "register"),
+      // For an assertion, the keys that may answer; for a registration, the ones not to register again.
       credentials: keys.map((k) => k.credentialId),
       userId: b64url(sha256(`sochen-board:${this.user}`).subarray(0, 16)),
-      typedAllowed: keys.length === 0,
+      typedAllowed: keys.length === 0 && !purpose.startsWith(ADD),
     };
+  }
+
+  /**
+   * Step one of adding a key from Settings. With no key yet it is a plain
+   * registration; with one, the page must first answer with a registered key.
+   */
+  beginAdd() {
+    return this.challengeFor(ADD);
+  }
+
+  /**
+   * Step two: with no key, the registration itself; with one, an assertion
+   * from it, which opens one registration challenge (returned as `next`);
+   * step three is that registration, which adds the key.
+   */
+  add(proof) {
+    if (!proof || typeof proof !== "object") throw new Error("adding a key needs a passkey or security key");
+    const step = this.pending.get(proof.challenge)?.purpose;
+    if (!step) this.take(proof.challenge, ADD); // throws: not ours, or already used
+    if (step === ADD_NEW && proof.kind === "register") return { added: this.enroll({ ...proof, purpose: ADD_NEW }).credentialId };
+    if (this.registered().length === 0) {
+      if (proof.kind !== "register") throw new Error("adding a key needs a passkey or security key");
+      return { added: this.enroll({ ...proof, purpose: ADD }).credentialId };
+    }
+    if (proof.kind !== "assert") throw new Error("confirm with a registered key first, then add the new one");
+    this.verify({ ...proof, purpose: ADD });
+    return { next: this.challengeFor(ADD_NEW, { mode: "register" }) };
   }
 
   /** Take a challenge out of the pending set (it is never good twice). */
@@ -266,7 +311,13 @@ export class Passkeys {
   }
 
   /** First use: check the new credential and keep its public key. Confirms `purpose`. */
-  register({ challenge, purpose, clientDataJSON, attestationObject }) {
+  register(proof) {
+    if (this.registered().length) throw new Error("a passkey is registered here, so confirm with it");
+    return this.enroll(proof);
+  }
+
+  /** Check a new credential and keep its public key. Callers decide whether a new key may be added. */
+  enroll({ challenge, purpose, clientDataJSON, attestationObject }) {
     this.take(challenge, purpose);
     this.clientData(clientDataJSON, "webauthn.create", challenge);
     const { value: att } = decodeCbor(fromB64url(attestationObject));
@@ -308,11 +359,19 @@ export class Passkeys {
     return { typed: true };
   }
 
-  /** Check any of the three proofs for `purpose`; throws with the reason when it fails. */
+  /**
+   * Check the proof for `purpose`; throws with the reason when it fails.
+   * The proofs that count follow the state here: with a key registered,
+   * only an assertion; with none, a registration or the typed name.
+   */
   confirm(proof, purpose, { expected } = {}) {
     if (!proof || typeof proof !== "object") throw new Error("this needs your confirmation first");
+    if (String(purpose).startsWith(ADD)) throw new Error("adding a key has its own flow");
+    if (this.registered().length) {
+      if (proof.kind === "assert") return this.verify({ ...proof, purpose });
+      throw new Error("a passkey is registered here, so confirm with it");
+    }
     if (proof.kind === "register") return this.register({ ...proof, purpose });
-    if (proof.kind === "assert") return this.verify({ ...proof, purpose });
     if (proof.kind === "typed") return this.typed({ ...proof, purpose, expected });
     throw new Error("this needs your confirmation first");
   }

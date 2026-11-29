@@ -727,6 +727,8 @@ export interface Bridge {
   thread(id: string): Result<Thread>;
   diff(id: string): Result<{ base: string; files: DiffFile[]; truncated: boolean }>;
   confirmBegin(request: { action: "merge" | "runApprove"; id: string; step?: string }): Result<Challenge>;
+  passkeyAddBegin(): Result<Challenge>;
+  passkeyAdd(proof: Proof): Result<{ next?: Challenge; added?: string }>;
   act(key: string, actionId: string, payload?: { text?: string; proof?: Proof; option?: string }): Result;
   timeline(zoom: Settings["zoom"]): Result<{ timeline: Timeline }>;
   switcher(request: { text?: string; current?: string | null }): Result<{ groups: { id: string; label: string; items: SwitchItem[] }[] }>;

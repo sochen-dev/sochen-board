@@ -10,6 +10,7 @@ import type { Navigate } from "../Shell";
 import { AgentChip, AgentUseNote, CopyLine, InstallHelp, ONLY_YOU, useAction } from "../ui";
 import { TeamSharing } from "./TeamSharing";
 import { UpdatesRow } from "../Updates";
+import { useAddPasskey } from "../Confirm";
 
 /** What the app read about how Antigravity is signed in. */
 const DETECTED: Record<AgentInfo["auth"], string> = {
@@ -187,6 +188,32 @@ function ContextHelp({ status, path, save }: { status: ContextStatus | null; pat
   );
 }
 
+/** Another key (a spare security key, say). With one registered, it confirms first. */
+function AddPasskey({ count }: { count: number }) {
+  const addKey = useAddPasskey();
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      if (await addKey()) setNote({ text: "Added.", error: false });
+    } catch (err) {
+      setNote({ text: (err as Error).message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Row label="Add a passkey" hint={count ? "Confirm with a key already registered, then use the new one." : "Registers a key now instead of at the first confirmation."}>
+      <span className="row">
+        {note && <span role={note.error ? "alert" : "status"} className={note.error ? "error" : "muted"}>{note.text}</span>}
+        <button className="btn" onClick={add} disabled={busy}>Add a passkey…</button>
+      </span>
+    </Row>
+  );
+}
+
 export function Accounts({ state, section, go }: { state: AppState; section: "accounts" | "settings"; go: Navigate }) {
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
   const { error, run, busy } = useAction();
@@ -291,6 +318,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               >
                 <span className="muted">{state.platform === "win32" ? "Windows Hello or a key" : "A security key"}</span>
               </Row>
+              <AddPasskey count={state.passkeys} />
               {state.platform === "linux" && (
                 <p className="hint" style={{ margin: 0 }}>Linux has no built-in authenticator here. Without a security key, and until one is registered, Sochen Board asks you to type the task's name instead: that stops a stray click, not someone at your keyboard.</p>
               )}

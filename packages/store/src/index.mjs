@@ -123,6 +123,9 @@ class Store {
     this.statements = new Map();
     this.closed = false;
     this.depth = 0; // how deep in transaction() we are
+    // Goes up with every event appended and every transaction committed in
+    // this process, so a caller can keep a read until the store changes.
+    this.revision = 0;
   }
 
   /** A prepared statement, made once per store. */
@@ -152,6 +155,7 @@ class Store {
       const result = fn();
       if (result && typeof result.then === "function") throw new Error("a transaction must be synchronous");
       this.db.exec(outer ? "COMMIT" : `RELEASE ${savepoint}`);
+      if (outer) this.revision++;
       return result;
     } catch (err) {
       try {
@@ -186,6 +190,7 @@ class Store {
       kind,
       JSON.stringify(payload),
     );
+    this.revision++;
     return eventRow(row);
   }
 

@@ -60,6 +60,8 @@ export declare function ftsQuery(text: string): string;
 export interface Store {
   readonly path: string;
   readonly version: number;
+  /** Goes up with each event appended and each transaction committed in this process: keep a read until it moves. */
+  readonly revision: number;
   /** The underlying connection (node:sqlite DatabaseSync). */
   readonly db: import("node:sqlite").DatabaseSync;
   /** A prepared statement, cached per store. */

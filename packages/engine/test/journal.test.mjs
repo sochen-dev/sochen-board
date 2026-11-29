@@ -108,3 +108,33 @@ test("today means since local midnight", () => {
   ];
   assert.equal(today(events, now).length, 1);
 });
+
+test("the journal's today is the same as filtering the whole log, kept until an event comes in or the day turns", () => {
+  let now = new Date(2026, 9, 15, 14, 0).getTime();
+  const store = { appendEvent() {} };
+  const journal = new Journal(store, { now: () => now });
+  const at = (d, h) => new Date(2026, 9, d, h, 0).toISOString();
+  journal.events = [
+    { at: at(14, 22), type: "turn", verdict: "green", ms: 5 },
+    { at: at(15, 9), type: "turn", verdict: "red", name: "a", ms: 7 },
+    // Out of order, as an import leaves it: older than the day, after one of today's.
+    { at: at(13, 9), type: "merged" },
+    { at: at(15, 10), type: "merged" },
+  ];
+  const first = journal.today();
+  assert.deepEqual(first.events, today(journal.events, now));
+  assert.deepEqual(first.digest, digest(today(journal.events, now)));
+  assert.equal(first.turns, 1);
+  // Nothing new: the very same answer.
+  assert.equal(journal.today(), first);
+  journal.add({ type: "turn", verdict: "green", ms: 3 });
+  const second = journal.today();
+  assert.notEqual(second, first);
+  assert.equal(second.turns, 2);
+  assert.equal(second.digest.green, 1);
+  // The next day: yesterday's events drop out.
+  now = new Date(2026, 9, 16, 8, 0).getTime();
+  assert.deepEqual(journal.today().events, []);
+  journal.add({ type: "merged" });
+  assert.equal(journal.today().digest.merged, 1);
+});

@@ -58,6 +58,27 @@ export class Journal {
     return entry;
   }
 
+  /**
+   * The events of the local calendar day, and their digest. The log only
+   * grows at its end, so the first event of the day is found once and the
+   * digest is worked out again only when an event came in or the day
+   * turned: every state the windows are sent asks for this.
+   */
+  today(now = this.now()) {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    const from = start.getTime();
+    const c = this.todayCache;
+    if (c && c.day === from && c.length === this.events.length && c.list === this.events) return c.value;
+    // Everything before the first event of the day is older: that is where the scan stops.
+    let first = c && c.list === this.events && c.day <= from ? c.first : 0;
+    while (first < this.events.length && Date.parse(this.events[first].at) < from) first++;
+    const events = this.events.slice(first).filter((e) => Date.parse(e.at) >= from);
+    const value = { events, digest: digest(events), turns: events.filter((e) => e.type === "turn").length };
+    this.todayCache = { day: from, first, length: this.events.length, list: this.events, value };
+    return value;
+  }
+
   since(iso) {
     const from = Date.parse(iso);
     return this.events.filter((e) => Date.parse(e.at) >= from);

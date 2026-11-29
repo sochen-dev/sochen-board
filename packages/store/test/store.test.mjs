@@ -299,3 +299,17 @@ test("an item the OS was told about is remembered", async (t) => {
   assert.equal(store.wasNotified("ask:t1:r1"), true);
   assert.equal(store.db.prepare("SELECT count(*) AS n FROM notified").get().n, 1);
 });
+
+test("the revision goes up with each event and each committed transaction, and not on reads", async (t) => {
+  const { store, cleanup } = await tempStore({ now: ticking() });
+  t.after(cleanup);
+  const r0 = store.revision;
+  store.appendEvent({ kind: "started", taskId: "t1", payload: { name: "one" } });
+  assert.equal(store.revision, r0 + 1);
+  store.needsYou();
+  store.listTasks();
+  store.events();
+  assert.equal(store.revision, r0 + 1);
+  store.transaction(() => store.sql("INSERT INTO receipts (request_id, scope, result, created_at) VALUES ('k', 's', '{}', 'now')").run());
+  assert.equal(store.revision, r0 + 2);
+});

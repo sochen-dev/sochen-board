@@ -158,6 +158,12 @@ and keeps the issue on the run for `to: source`.
 - **Power.** With the setting on, no run starts or resumes on battery. While
   runs are working, the app keeps the computer from suspending.
 
+On the board a run is named for its work: the title it was started with
+(a factory item's), else the issue or ticket it came from, else the first
+line of its `task` input (or its first input). Each step's agent shows
+under that name, with the step and the workflow beside it in small text
+("implement · step 1 of 5 in implement-review-merge").
+
 Everything a run does is recorded in the local store's event log, next to
 the board's tasks. The orchestrator itself sends nothing anywhere; the
 agents it starts talk to their own services, as they do in your terminal,

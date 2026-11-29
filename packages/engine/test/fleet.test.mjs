@@ -173,6 +173,20 @@ test("direct fleet launches keep one writer per checkout", async () => {
   assert.throws(() => fleet.launch({ agent: AGENT, cwd: dir, name: "second" }), /workspace is busy/);
 });
 
+test("a workflow step's task carries its place in the run, and the repo it is for", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-step-"));
+  const fleet = new Fleet({ record: false });
+  fleets.push(fleet);
+  const step = { runId: "run-1", workflow: "implement-review-merge", step: "implement", index: 1, total: 5, repo: "/work/web" };
+  const snap = fleet.launch({ agent: AGENT, cwd: dir, name: "Show skeleton rows while prices load", step });
+  assert.equal(snap.name, "Show skeleton rows while prices load");
+  assert.deepEqual(snap.step, step);
+  assert.equal(snap.repo, "/work/web");
+  const plain = fleet.launch({ agent: AGENT, cwd: await mkdtemp(join(tmpdir(), "sochen-plain-")), name: "plain" });
+  assert.equal(plain.step, null);
+  assert.equal(plain.repo, plain.cwd);
+});
+
 test("a permission request blocks the session until answered", async () => {
   const { s } = await one();
   s.prompt("ask before writing");

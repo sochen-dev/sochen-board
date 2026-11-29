@@ -45,7 +45,8 @@ test("a person step waits in the store's needs-you list until approved, then the
   const { orch, store, runner, id } = await waitingForPerson();
   assert.deepEqual(orch.get(id).waiting, [{ step: "approve", ask: "Ship it? The agent said: all done, tests pass", answer: "approve" }]);
   const needs = store.needsYou().find((n) => n.id === id);
-  assert.deepEqual([needs.tier, needs.reason, needs.title], [0, "approve: Ship it? The agent said: all done, tests pass", `ask · ${needs.project.split(/[\\/]/).pop()}`]);
+  // No input to name the work by: the workflow's own name is the last resort.
+  assert.deepEqual([needs.tier, needs.reason, needs.title], [0, "approve: Ship it? The agent said: all done, tests pass", "ask"]);
   assert.equal(attempts(store, id)[1].status, "waiting_person");
 
   orch.answer({ runId: id, step: "approve" });
@@ -373,4 +374,42 @@ steps:
   assert.equal(await git(repo, ["log", "-1", "--format=%s"]), "ship: add the feature");
   assert.equal(stepRow(store, id, "build").generation, 1, "what succeeded is not redone");
   assert.equal(store.listTasks().find((t) => t.id === id).status, "merged");
+});
+
+// ── Names ──────────────────────────────────────────────────────────────
+
+test("a run and its agents are named for the work, with the workflow and step beside it", async () => {
+  const repo = await tempRepo();
+  const { orch, store, runner } = await setup();
+  orch.register(workflow(`name: build-and-check
+inputs:
+  task:
+    description: What to build.
+steps:
+  - id: build
+    prompt: "{{inputs.task}}"
+  - id: approve
+    needs: [build]
+    person: "Ship it?"
+`));
+  orch.start();
+  const id = orch.startRun({ workflow: "build-and-check", repo, inputs: { task: "Show skeleton rows while prices load.\nKeep the layout still." } });
+  await settle(orch, () => runner.starts.length === 1);
+  const { spec } = runner.starts[0];
+  assert.equal(spec.name, "Show skeleton rows while prices load.");
+  assert.deepEqual(spec.step, { runId: id, workflow: "build-and-check", step: "build", index: 1, total: 2, repo });
+  assert.equal(orch.get(id).title, "Show skeleton rows while prices load.");
+  assert.equal(orch.get(id).inputs.task.startsWith("Show skeleton rows"), true);
+  assert.equal(store.listTasks({ limit: 5 }).find((t) => t.id === id).title, "Show skeleton rows while prices load.");
+});
+
+test("a run's given title, then its source's, come before its input", async () => {
+  const { runTitle } = await import("../src/orchestrator.mjs");
+  const source = JSON.stringify({ service: "github", ref: "acme/web#7", url: null, title: "Cart total ignores quantity" });
+  assert.equal(runTitle({ task: "The text below comes from GitHub…", _source: source, _title: "Cart total, again" }, "fix"), "Cart total, again");
+  assert.equal(runTitle({ task: "The text below comes from GitHub…", _source: source }, "fix"), "Cart total ignores quantity");
+  assert.equal(runTitle({ other: "", task: "Tidy the logs" }, "fix"), "Tidy the logs");
+  assert.equal(runTitle({ bug: "  \n  Null address on guest checkout\nmore" }, "fix"), "Null address on guest checkout");
+  assert.equal(runTitle({}, "fix"), "fix");
+  assert.ok(runTitle({ task: "x".repeat(400) }, "fix").length <= 120);
 });

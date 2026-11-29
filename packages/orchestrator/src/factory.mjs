@@ -500,7 +500,7 @@ export class Factories extends EventEmitter {
     const input = this.inputOf(workflowId);
     let runId;
     try {
-      runId = this.orch.startRun({ workflow: workflowId, repo: f.repo, inputs: input ? { [input]: task ?? item.title } : {}, source, requestId });
+      runId = this.orch.startRun({ workflow: workflowId, repo: f.repo, inputs: input ? { [input]: task ?? item.title } : {}, source, title: item.title, requestId });
     } catch (err) {
       return this.hold(item, `could not start: ${err.message}`);
     }

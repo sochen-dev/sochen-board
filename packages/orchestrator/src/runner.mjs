@@ -30,8 +30,8 @@ export class FleetRunner {
     return this.launched.has(sessionId);
   }
 
-  start({ key, name, agent, cwd, prompt, permission = "ask", resume = null, handoff = null }, hooks) {
-    const snap = this.fleet.launch({ agent, cwd, name, prompt, id: key, permission, resume, handoff, verify: false });
+  start({ key, name, agent, cwd, prompt, permission = "ask", resume = null, handoff = null, step = null }, hooks) {
+    const snap = this.fleet.launch({ agent, cwd, name, prompt, id: key, permission, resume, handoff, step, verify: false });
     this.launched.add(snap.id);
     const s = this.fleet.get(snap.id);
     let lastActivity = s.lastActivityAt;

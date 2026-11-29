@@ -31,7 +31,7 @@ import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { agentFamily } from "@sochen/engine/fleet.mjs";
 import { validationKey } from "@sochen/engine/outcome.mjs";
 import { testCommandFor, verifyRepo } from "@sochen/engine/verify.mjs";
@@ -82,6 +82,28 @@ export class PermanentError extends Error {
 
 /** The run's own record of where it came from, kept beside its inputs. Not a valid input name. */
 const SOURCE_KEY = "_source";
+/** The name of the work a run does, when its starter gave one (a factory item's title). Not a valid input name either. */
+const TITLE_KEY = "_title";
+const OWN_KEYS = new Set([SOURCE_KEY, TITLE_KEY]);
+/** A run's inputs as its workflow declares them, without the run's own keys. */
+const declared = (inputs) => Object.entries(inputs ?? {}).filter(([k]) => !OWN_KEYS.has(k));
+
+/**
+ * What a run is working on, in the person's words: the title it was
+ * started with, the issue or ticket it came from, or its first input
+ * ("Show skeleton rows while prices load"). The workflow's own name is
+ * only the last resort, so the board shows the work, not the plumbing.
+ */
+export function runTitle(inputs, workflowName = null) {
+  const own = typeof inputs?.[TITLE_KEY] === "string" ? inputs[TITLE_KEY].trim() : "";
+  if (own) return clip(own, 120);
+  const source = json(inputs?.[SOURCE_KEY]);
+  if (typeof source?.title === "string" && source.title.trim()) return clip(source.title.trim(), 120);
+  const values = declared(inputs);
+  const text = values.find(([k]) => k === "task")?.[1] ?? values.find(([, v]) => String(v ?? "").trim())?.[1] ?? "";
+  const line = firstLine(text);
+  return line ? clip(line, 120) : (workflowName ?? "workflow");
+}
 
 /** A source item, checked: { service, ref, url, title }, all short text. */
 function sourceOf(source) {
@@ -354,7 +376,7 @@ export class Orchestrator extends EventEmitter {
   // ── Requests from the person (each carries an optional request id) ──
 
   /** Queue a run of a workflow's latest version. Returns its id. */
-  startRun({ workflow, repo, inputs = {}, source = null, requestId = null }) {
+  startRun({ workflow, repo, inputs = {}, source = null, title = null, requestId = null }) {
     if (!repo || !existsSync(repo)) throw new Error("pick a folder that exists");
     const from = sourceOf(source);
     const id = this.tx(() => {
@@ -376,6 +398,7 @@ export class Orchestrator extends EventEmitter {
       }
       // Where the run came from (an issue, an error, a ticket), for "notify: to: source".
       if (from) values[SOURCE_KEY] = JSON.stringify(from);
+      if (typeof title === "string" && title.trim()) values[TITLE_KEY] = title.trim().slice(0, 300);
       const runId = `run-${randomBytes(6).toString("hex")}`;
       const at = iso(this.now());
       this.sql(
@@ -389,7 +412,7 @@ export class Orchestrator extends EventEmitter {
         );
       });
       // The run is a task on the board: its title, its repo, and later what it needs from you.
-      this.event("started", runId, { title: `${def.name} · ${basename(repo)}`, project: repo, agent: "workflow", workflow: def.name, version: wf.version, ...(from ? { source: from } : {}) });
+      this.event("started", runId, { title: runTitle(values, def.name), project: repo, agent: "workflow", workflow: def.name, version: wf.version, ...(from ? { source: from } : {}) });
       if (requestId) this.sql("INSERT INTO receipts (request_id, scope, result, created_at) VALUES (?, 'run.start', ?, ?)").run(requestId, JSON.stringify({ runId }), at);
       return runId;
     });
@@ -973,10 +996,14 @@ export class Orchestrator extends EventEmitter {
       }),
     };
     const workflow = this.workflow(run.workflowId)?.name ?? "workflow";
+    // The agent's task is named for the work; where it sits in the workflow travels beside it.
+    const top = this.steps(run.id).filter((s) => !s.parent);
+    const at = top.findIndex((s) => s.id === (step.parent ? this.stepNamed(run.id, step.parent)?.id : step.id));
     try {
       live.handle = this.runner.start({
         key: `${run.id}-a${a.id}`,
-        name: `${workflow} · ${step.name}`,
+        name: runTitle(run.inputs, workflow),
+        step: { runId: run.id, workflow, step: step.name, index: at + 1, total: top.length, repo: run.repo },
         agent: step.spec.agent,
         cwd,
         prompt,
@@ -1279,7 +1306,7 @@ export class Orchestrator extends EventEmitter {
   mergeMessage(run, step) {
     if (step.spec.message) return this.render(run, step.spec.message);
     const wf = this.workflow(run.workflowId);
-    const task = firstLine(Object.entries(run.inputs).find(([k]) => k !== SOURCE_KEY)?.[1] ?? "") || run.id;
+    const task = firstLine(declared(run.inputs)[0]?.[1] ?? "") || run.id;
     const gate = this.steps(run.id).filter((s) => s.kind === "gate" && s.output).at(-1);
     const subject = clip(`${wf?.name ?? "workflow"}: ${task}`, 72);
     const body = gate ? `\n\nChecked by Sochen Board: ${gate.output.command ?? "tests"} ${gate.output.verdict}, ${gate.output.reason}.` : "";
@@ -1343,10 +1370,11 @@ export class Orchestrator extends EventEmitter {
     });
     return {
       id: run.id,
+      title: runTitle(run.inputs, wf?.name ?? null),
       workflow: wf?.name ?? null,
       version: wf?.version ?? null,
       repo: run.repo,
-      inputs: Object.fromEntries(Object.entries(run.inputs).filter(([k]) => k !== SOURCE_KEY)),
+      inputs: Object.fromEntries(declared(run.inputs)),
       source: json(run.inputs[SOURCE_KEY]),
       notifications: this.notifications(run),
       status: run.status,

@@ -197,7 +197,7 @@ export declare class Orchestrator extends EventEmitter {
     workflows: { id: number; name: string; version: number; added: boolean; description: string | null; inputs: Workflow["inputs"]; file: string }[];
     errors: DefinitionError[];
   }>;
-  startRun(request: { workflow: string | number; repo: string; inputs?: Record<string, string>; source?: Partial<RunSource> | null; requestId?: string | null }): string;
+  startRun(request: { workflow: string | number; repo: string; inputs?: Record<string, string>; source?: Partial<RunSource> | null; title?: string | null; requestId?: string | null }): string;
   answer(request: { runId: string; step: string; approve?: boolean; text?: string | null; requestId?: string | null }): { message: number; duplicate?: true };
   cancel(runId: string, options?: { requestId?: string | null }): { message: number; duplicate?: true };
   retry(runId: string, options?: { requestId?: string | null }): { message: number; duplicate?: true };

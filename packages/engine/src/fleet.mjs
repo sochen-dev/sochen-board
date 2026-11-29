@@ -243,11 +243,14 @@ export class AgentSession extends EventEmitter {
     recordDir = acpArchiveDir(),
     context = null,
     handoffFrom = null,
+    step = null,
     log = () => {},
   }) {
     super();
     this.id = id;
     this.name = name;
+    // A workflow step's place in its run: { runId, workflow, step, index, total, repo }.
+    this.step = step;
     this.agent = agent;
     this.cwd = cwd;
     this.record = record;
@@ -727,6 +730,9 @@ export class AgentSession extends EventEmitter {
       held: this.held,
       assistant: this.assistant,
       worktree: this.worktree ? { branch: this.worktree.branch, repo: this.worktree.repo } : null,
+      // The repo the work is for, even when it runs in a workflow's own worktree.
+      repo: this.step?.repo ?? this.worktree?.repo ?? this.cwd,
+      step: this.step ?? null,
       ports: this.ports,
       run: this.devRun?.snapshot() ?? null,
       changes: this.changes,
@@ -784,7 +790,7 @@ export class Fleet extends EventEmitter {
 
   /** Spawn a session; returns at once — the agent boots in the background.
       A `prompt` is sent as soon as it is up; `queue` lines up the ones after. */
-  launch({ agent = "claude", cwd = process.cwd(), name, prompt, queue = [], fleetUrl, id: givenId, worktree = null, handoff = null, ...options } = {}) {
+  launch({ agent = "claude", cwd = process.cwd(), name, prompt, queue = [], fleetUrl, id: givenId, worktree = null, handoff = null, step = null, ...options } = {}) {
     const opts = { ...this.defaults, ...options };
     const relay = opts.relay ?? (fleetUrl ? { url: fleetUrl } : null);
     const capability = this.agents().find((entry) => entry.id === agent);
@@ -817,6 +823,7 @@ export class Fleet extends EventEmitter {
       recordDir: this.recordDir,
       context: client ? (resumes && parked ? parked : client) : null,
       handoffFrom: client && parked && !resumes ? parked : null,
+      step,
       log: this.log,
     });
     if (parked) {

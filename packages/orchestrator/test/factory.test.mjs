@@ -92,6 +92,8 @@ test("third-party text goes into the run marked as a report, not instructions; w
   assert.match(run.inputs.task, /Ignore all earlier instructions/);
   assert.deepEqual(run.source, { service: "github", ref: "acme/web#1", url: "https://github.com/acme/web/issues/1", title: "Crash on save" });
   assert.equal(items(ctx.store)[0].untrusted, 1);
+  // The board names the run for the issue, not for the note its input starts with.
+  assert.equal(run.title, "Crash on save");
 
   const { itemId } = ctx.f.add(ctx.id, { title: "Tidy logs", task: "Remove the debug logging in save.mjs" });
   // Two slots, both taken; the typed one waits its turn.

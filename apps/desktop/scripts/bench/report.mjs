@@ -10,7 +10,7 @@ const scrolled = (x) => (x.scrollable === false ? "nothing scrolls (the content 
 
 export function markdown(r) {
   const out = [`# Benchmark: ${r.profile}`, "", `${r.startedAt} · ${r.machine.cpus} × ${r.machine.cpu} · ${r.machine.memGB} GB · ${r.machine.os} · Electron ${r.machine.electron}${r.quick ? " · **quick run** (shorter windows)" : ""}`, ""];
-  if (r.options.cores || r.options.throttle > 1) out.push(`Throttled: ${r.options.cores ? `${r.options.cores} CPU core(s)` : "all cores"}, renderer CPU ${r.options.throttle}x slower.`, "");
+  if (r.options.cores || r.options.throttle > 1) out.push(`Throttled: ${r.options.cores ? `${r.options.cores} CPU core(s)` : "all cores"}, renderer CPU ${r.options.throttle}x slower (not in the idle runs, where the throttling's own CPU use would swamp the figure).`, "");
   const s = r.results;
 
   if (s.startup && !s.startup.error) {
@@ -42,7 +42,7 @@ export function markdown(r) {
       ["key to next frame", dist(x.page.inputToFrameMs)],
       ["state pushes", `${x.page.statePushes.count} (${x.page.statePushes.perSecond}/s), gap ${dist(x.page.statePushes.gapMs)}, size ${dist(x.page.statePushes.bytes, " B")}`],
       ["main event-loop delay", `p50 ${x.mainLoopLagMs.p50} ms · p99 ${x.mainLoopLagMs.p99} ms · max ${x.mainLoopLagMs.max} ms; main CPU ${x.mainLoopLagMs.cpuPct} %`],
-      ["app CPU", `${x.cpu.percent} % of a core (${Object.entries(x.cpu.byKind).map(([n, c]) => `${n} ${c}`).join(", ")})`],
+      ["app CPU" + (r.options.throttle > 1 ? " (inflated: DevTools throttling spends CPU itself)" : ""), `${x.cpu.percent} % of a core (${Object.entries(x.cpu.byKind).map(([n, c]) => `${n} ${c}`).join(", ")})`],
       ["peak PSS", v(x.cpu.peakPssMB, " MB")],
       ["last message shown after the stream", v(x.catchUpMs, typeof x.catchUpMs === "number" ? " ms" : "")],
     ]), "");

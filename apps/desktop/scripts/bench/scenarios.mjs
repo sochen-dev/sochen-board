@@ -75,7 +75,9 @@ export async function startup(o) {
  */
 export async function idle(o, { history = 0, live = 0, busy = false } = {}) {
   const data = await prepare(join(o.root, `idle-${history}-${live}${busy ? "-busy" : ""}`), { history });
-  const app = await start(o, data, { inspect: true });
+  // DevTools CPU throttling burns CPU of its own in the page's process, so idle CPU is
+  // measured without it (the core limit still applies).
+  const app = await start(o, data, { inspect: true, throttle: 1 });
   try {
     await whenShown(app.page, TIMELINE);
     for (let i = 0; i < live; i++) await startTask(app.page, data.repo, busy ? `Keep checking prices [bench:trickle every=2000] ${i}` : `Tidy the totals [bench:quick] ${i}`);

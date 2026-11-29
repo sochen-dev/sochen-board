@@ -188,7 +188,11 @@ that leak after use (old chat history, a relay that kept the invite) open
 nothing: a hello under that key is ignored, and the relay alone cannot
 add a member. The joiner gets the team key once the inviter's app has
 seen the hello, so the inviter's app has to come online once after the
-code is used. We chose this over rotating the team key after each join:
+code is used, and within a day of the code's expiry: after that the
+one-time key is forgotten. A hello the joiner signed after the code
+expired is not welcomed, and neither is one under a code revoked on the
+inviter's computer, even if the relay did not hear the revoke or kept
+the invite anyway. We chose this over rotating the team key after each join:
 rotation would also keep a leaked invite from opening later traffic, but
 the invite would still carry the key that was current until then.
 

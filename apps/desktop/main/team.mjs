@@ -43,8 +43,11 @@ const MAX_REQUESTS = 60;
 const SEEN_IDS = 2_000;
 // A direct message older than the relay keeps anything is refused.
 const MAX_AGE_MS = 30 * 24 * 3_600_000;
-// How long after an invite expires its one-time key is kept, for a hello still on its way.
-const PENDING_GRACE_MS = 7 * 24 * 3_600_000;
+// How long after an invite expires its one-time key is kept, for a hello
+// sent in time that this computer had not seen yet (it was off).
+const PENDING_GRACE_MS = 24 * 3_600_000;
+// How far a joiner's clock may run ahead of the invite's expiry.
+const CLOCK_SKEW_MS = 5 * 60_000;
 // Shown on the Team page when a teammate's new key is more than one generation ahead.
 export const MISSED_KEY = "You missed a key change; ask a teammate for a new invite code.";
 
@@ -243,9 +246,13 @@ export class Team extends EventEmitter {
 
   async revokeInvite(id) {
     const t = this.mustHaveTeam();
+    // Dead here first, whatever the relay says: its one-time key is forgotten
+    // and a hello under it is never welcomed, even from a relay that kept it.
+    t.revokedInvites = [...new Set([...(t.revokedInvites ?? []), id])].slice(-100);
+    t.pending = (t.pending ?? []).filter((p) => p.invite !== id);
+    this.persist();
     await this.relay().call("DELETE", `/v1/teams/${t.id}/invites/${id}`);
     t.invites = (t.invites ?? []).filter((i) => i.id !== id);
-    t.pending = (t.pending ?? []).filter((p) => p.invite !== id);
     this.persist();
   }
 
@@ -644,9 +651,17 @@ export class Team extends EventEmitter {
       this.unopened = [...this.unopened, m].slice(-50);
       return;
     }
+    // Revoked here, or seen too long after it expired: the code is dead.
+    if ((t.revokedInvites ?? []).includes(pending.invite) || this.now() > pending.expiresAt + PENDING_GRACE_MS) {
+      t.pending = t.pending.filter((p) => p !== pending);
+      this.persist();
+      return;
+    }
     const opened = open([pending], m.blob, { team: t.id, from: m.from });
     const body = opened.body ?? {};
     if (body.kind !== "join" || typeof body.box !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.box)) return;
+    // The joiner signs when they said hello; a hello made after the invite expired is not a join.
+    if (!Number.isFinite(opened.at) || opened.at > pending.expiresAt + CLOCK_SKEW_MS) return;
     t.pending = t.pending.filter((p) => p !== pending);
     t.roster[m.from] = { name: short(body.name, 60) || "Teammate", box: body.box, seenAt: this.now() };
     this.persist();

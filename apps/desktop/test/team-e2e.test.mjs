@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import { startSync } from "@sochen/sync";
 import { b64u } from "@sochen/sync/protocol.mjs";
 import { MISSED_KEY, Team } from "../main/team.mjs";
+import { relayClient } from "../main/team-client.mjs";
 import { currentKey, decodeInvite, newTeamKey, open, openFrom, openInvite, seal, wrapFor } from "../main/team-crypto.mjs";
 import { shareTask } from "../main/team-share.mjs";
 import { SECRET, secretSession } from "./team-fixtures.mjs";
@@ -29,7 +30,7 @@ function memoryVault() {
   };
 }
 
-const member = () => new Team({ vault: memoryVault(), log: (l) => process.env.TEAM_DEBUG && console.log(l), pollWait: 1, membersMs: 150, publishDelayMs: 10, heartbeatMs: 60_000, rotateDelayMs: 300 });
+const member = (over = {}) => new Team({ vault: memoryVault(), log: (l) => process.env.TEAM_DEBUG && console.log(l), pollWait: 1, membersMs: 150, publishDelayMs: 10, heartbeatMs: 60_000, rotateDelayMs: 300, ...over });
 
 async function until(what, check, ms = 8_000) {
   const end = Date.now() + ms;
@@ -406,6 +407,78 @@ test("a used code and its invite, leaked later, give neither the team key nor a 
     assert.equal(relay.sync.db.prepare("SELECT count(*) AS n FROM messages WHERE recipient = ?").get(eve.me).n, 0, "no key was wrapped to eve");
   } finally {
     for (const t of [alice, bob, eve]) t.stop();
+    await relay.close();
+  }
+});
+
+test("an invite revoked here, or past its expiry, gets no team key even through a relay that kept it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  let shift = 0;
+  let relayDown = false;
+  // Alice's clock can be moved on, and her relay made unreachable for one call.
+  const client = (o) => {
+    const real = relayClient(o);
+    return { call: (method, path, ...rest) => (relayDown && method === "DELETE" ? Promise.reject(new Error("the relay did not answer")) : real.call(method, path, ...rest)) };
+  };
+  const alice = member({ now: () => Date.now() + shift, client });
+  const others = [];
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    // Alice's loop is paused: each hello is handed to her directly, as a relay that kept the invite would.
+    alice.stop();
+    const teamId = alice.view().team.id;
+    let seq = 100_000;
+    const helloFor = async (code, at = Date.now()) => {
+      const { invite, secret } = decodeInvite(code);
+      const kept = relay.sync.db.prepare("SELECT blob FROM invites WHERE id = ?").get(invite).blob;
+      const once = openInvite(secret, kept, { team: teamId, invite }).once;
+      const who = member();
+      others.push(who);
+      relay.sync.db.prepare("INSERT INTO members (team, key, box, joined_at) VALUES (?, ?, ?, ?)").run(teamId, who.me, who.keys.box, Date.now());
+      const blob = seal({ ...once, n: 0 }, { team: teamId, from: who.me, body: { kind: "join", name: "Joiner", box: who.keys.box }, signPrivate: who.keys.signPrivate, at });
+      return { who, m: { seq: ++seq, from: who.me, to: alice.me, blob } };
+    };
+    const wrappedTo = (who) => relay.sync.db.prepare("SELECT count(*) AS n FROM messages WHERE recipient = ?").get(who.me).n;
+
+    // Revoked here while the relay was unreachable: dead on this computer all the same.
+    const revoked = await alice.invite();
+    const r = await helloFor(revoked.code);
+    relayDown = true;
+    await assert.rejects(alice.revokeInvite(decodeInvite(revoked.code).invite), /did not answer/);
+    relayDown = false;
+    await alice.receive(r.m).catch(() => {});
+    assert.equal(trusted(alice, r.who.me), false);
+    assert.equal(wrappedTo(r.who), 0);
+
+    // A hello signed after the invite expired is not a join, within the grace or not.
+    const late = await alice.invite({ ttlMs: 60_000 });
+    const l = await helloFor(late.code, Date.parse(late.expiresAt) + 3_600_000);
+    shift = 2 * 3_600_000;
+    await alice.receive(l.m).catch(() => {});
+    assert.equal(trusted(alice, l.who.me), false);
+    assert.equal(wrappedTo(l.who), 0);
+
+    // Seen more than a day after expiry: dead, even when signed in time.
+    shift = 0;
+    const old = await alice.invite({ ttlMs: 60_000 });
+    const o = await helloFor(old.code);
+    shift = 26 * 3_600_000;
+    await alice.receive(o.m).catch(() => {});
+    assert.equal(trusted(alice, o.who.me), false);
+    assert.equal(wrappedTo(o.who), 0);
+    assert.ok(!alice.data.team.pending.some((p) => p.invite === decodeInvite(old.code).invite), "its one-time key was kept");
+
+    // Signed in time and seen within the grace (this computer was off): welcomed.
+    shift = 0;
+    const ok = await alice.invite({ ttlMs: 60_000 });
+    const k = await helloFor(ok.code);
+    shift = 2 * 3_600_000;
+    await alice.receive(k.m);
+    assert.equal(trusted(alice, k.who.me), true);
+    assert.equal(wrappedTo(k.who), 1);
+  } finally {
+    for (const t of [alice, ...others]) t.stop();
     await relay.close();
   }
 });

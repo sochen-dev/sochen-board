@@ -81,7 +81,9 @@ Check it: `curl https://relay.example.org/v1/health` answers `{"ok":true}`.
    through a channel you trust. It works once and expires after a day;
    anyone who gets it first can join. Your teammate gets the team key
    when your app next sees their hello, so keep Sochen Board running (or
-   open it again) after they join.
+   open it again) after they join, and within a day of the code
+   expiring. A code you revoke, or a hello made after the code expired,
+   gets no team key, even if a relay kept the invite.
 3. **Join:** your teammate opens Team, **Join with a code**, and pastes it.
 4. **Share:** in **Agents and settings → Settings → What your team sees**,
    turn on each repo to share. Every repo is off until you do, and

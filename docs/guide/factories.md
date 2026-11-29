@@ -79,7 +79,8 @@ One file per repo, holding one or more factories under `factories:`.
 - Each item is claimed once and survives restarts. An item already open
   in another task is skipped; one you dismiss never starts again.
 - Text from an issue or error reaches the agent as a report, not as
-  instructions.
+  instructions: inside one fenced block it cannot close, with that said
+  before and after it, and comments only from the project's own people.
 - **The stop rule:** over the last `last` finished items, when the share
   of merges later reverted reaches `reverts`, or the share of red or
   unclear test runs reaches `red`, the factory pauses itself and says why.

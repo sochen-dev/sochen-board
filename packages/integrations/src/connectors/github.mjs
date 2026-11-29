@@ -25,6 +25,9 @@
  *   Comments (issues and pull requests alike):
  *   GET/POST /repos/{owner}/{repo}/issues/{n}/comments
  *   https://docs.github.com/en/rest/issues/comments
+ *   A task's prompt takes only comments whose `author_association` is
+ *   OWNER, MEMBER or COLLABORATOR (people with a say in the repo).
+ *   https://docs.github.com/en/graphql/reference/enums#commentauthorassociation
  *
  *   Rate limits: 403 or 429 with retry-after, or x-ratelimit-remaining: 0
  *   and x-ratelimit-reset (http.mjs waits for either).
@@ -36,6 +39,9 @@ import { tagOf } from "../message.mjs";
 const API = "https://api.github.com";
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const REF = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/;
+
+/** Who may write into a task's prompt through a comment. */
+const TRUSTED_COMMENTERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 const marker = (key) => `<!-- sochen-board:${tagOf(key)} -->`;
 
@@ -134,8 +140,8 @@ export const github = {
           async get(ref) {
             const { repo, number } = parseRef(ref);
             const issue = (await get(`${repoPath(repo)}/issues/${number}`)).data;
-            const said = (await comments(repo, number, { max: 30 })).slice(-20);
-            const body = [issue.body ?? "", ...said.map((c) => `Comment by ${c.user?.login ?? "someone"}:\n${c.body ?? ""}`)].filter(Boolean).join("\n\n");
+            // Anyone can comment on a public issue; only people with a say in the repo reach the prompt.
+            const said = (await comments(repo, number, { max: 100 })).filter((c) => TRUSTED_COMMENTERS.has(c.author_association)).slice(-20);
             return {
               service: "GitHub",
               ref: `${repo}#${number}`,
@@ -143,7 +149,8 @@ export const github = {
               url: issue.html_url,
               links: [issue.html_url],
               meta: [issue.state, issue.labels?.map((l) => l.name).join(", ")].filter(Boolean),
-              body,
+              body: issue.body ?? "",
+              comments: said.map((c) => ({ author: c.user?.login ?? "someone", body: c.body ?? "" })),
             };
           },
         },

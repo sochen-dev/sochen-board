@@ -124,7 +124,9 @@ export const linear = {
             );
             const issue = data.issue;
             if (!issue) throw new IntegrationError("linear: there is no such issue", { service: "linear" });
-            const said = issue.comments?.nodes ?? [];
+            // Comments synced in from outside the workspace (a customer through an
+            // integration) have no workspace user; only members' comments reach the prompt.
+            const said = (issue.comments?.nodes ?? []).filter((c) => c?.user);
             return {
               service: "Linear",
               ref: issue.identifier,
@@ -132,7 +134,8 @@ export const linear = {
               url: issue.url,
               links: [issue.url],
               meta: [issue.state?.name, issue.priorityLabel, issue.labels?.nodes?.map((l) => l.name).join(", ")].filter(Boolean),
-              body: [issue.description ?? "", ...said.map((c) => `Comment by ${c.user?.name ?? "someone"}:\n${c.body ?? ""}`)].filter(Boolean).join("\n\n"),
+              body: issue.description ?? "",
+              comments: said.map((c) => ({ author: c.user.name ?? "someone", body: c.body ?? "" })),
             };
           },
         },

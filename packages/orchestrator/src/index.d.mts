@@ -266,6 +266,7 @@ export declare function factoryDigest(factory: Factory): string;
 export declare function route(stations: Station[], item: { source: string; labels?: string[]; title?: string }): Station | null;
 export declare function writeFactory(repo: string, spec: object, options?: { agents?: Record<string, string> }): Promise<{ file: string; text: string }>;
 export declare function untrustedNote(service: string): string;
+export declare function untrustedAfter(service: string): string;
 export declare function markUntrusted(text: string, source: string): string;
 
 export type Measure = { value: number | null; n: number };

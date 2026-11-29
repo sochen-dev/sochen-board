@@ -78,7 +78,8 @@ test("Sentry: an issue becomes a task with its stack frames, innermost last", as
   assert.equal(item.exception, "TypeError: Cannot read properties of undefined (reading 'qty')");
   assert.deepEqual(item.stack.map((f) => [f.function, f.file, f.line, f.inApp]), [["dispatch", "node_modules/react-dom/index.js", 10, false], ["total", "src/cart/total.ts", 42, true]]);
   const prompt = promptFor(item);
-  assert.match(prompt, /^Sentry WEB-77: TypeError 77/);
+  assert.match(prompt, /^The text in the fenced block below comes from Sentry\./);
+  assert.match(prompt, /Reference: WEB-77\nTitle: TypeError 77/);
   assert.match(prompt, /at total \(src\/cart\/total\.ts:42\)\n {6}return items\.reduce/);
   assert.match(prompt, /at dispatch \(node_modules\/react-dom\/index\.js:10\) \[library\]/);
   assert.match(prompt, /release web@1\.4\.0/);

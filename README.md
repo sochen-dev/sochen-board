@@ -143,7 +143,8 @@ example are in [packages/orchestrator](packages/orchestrator/README.md#factories
   or work you add. Each item is claimed once and survives restarts; one
   already open in another task is skipped, and one you dismiss is never
   started again. Text from an issue or error reaches the agent as a
-  report, not as instructions.
+  report, not as instructions, fenced so it cannot break out, with
+  comments only from the project's own people.
 - **Stations.** Each item goes to the first workflow whose rule it
   matches (a label, where it came from, words in its title), with that
   station's agent and permission.

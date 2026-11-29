@@ -58,6 +58,8 @@ export type SourceDetail = {
   exception?: string | null;
   stack?: { function: string | null; file: string | null; line: number | null; inApp: boolean; code: string | null }[];
   notes?: string[];
+  /** Only from people with a say in the repo or workspace (the connector filters). */
+  comments?: { author: string; body: string }[];
 };
 
 export type Dedupe = "marker" | "id" | "metadata" | "natural" | "none";
@@ -112,6 +114,13 @@ export declare function allowedFields(list: Field[], ticked: string[] | null | u
 export declare function runMessage(run: object, options?: { status?: string; fields?: string[] | null; note?: string | null }): string;
 export declare function needMessage(need: object, options?: { fields?: string[] | null }): string;
 export declare function promptFor(item: SourceDetail, options?: { max?: number }): string;
+/** The sentences before and after a block of another service's text. */
+export declare function untrustedNote(service: string): string;
+export declare function untrustedAfter(service: string): string;
+/** A backtick fence longer than any run of backticks or tildes in the text. */
+export declare function fenceFor(text: string): string;
+/** Text from another service in a block it cannot close, the instruction before and after. */
+export declare function fenceUntrusted(service: string, text: string): string;
 export declare function tagOf(key: string): string;
 export declare function uuidOf(key: string): string;
 

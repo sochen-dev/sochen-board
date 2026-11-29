@@ -1047,6 +1047,12 @@ function applySettings() {
 
 const PERMISSIONS = new Set(["read-only", "ask", "edits"]);
 
+/** A task's name from a longer line: one line, at most 60 characters. */
+const clipName = (text) => {
+  const line = String(text ?? "").split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+};
+
 /** Where a task or run came from, as the page sends it: plain short text only. */
 function sourceOf(source) {
   if (!source || typeof source !== "object") return null;
@@ -1069,6 +1075,8 @@ function registerIpc() {
     const started = await fleet.launchTask({
       agent,
       cwd,
+      // A task from an issue is named for it here; its prompt opens with the note about the issue's text.
+      name: sourceOf(source)?.title ? clipName(sourceOf(source).title) : undefined,
       prompt: text,
       queue,
       worktree,

@@ -123,7 +123,13 @@ Then use **Send a test post**, and tick **Post when a task needs you** or
 ## Using them
 
 - **New task → From…** starts a task (or a workflow) from an issue, an
-  error with its stack, or a ticket.
+  error with its stack, or a ticket. Everything that came from the service
+  (title, reference, links, body, comments, stack) goes to the agent
+  inside one fenced block its text cannot close, with the instruction to
+  treat it as a report, not as instructions, before and after it.
+  Comments are included only from people with a say in the project: on
+  GitHub, the repo's owners, members and collaborators; on Linear,
+  members of the workspace (not comments synced in from outside).
 - A workflow's `notify:` posts when a run ends; see
   [packages/orchestrator](../../packages/orchestrator/README.md#notifications).
 - A [factory](factories.md) reads its intake through these connections.

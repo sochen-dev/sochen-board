@@ -217,3 +217,28 @@ test("a diff bigger than the cap is cut at a line, not buffered whole or refused
   assert.ok(all.text.startsWith(cut.text));
   await assert.rejects(gitCapped(dir, ["diff", "no-such-revision"]), /no-such-revision|unknown revision|ambiguous/);
 });
+
+test("worktree changes on one repo wait for each other; eight tasks starting together all get theirs", async () => {
+  const { onWorktrees } = await import("../src/worktree.mjs");
+  const order = [];
+  let release;
+  const first = onWorktrees("/some/repo", () => new Promise((r) => (release = r)).then(() => order.push("first")));
+  const second = onWorktrees("/some/repo/", () => order.push("second"));
+  const failing = onWorktrees("/some/repo", () => Promise.reject(new Error("git said no")));
+  const after = onWorktrees("/some/repo", () => order.push("after a failure"));
+  const other = onWorktrees("/another/repo", () => order.push("another repo"));
+  await other;
+  assert.deepEqual(order, ["another repo"]);
+  release();
+  await Promise.all([first, second, after]);
+  await assert.rejects(failing, /git said no/);
+  assert.deepEqual(order, ["another repo", "first", "second", "after a failure"]);
+
+  const { dir, root } = await repo();
+  const made = await Promise.all(Array.from({ length: 8 }, (_, i) => createWorktree({ cwd: dir, id: `together-${i}`, root })));
+  assert.equal(new Set(made.map((w) => w.path)).size, 8);
+  const listed = await git(dir, ["worktree", "list", "--porcelain"]);
+  for (const w of made) assert.ok(listed.includes(w.path));
+  await Promise.all(made.map((w) => removeWorktree(w)));
+  assert.doesNotMatch(await git(dir, ["worktree", "list", "--porcelain"]), /together-/);
+});

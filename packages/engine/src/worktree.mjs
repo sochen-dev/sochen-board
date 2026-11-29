@@ -39,6 +39,26 @@ export function git(cwd, args, { timeout = 60_000, env = null } = {}) {
   });
 }
 
+const worktreeQueues = new Map(); // repo → the end of its queue of worktree changes
+
+/**
+ * Run `fn` once every git worktree add, remove or prune already started on
+ * `repo` in this process is over. Two at once race: one reads the other's
+ * half-written entry under .git/worktrees and fails ("failed to read
+ * .../commondir"), which a busy machine makes likely when a fan-out makes
+ * its children's worktrees, or two tasks start in one repo together.
+ */
+export function onWorktrees(repo, fn) {
+  const key = resolve(repo);
+  const run = (worktreeQueues.get(key) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.then(() => {}, () => {});
+  worktreeQueues.set(key, tail);
+  tail.then(() => {
+    if (worktreeQueues.get(key) === tail) worktreeQueues.delete(key);
+  });
+  return run;
+}
+
 /** Where worktrees live: short, outside the repo, per user. */
 export function worktreeRoot(env = process.env, platform = process.platform) {
   if (env.SOCHEN_WORKTREES) return env.SOCHEN_WORKTREES;
@@ -83,7 +103,7 @@ export async function createWorktree({ cwd, id, root = worktreeRoot(), branch: w
   const branch = wanted ? await checkBranchName(repo, wanted) : `sochen/${id}`;
   const path = join(root, id);
   await mkdir(root, { recursive: true });
-  await git(repo, ["worktree", "add", "-b", branch, path, base]);
+  await onWorktrees(repo, () => git(repo, ["worktree", "add", "-b", branch, path, base]));
   await linkDependencies(repo, path);
   return { repo, path, branch, base };
 }
@@ -224,7 +244,7 @@ async function unlinkDependencies(path) {
 /** Remove the worktree and its branch. */
 export async function removeWorktree(wt) {
   await unlinkDependencies(wt.path);
-  await git(wt.repo, ["worktree", "remove", "--force", wt.path]).catch(() => {});
+  await onWorktrees(wt.repo, () => git(wt.repo, ["worktree", "remove", "--force", wt.path])).catch(() => {});
   // Windows keeps a folder while a process that just closed still has it as
   // its working directory, and git leaves it behind empty. rmdir only ever
   // removes an empty folder, so retrying it cannot touch anyone's files.
@@ -232,8 +252,11 @@ export async function removeWorktree(wt) {
     await rmdir(wt.path).catch(() => {});
     if (existsSync(wt.path)) await new Promise((r) => setTimeout(r, 200));
   }
-  await git(wt.repo, ["worktree", "prune"]).catch(() => {});
-  await git(wt.repo, ["branch", "-D", wt.branch]).catch(() => {});
+  await onWorktrees(wt.repo, async () => {
+    await git(wt.repo, ["worktree", "prune"]).catch(() => {});
+    // Deleting a branch reads every worktree's entry too, to see whether one has it out.
+    await git(wt.repo, ["branch", "-D", wt.branch]).catch(() => {});
+  });
   await sweepWorktrees(dirname(wt.path));
 }
 

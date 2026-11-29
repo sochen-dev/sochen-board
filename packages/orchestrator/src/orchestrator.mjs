@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { agentFamily } from "@sochen/engine/fleet.mjs";
 import { validationKey } from "@sochen/engine/outcome.mjs";
 import { testCommandFor, verifyRepo } from "@sochen/engine/verify.mjs";
-import { createWorktree, git, linkDependencies, mergeWorktree, removeWorktree, repoRoot, worktreeChanges, worktreeRoot } from "@sochen/engine/worktree.mjs";
+import { createWorktree, git, linkDependencies, mergeWorktree, onWorktrees, removeWorktree, repoRoot, worktreeChanges, worktreeRoot } from "@sochen/engine/worktree.mjs";
 import { iso, systemClock } from "./clock.mjs";
 import { alreadyMerged, checkpointRef, commitWork, restoreCheckpoint, saveCheckpoint, treeOf } from "./git.mjs";
 import { policyFor } from "@sochen/engine/agent-policy.mjs";
@@ -1143,9 +1143,11 @@ export class Orchestrator extends EventEmitter {
     if (existsSync(path) && (await git(path, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => null)) === branch) return made();
     const branchExists = await git(repo, ["rev-parse", "-q", "--verify", `refs/heads/${branch}`]).then(() => true, () => false);
     if (!branchExists) return createWorktree({ cwd, id, root });
-    await git(repo, ["worktree", "prune"]).catch(() => {});
     await mkdir(root, { recursive: true });
-    await git(repo, ["worktree", "add", path, branch]);
+    await onWorktrees(repo, async () => {
+      await git(repo, ["worktree", "prune"]).catch(() => {});
+      await git(repo, ["worktree", "add", path, branch]);
+    });
     await linkDependencies(repo, path);
     return made();
   }

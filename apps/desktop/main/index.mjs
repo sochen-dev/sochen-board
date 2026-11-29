@@ -39,7 +39,7 @@ import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
 import { testCommandFor } from "@sochen/engine/verify.mjs";
 import { git, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
-import { Journal, digest, today } from "@sochen/engine/journal.mjs";
+import { Journal, digest } from "@sochen/engine/journal.mjs";
 import { FleetRunner, Orchestrator, formatError } from "@sochen/orchestrator";
 import { openStore } from "@sochen/store";
 import { describeAgents, permissionsFor } from "./agents-info.mjs";
@@ -56,7 +56,7 @@ import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
 import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
 import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
-import { leadsToMerge, needsQueue, repoOf, stepLine } from "./needs.mjs";
+import { boundNeeds, leadsToMerge, needsQueue, repoOf, stepLine } from "./needs.mjs";
 import { createNotifier } from "./notify.mjs";
 import { NotificationGate } from "./notify-policy.mjs";
 import { Passkeys } from "./passkey.mjs";
@@ -64,6 +64,7 @@ import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
 import { TOKEN_HEADER, onOrigin, servePages } from "./serve.mjs";
 import { Settings } from "./settings.mjs";
+import { SLICES, SliceHub, viewSlices } from "./slices.mjs";
 import { overlaps } from "./conflicts.mjs";
 import { Team } from "./team.mjs";
 import { borrowPrompt, localReviewPrompt, requestView, teamItems, teamNote, teammateReviewPrompt, teammateSwitchItems } from "./team-board.mjs";
@@ -160,43 +161,44 @@ function runList(limit = 40) {
   return orchestrator && !orchestrator.stopped ? orchestrator.list({ limit }) : [];
 }
 
-function runIds() {
-  try {
-    return new Set(store.sql("SELECT id FROM runs").all().map((r) => r.id));
-  } catch {
-    return new Set();
-  }
+/**
+ * A read of the store, kept until the store changes (its revision moves):
+ * every state the windows are sent asks for these, and with a long history
+ * each costs milliseconds.
+ */
+function storeRead(fn, fallback) {
+  let at = -1;
+  let value = fallback;
+  return () => {
+    const revision = store.revision ?? NaN;
+    if (revision !== at) {
+      try {
+        value = fn();
+      } catch {
+        value = fallback;
+      }
+      at = revision;
+    }
+    return value;
+  };
 }
 
-function storedNeeds() {
-  try {
-    return store.needsYou();
-  } catch {
-    return [];
-  }
-}
+const runIds = storeRead(() => new Set(store.sql("SELECT id FROM runs").all().map((r) => r.id)), new Set());
+const storedNeeds = storeRead(() => store.needsYou(), []);
+const recentTasks = storeRead(() => store.listTasks({ limit: 60 }), []);
 
 /** Past tasks for the Threads list: the store's, without workflow runs and live ones. */
 function history(live) {
-  let rows = [];
-  try {
-    rows = store.listTasks({ limit: 60 });
-  } catch {
-    return [];
-  }
   const runs = runIds();
   const ids = new Set(live.map((s) => s.id));
-  const known = catalog();
-  return rows
+  return recentTasks()
     .filter((t) => !runs.has(t.id) && !ids.has(t.id))
-    .map(({ id, title, agent, status, verdict, project, updatedAt }) => ({ id, title, agent, status, verdict, project, updatedAt, continueWith: continueWith(known, agent) }));
+    .map(({ id, title, agent, status, verdict, project, updatedAt }) => ({ id, title, agent, status, verdict, project, updatedAt, continueWith: continueWith(agents, agent) }));
 }
 
-function usage() {
-  const d = digest(today(journal.events));
-  const turns = today(journal.events).filter((e) => e.type === "turn").length;
+function usage(day = journal.today()) {
   const cost = fleet.list().reduce((sum, s) => sum + (typeof s.costUsd === "number" ? s.costUsd : 0), 0);
-  return { agentMs: d.agentMs, turns, green: d.green, merged: d.merged, costUsd: cost || null };
+  return { agentMs: day.digest.agentMs, turns: day.turns, green: day.digest.green, merged: day.digest.merged, costUsd: cost || null };
 }
 
 function repoList(live) {
@@ -305,7 +307,8 @@ async function sendBack(id) {
 
 /** Everything that waits on the person, unbounded: tasks, runs, the store's and teammates' requests. */
 function needsNow(sessions, runs) {
-  const forRequests = requestAgent(catalog(), settings.get().defaultAgent);
+  // The catalog as last read (agents:refresh reads it again): reading it looks through PATH.
+  const forRequests = requestAgent(agents, settings.get().defaultAgent);
   return [
     ...needsQueue({ sessions, runs, stored: storedNeeds() }),
     ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: forRequests.agent?.label ?? null, refusal: forRequests.reason }),
@@ -322,62 +325,87 @@ function effectsView() {
   return { sessions, runs, needs, counts: { needs: needs.length, working: workingCount(sessions) }, preview: team?.data.team ? sharedNow(sessions) : null };
 }
 
-function snapshot() {
-  const sessions = liveSessions();
-  const runs = runList();
-  const mates = teammates();
-  const conflictMap = radar(sessions, mates);
-  const needs = needsNow(sessions, runs);
-  const working = workingCount(sessions);
-  return {
-    sessions,
-    agents,
-    editors,
-    // The hook token stays in this process; integrations are asked for on their own.
-    settings: { ...settings.get(), integrations: undefined },
-    hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
-    context: contextHelp?.status() ?? null,
-    updates: updates?.view() ?? null,
-    today: digest(today(journal.events)),
-    usage: usage(),
-    runs,
-    factories: factoryHost?.view() ?? { factories: [], errors: {} },
-    needs,
-    digest: gate?.digest ?? [],
-    history: history(sessions),
-    repos: repoList(sessions),
-    away,
-    sinceLeft,
-    counts: { needs: needs.length, working },
-    team: teamView(sessions, mates),
-    conflicts: Object.fromEntries(sessions.filter((s) => conflictMap.has(s.id)).map((s) => [s.id, conflictMap.get(s.id)])),
-    teamShare: {
-      repos: settings.get().repos.map((r) => ({ ...r, shared: isShared(settings.get().teamSharedRepos ?? [], r.path) })),
-      preview: sharedNow(sessions),
-    },
-    me: { name: displayName(), suggested: SUGGESTED_NAME },
-    passkeys: passkeys ? passkeys.registered().length : 0,
-    platform: process.platform,
-    window: { maximized: Boolean(full && !full.isDestroyed() && full.isMaximized()) },
+// How many Needs-you items a window is sent; the page asks for the rest (needs:all).
+const NEEDS_SENT = 50;
+
+/**
+ * The slices `names` (slices.mjs) of the state the windows draw, worked out
+ * from the same reads: a slice nobody on screen draws is not built.
+ */
+function sliceValues(names) {
+  const memo = new Map();
+  const once = (key, fn) => {
+    if (!memo.has(key)) memo.set(key, fn());
+    return memo.get(key);
   };
+  const sessions = () => once("sessions", liveSessions);
+  const runs = () => once("runs", runList);
+  const mates = () => once("mates", teammates);
+  const conflictMap = () => once("conflicts", () => radar(sessions(), mates()));
+  const build = {
+    sessions: () => ({ sessions: sessions() }),
+    needs: () => {
+      const all = needsNow(sessions(), runs());
+      return { needs: boundNeeds(all, NEEDS_SENT).items, counts: { needs: all.length, working: workingCount(sessions()) }, digest: gate?.digest ?? [] };
+    },
+    today: () => {
+      const day = journal.today();
+      return { today: day.digest, usage: usage(day), away, sinceLeft };
+    },
+    settings: () => ({
+      agents,
+      editors,
+      // The hook token stays in this process; integrations are asked for on their own.
+      settings: { ...settings.get(), integrations: undefined },
+      hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
+      context: contextHelp?.status() ?? null,
+      updates: updates?.view() ?? null,
+      me: { name: displayName(), suggested: SUGGESTED_NAME },
+      passkeys: passkeys ? passkeys.registered().length : 0,
+      platform: process.platform,
+    }),
+    runs: () => ({ runs: runs(), factories: factoryHost?.view() ?? { factories: [], errors: {} } }),
+    history: () => ({ history: history(sessions()), repos: repoList(sessions()) }),
+    team: () => ({
+      team: teamView(sessions(), mates()),
+      conflicts: Object.fromEntries(sessions().filter((s) => conflictMap().has(s.id)).map((s) => [s.id, conflictMap().get(s.id)])),
+      teamShare: {
+        repos: settings.get().repos.map((r) => ({ ...r, shared: isShared(settings.get().teamSharedRepos ?? [], r.path) })),
+        preview: sharedNow(sessions()),
+      },
+    }),
+    window: () => ({ window: { maximized: Boolean(full && !full.isDestroyed() && full.isMaximized()) } }),
+  };
+  return Object.fromEntries(names.map((n) => [n, build[n]()]));
 }
+
+/** The whole state, as one object (state:get). */
+function snapshot() {
+  return Object.assign({}, ...Object.values(sliceValues(Object.keys(SLICES))));
+}
+
+const slices = new SliceHub();
 
 let effects = null; // Slack, the tray and the team list, on their own signal (effects.mjs)
 
 /** A window that can be seen now: hidden and minimized ones are sent nothing until they show. */
 const onScreen = (win) => Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
 
-/** Send the state to the windows on screen. */
-function sendState() {
-  const targets = [panel, full, pill].filter(onScreen);
-  if (!targets.length) return;
-  const state = snapshot();
-  for (const win of targets) win.webContents.send("state", state);
+/** Send each window on screen what changed of the slices it draws. */
+function sendState(targets = [panel, full, pill].filter(onScreen)) {
+  const keys = targets.map((win) => win.webContents.id);
+  const names = slices.wanted(keys);
+  if (!names.length) return;
+  slices.update(sliceValues(names));
+  for (const win of targets) {
+    const changed = slices.take(win.webContents.id);
+    if (changed) win.webContents.send("state", changed);
+  }
 }
 
 /** Bring one window up to date at once, as it shows. */
 function syncWindow(win) {
-  if (win && !win.isDestroyed()) win.webContents.send("state", snapshot());
+  if (win && !win.isDestroyed()) sendState([win]);
 }
 
 // At most ten sends a second while the work streams, the first at once and the last never lost.
@@ -1140,6 +1168,18 @@ function sourceOf(source) {
 
 function registerIpc() {
   ipcMain.handle("state:get", (event) => (onOrigin(event.senderFrame?.url, pageOrigin()) ? snapshot() : null));
+  // A window says what it draws (slices.mjs) and gets all of it; from then on, only what changed.
+  ipcMain.handle("state:subscribe", (event, view) => {
+    if (!onOrigin(event.senderFrame?.url, pageOrigin())) return null;
+    const contents = event.sender;
+    const names = viewSlices(view);
+    if (!slices.subscribed(contents.id)) contents.once("destroyed", () => slices.forget(contents.id));
+    slices.subscribe(contents.id, names);
+    slices.update(sliceValues(names));
+    return slices.take(contents.id);
+  });
+  // Needs you past the top the windows are sent.
+  handle("needs:all", () => ({ needs: needsNow(liveSessions(), runList()) }));
   mutation("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
     if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
     let text = String(prompt ?? "").trim();

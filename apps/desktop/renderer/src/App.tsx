@@ -7,12 +7,17 @@ const asked = new URLSearchParams(location.search).get("view");
 const view = asked === "full" || asked === "pill" ? asked : "panel";
 document.body.classList.add(`view-${view}`);
 
+/** A window's state: what it subscribed to, then each changed slice folded in; untouched slices keep their identity. */
+const fold = (prev: AppState | null, part: Partial<AppState> | null) => (part ? ({ ...(prev ?? {}), ...part } as AppState) : prev);
+
 export function App() {
   const [state, setState] = useState<AppState | null>(null);
 
   useEffect(() => {
-    api().state().then((s) => s && setState(s));
-    return api().onState(setState);
+    // Listen first: a change sent while the subscription is answered is folded in, not lost.
+    const off = api().onState((part) => setState((prev) => fold(prev, part)));
+    api().subscribe(view).then((all) => setState((prev) => fold(prev, all)));
+    return off;
   }, []);
 
   // "system" follows the OS; the others pin a theme.

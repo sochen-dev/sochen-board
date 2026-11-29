@@ -5,7 +5,7 @@
  * a workflow step that merges, asks for a passkey first.
  */
 import { useEffect, useRef, useState } from "react";
-import { ago, type AppState, type NeedItem } from "../api";
+import { ago, api, isError, type AppState, type NeedItem } from "../api";
 import { useAct } from "../act";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip } from "../ui";
@@ -83,7 +83,18 @@ function Decision({ item, user, go, replyRef }: { item: NeedItem; user: string |
 }
 
 export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
-  const items = state.needs;
+  // The window is sent the top of the queue; past it, the page asks for the rest.
+  const [rest, setRest] = useState<NeedItem[] | null>(null);
+  const cut = state.counts.needs > state.needs.length;
+  useEffect(() => {
+    if (!cut) return setRest(null);
+    let live = true;
+    api().needsAll().then((r) => live && !isError(r) && setRest(r.needs));
+    return () => {
+      live = false;
+    };
+  }, [cut, state.needs, state.counts.needs]);
+  const items = cut && rest ? rest : state.needs;
   const [pickedKey, setPickedKey] = useState<string | null>(null);
   const index = Math.max(0, items.findIndex((i) => i.key === pickedKey));
   const current = items[index] ?? null;

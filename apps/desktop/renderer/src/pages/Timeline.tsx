@@ -60,7 +60,7 @@ function NeedsBand({ state, go }: { state: AppState; go: Navigate }) {
     <section className="needs-band" aria-label="Needs you">
       <div className="needs-band-head">
         <h2>Needs you</h2>
-        <span className="badge">{state.needs.length}</span>
+        <span className="badge">{state.counts.needs}</span>
         <span className="muted grow">pinned here until you answer</span>
         <button className="link" onClick={() => go({ route: "needs" })}>Open all</button>
       </div>

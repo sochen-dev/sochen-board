@@ -12,6 +12,8 @@ const listen = (channel) => (fn) => {
 
 contextBridge.exposeInMainWorld("sochen", {
   state: call("state:get"),
+  subscribe: call("state:subscribe"),
+  needsAll: call("needs:all"),
   start: call("task:start"),
   answer: call("task:answer"),
   prompt: call("task:prompt"),

@@ -707,6 +707,10 @@ export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>
 
 export interface Bridge {
   state(): Promise<AppState>;
+  /** Say what this window draws; all of it comes back, and from then on onState sends only what changed. */
+  subscribe(view: "full" | "panel" | "pill"): Promise<Partial<AppState> | null>;
+  /** Needs you in full: windows are sent only its top. */
+  needsAll(): Result<{ needs: NeedItem[] }>;
   start(spec: { agent: string; cwd: string; prompt: string; name?: string | null; queue?: string[]; worktree?: boolean; branch?: string | null; model?: string | null; permission?: Permission; attachments?: string[]; source?: SourceRef | null }): Result<{ session: Session }>;
   answer(id: string, optionId: string, text?: string): Result;
   prompt(id: string, text: string): Result<{ sent?: boolean; queued?: boolean }>;
@@ -803,7 +807,8 @@ export interface Bridge {
   maximize(): void;
   closeWindow(): void;
   quit(): void;
-  onState(fn: (state: AppState) => void): () => void;
+  /** The slices of the state that changed since this window was last sent them. */
+  onState(fn: (state: Partial<AppState>) => void): () => void;
   onGo(fn: (go: Go) => void): () => void;
   onWindow(fn: (w: { maximized: boolean; focused: boolean }) => void): () => void;
 }

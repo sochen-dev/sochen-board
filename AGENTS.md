@@ -42,7 +42,9 @@ agent. Read them before your first change.
   `context-help.mjs`, `integrations.mjs`, `secrets.mjs`, `factories.mjs`,
   `me.mjs`, `updates.mjs`, `effects.mjs` (Slack, the tray and the team
   list on their own change signal, never on the windows' push),
-  `throttle.mjs`);
+  `throttle.mjs`, `slices.mjs` (the state in versioned slices: each
+  window subscribes to the slices it draws and is sent only those that
+  changed));
   `index.mjs` wires them to Electron, and the pages only render what it
   sends. Teams live in `team.mjs` (membership, the mailbox loop,
   requests), `team-crypto.mjs` (node:crypto only), `team-vault.mjs`

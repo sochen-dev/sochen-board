@@ -24,7 +24,7 @@ const READS = new Set([
   "task:openFolder", "task:openIn", "task:openPreview", "task:thread", "task:diff", "confirm:begin", "passkey:addBegin",
   "timeline", "switcher", "switcher:leftOff", "ui:enter", "ui:set", "ui:last", "workflows:list", "integrations:list",
   "integrations:sendTest", "integrations:browse", "integrations:item", "run:checkpoints", "repo:inspect", "files:pick",
-  "team:savePatch", "team:copyResult", "agents:describe", "agents:openDocs", "copy", "hooks:plan",
+  "team:savePatch", "team:copyResult", "agents:describe", "agents:openDocs", "copy", "hooks:plan", "needs:all",
 ]);
 
 test("handle() itself never pushes state; mutation() does, after the change", () => {

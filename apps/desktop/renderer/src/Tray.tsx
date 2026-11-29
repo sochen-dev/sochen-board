@@ -79,13 +79,13 @@ export function TrayPopup({ state }: { state: AppState }) {
     >
       <div className="popup-head">
         <h1>Needs you</h1>
-        {state.needs.length > 0 && <span className="badge">{state.needs.length}</span>}
+        {state.counts.needs > 0 && <span className="badge">{state.counts.needs}</span>}
         <span className="grow" />
         {state.me.name && <span className="muted" style={{ fontSize: 12 }}>{state.me.name}</span>}
       </div>
       <div className="p-items" role="list">
         {state.needs.slice(0, 5).map((i) => <PopupItem key={i.key} item={i} />)}
-        {state.needs.length > 5 && <button className="link" onClick={() => api().openFull({ route: "needs" })}>{state.needs.length - 5} more in the app</button>}
+        {state.counts.needs > 5 && <button className="link" onClick={() => api().openFull({ route: "needs" })}>{state.counts.needs - 5} more in the app</button>}
         {!state.needs.length && <span className="muted" style={{ padding: "0 4px 4px" }}>Nothing needs you.</span>}
       </div>
       {working.length > 0 && (
@@ -185,7 +185,7 @@ export function Pill({ state }: { state: AppState }) {
         <div className="pill">
           <button
             className="pill-btn"
-            aria-label={quiet ? "Sochen Board: all quiet. Open the popup." : `Sochen Board: ${state.needs.length} need you, ${state.counts.working} working. Open the popup.`}
+            aria-label={quiet ? "Sochen Board: all quiet. Open the popup." : `Sochen Board: ${state.counts.needs} need you, ${state.counts.working} working. Open the popup.`}
             onClick={() => api().openPanel()}
           >
             {quiet ? <span className="ringm" style={{ borderColor: "var(--control)" }} aria-hidden="true" /> : <Marks state={state} />}

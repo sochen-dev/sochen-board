@@ -159,7 +159,7 @@ export async function launch(data, { inspect = false, cores = null, throttle = 1
   child.stderr.on("data", take);
   const exited = new Promise((r) => child.on("exit", r));
 
-  const { cdp: page } = await waitForTarget(port, (t) => t.type === "page" && t.url.includes("view=full"), { timeout: 90_000, every: 10 });
+  const { target: fullTarget, cdp: page } = await waitForTarget(port, (t) => t.type === "page" && t.url.includes("view=full"), { timeout: 90_000, every: 10 });
   const connectedAt = Date.now();
   if (throttle > 1) await page.send("Emulation.setCPUThrottlingRate", { rate: throttle });
   let main = null;
@@ -190,14 +190,19 @@ export async function launch(data, { inspect = false, cores = null, throttle = 1
       const list = (await listTargets(port)).filter((t) => t.type === "page");
       return Promise.all(list.map(async (t) => ({ url: t.url, cdp: await Cdp.connect(t.webSocketDebuggerUrl) })));
     },
+    // Throttling lasts as long as the connection that asked for it, so these stay open.
+    throttled: [],
     async throttleAll(rate) {
-      for (const p of await app.pages()) {
-        await p.cdp.send("Emulation.setCPUThrottlingRate", { rate }).catch(() => {});
-        p.cdp.close();
+      const list = (await listTargets(port)).filter((t) => t.type === "page" && t.id !== fullTarget.id);
+      for (const t of list) {
+        const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate }).catch(() => {});
+        app.throttled.push(cdp);
       }
     },
     async close() {
       page.close();
+      for (const c of app.throttled) c.close();
       main?.close();
       if (child.exitCode === null) {
         child.kill("SIGTERM");

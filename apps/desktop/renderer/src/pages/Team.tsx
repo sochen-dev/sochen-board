@@ -176,7 +176,7 @@ function Invite({ view }: { view: TeamView }) {
   return (
     <section className="card card-pad label" style={{ color: "var(--ink)" }} aria-label="Invite">
       <h2>Invite someone</h2>
-      <span className="hint">One code per person. It works once, and only while this app is open to welcome them. Send it yourself, somewhere you trust.</span>
+      <span className="hint">One code per person. It works once, and they are let in the next time this app is open. Send it yourself, somewhere you trust.</span>
       {made ? (
         <>
           <CopyLine text={made.code} />

@@ -100,6 +100,19 @@ function sameHex(a, b) {
   return x.length === 32 && y.length === 32 && timingSafeEqual(x, y);
 }
 
+/**
+ * The address a request is rate-limited by. Behind the operator's own
+ * proxy (`trustProxy`), the last X-Forwarded-For entry, the one that proxy
+ * appended; earlier entries are whatever the client sent. Otherwise the
+ * socket's address, and the header is ignored.
+ */
+export function clientAddress(req, trustProxy = false) {
+  const socket = req.socket?.remoteAddress ?? "";
+  if (!trustProxy) return socket;
+  const hops = String(req.headers?.["x-forwarded-for"] ?? "").split(",").map((h) => h.trim()).filter(Boolean);
+  return hops.at(-1) || socket;
+}
+
 const ROUTES = [
   ["POST", /^\/v1\/teams$/, "createTeam"],
   ["GET", /^\/v1\/teams\/([^/]+)\/members$/, "members"],
@@ -247,8 +260,11 @@ export function createSync({ db: file = ":memory:", now = () => Date.now(), limi
       return { body: { invites: rows.map((r) => ({ id: r.id, createdBy: r.created_by, expiresAt: r.expires_at })) } };
     },
 
+    /** Only whoever made the invite, or the team's owner, may revoke it. */
     revokeInvite(signer, [team, id]) {
       mustBeMember(team, signer);
+      const row = q("SELECT created_by FROM invites WHERE team = ? AND id = ?").get(team, id);
+      if (row && row.created_by !== signer && teamRow(team).owner !== signer) fail(403, "only whoever made an invite, or the team's owner, revokes it");
       q("DELETE FROM invites WHERE team = ? AND id = ?").run(team, id);
       return { body: { revoked: id } };
     },
@@ -370,7 +386,7 @@ export function createSync({ db: file = ":memory:", now = () => Date.now(), limi
       const at = url.pathname.indexOf("/v1/");
       const path = at >= 0 ? url.pathname.slice(at) : url.pathname;
       if (req.method === "GET" && path === "/v1/health") return send(res, 200, { ok: true, service: "sochen-sync", version: 1 });
-      const address = trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress : req.socket.remoteAddress;
+      const address = clientAddress(req, trustProxy);
       if (!take(`ip:${address}`, L.ipRate)) return send(res, 429, { error: "slow down" }, { "retry-after": "5" });
       const route = ROUTES.find(([method, re]) => method === req.method && re.test(path));
       if (!route) return send(res, 404, { error: "not found" });

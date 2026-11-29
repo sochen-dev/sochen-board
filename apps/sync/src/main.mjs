@@ -7,7 +7,7 @@
  *   SOCHEN_SYNC_DB           the SQLite file (./sochen-sync.db)
  *   SOCHEN_SYNC_TLS_CERT     PEM certificate and key files: serve HTTPS directly
  *   SOCHEN_SYNC_TLS_KEY
- *   SOCHEN_SYNC_TRUST_PROXY  "1" to rate-limit by X-Forwarded-For (only behind your own proxy)
+ *   SOCHEN_SYNC_TRUST_PROXY  "1" to rate-limit by the last X-Forwarded-For entry (only behind your own proxy, which appends it)
  *   SOCHEN_SYNC_MAX_MEMBERS, SOCHEN_SYNC_TEAM_MB, SOCHEN_SYNC_RETENTION_DAYS
  */
 import { readFileSync } from "node:fs";

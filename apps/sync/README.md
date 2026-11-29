@@ -50,7 +50,11 @@ or run any reverse proxy in front of it. The proxy must pass the request
 path and query through unchanged (they are part of the signature); serving
 the relay under a path prefix is fine as long as the prefix is not
 stripped. Set `SOCHEN_SYNC_TRUST_PROXY=1` only behind your own proxy, so
-rate limits use the client's address from `X-Forwarded-For`.
+rate limits use the client's address from `X-Forwarded-For`: the last
+entry, the one your proxy appends (earlier entries are whatever the client
+sent). The proxy must append to the header, not pass it through alone.
+Without the setting the header is ignored and the socket's address
+counts.
 
 | Variable | Default | |
 | --- | --- | --- |
@@ -58,7 +62,7 @@ rate limits use the client's address from `X-Forwarded-For`.
 | `SOCHEN_SYNC_HOST` | `127.0.0.1` (`0.0.0.0` in the container) | address to bind |
 | `SOCHEN_SYNC_DB` | `./sochen-sync.db` (`/data/sochen-sync.db` in the container) | the SQLite file |
 | `SOCHEN_SYNC_TLS_CERT`, `SOCHEN_SYNC_TLS_KEY` | none | PEM files; serve HTTPS directly |
-| `SOCHEN_SYNC_TRUST_PROXY` | off | `1` to rate-limit by `X-Forwarded-For` |
+| `SOCHEN_SYNC_TRUST_PROXY` | off | `1` to rate-limit by the last `X-Forwarded-For` entry |
 | `SOCHEN_SYNC_MAX_MEMBERS` | `50` | members per team |
 | `SOCHEN_SYNC_TEAM_MB` | `64` | MiB waiting per team |
 | `SOCHEN_SYNC_RETENTION_DAYS` | `30` | the longest a message waits |
@@ -82,7 +86,7 @@ headers `x-sochen-key`, `x-sochen-time`, `x-sochen-nonce` and
 | `DELETE /v1/teams/:team/members/:key` | that member, or the owner | leave, or remove someone |
 | `POST /v1/teams/:team/invites` `{ id, auth, blob, ttlMs? }` | members | open a one-time invite; `auth` is a sha256 of its server half |
 | `GET /v1/teams/:team/invites` | members | open invites: id, who made it, expiry |
-| `DELETE /v1/teams/:team/invites/:id` | members | revoke it |
+| `DELETE /v1/teams/:team/invites/:id` | whoever made it, or the owner | revoke it |
 | `POST /v1/teams/:team/join` `{ invite, auth, box }` | anyone with the invite | join once; returns the sealed blob |
 | `POST /v1/teams/:team/messages` `{ to?, blob }` | members | post to everyone, or to one member |
 | `GET /v1/teams/:team/messages?after=N&wait=S` | members | what came after `N`, waiting up to `S` seconds |

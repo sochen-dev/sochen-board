@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { HEADERS, b64u, randomId, rawPublic, signRequest } from "../src/protocol.mjs";
-import { startSync } from "../src/server.mjs";
+import { clientAddress, startSync } from "../src/server.mjs";
 
 function newMember() {
   const sign = generateKeyPairSync("ed25519");
@@ -227,5 +227,48 @@ test("when the owner leaves, the longest-standing member becomes owner", async (
   await call(r.url, alice, "DELETE", `/v1/teams/${team}/members/${alice.key}`);
   const { body } = await call(r.url, bob, "GET", `/v1/teams/${team}/members`);
   assert.deepEqual(body.members.map((m) => [m.key, m.owner]), [[bob.key, true]]);
+  await r.close();
+});
+
+test("only whoever made an invite, or the owner, revokes it", async () => {
+  const r = await relay();
+  const { alice, bob, team } = await teamWithTwo(r.url);
+  const carol = newMember();
+  const make = async (who) => {
+    const id = randomId();
+    const secret = randomBytes(32);
+    assert.equal((await call(r.url, who, "POST", `/v1/teams/${team}/invites`, { id, auth: createHash("sha256").update(secret).digest("hex"), blob: "sealed" })).status, 201);
+    return { id, secret };
+  };
+  const alices = await make(alice);
+  const bobs = await make(bob);
+  const another = await make(bob);
+  // Bob is a member but not the owner: alice's invite is not his to revoke.
+  assert.equal((await call(r.url, bob, "DELETE", `/v1/teams/${team}/invites/${alices.id}`)).status, 403);
+  const open = (await call(r.url, alice, "GET", `/v1/teams/${team}/invites`)).body.invites.map((i) => i.id);
+  assert.ok(open.includes(alices.id), "alice's invite still works");
+  // His own, yes; the owner's, any.
+  assert.equal((await call(r.url, bob, "DELETE", `/v1/teams/${team}/invites/${bobs.id}`)).status, 200);
+  assert.equal((await call(r.url, alice, "DELETE", `/v1/teams/${team}/invites/${another.id}`)).status, 200);
+  const joined = await call(r.url, carol, "POST", `/v1/teams/${team}/join`, { invite: alices.id, auth: b64u(alices.secret), box: carol.box });
+  assert.equal(joined.status, 201);
+  await r.close();
+});
+
+test("rate limits key on the socket, or behind a trusted proxy on the hop it appended", async () => {
+  const req = (xff, remoteAddress = "10.0.0.9") => ({ headers: xff === null ? {} : { "x-forwarded-for": xff }, socket: { remoteAddress } });
+  assert.equal(clientAddress(req("1.2.3.4"), false), "10.0.0.9", "without a trusted proxy the header is ignored");
+  assert.equal(clientAddress(req("6.6.6.6, 203.0.113.7"), true), "203.0.113.7", "the proxy's own entry, not what the client put first");
+  assert.equal(clientAddress(req(" , "), true), "10.0.0.9");
+  assert.equal(clientAddress(req(null), true), "10.0.0.9");
+
+  // One client making up a new first hop for every request is still one client.
+  const r = await relay({ trustProxy: true, limits: { ipRate: { burst: 5, perSecond: 0.01 } } });
+  let limited = false;
+  for (let i = 0; i < 12 && !limited; i++) {
+    const res = await fetch(`${r.url}/v1/teams/x/members`, { headers: { "x-forwarded-for": `198.51.100.${i}, 203.0.113.7` } });
+    if (res.status === 429) limited = true;
+  }
+  assert.ok(limited, "a spoofed first hop got a fresh bucket each time");
   await r.close();
 });

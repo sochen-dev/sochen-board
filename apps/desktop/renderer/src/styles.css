@@ -334,7 +334,8 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 500; }
 .tabs button .count { margin-left: 6px; font-family: var(--mono); }
 .tab-body { flex: 1 1 auto; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.diff-file { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+/* flex: none, or the column flex shrinks a long file to the pane and clips it: nothing scrolls. */
+.diff-file { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
 .diff-file-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--line); font: 12px/20px var(--mono); }
 .diff-file-head .stat { margin-left: auto; color: var(--ink-3); }
 .diff-lines { font: 12px/20px var(--mono); }

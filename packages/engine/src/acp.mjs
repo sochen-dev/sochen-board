@@ -86,23 +86,54 @@ export function spawnAgent(spec, cwd, env = process.env) {
 }
 
 /**
- * A recorder writes one line per frame, plus a header. It is
+ * A recorder writes one line per frame, plus a header, in batches. It is
  * append-only and never blocks the session: a failed write loses the
  * recording, never the work.
  */
 export class Recorder {
-  constructor(file, header) {
+  constructor(file, header, { everyMs = 100, maxBytes = 64 * 1024 } = {}) {
     this.file = file;
-    this.queue = appendFile(file, JSON.stringify(header) + "\n").catch(
+    this.everyMs = everyMs;
+    this.maxBytes = maxBytes;
+    this.pending = [];
+    this.bytes = 0;
+    this.timer = null;
+    this.chain = appendFile(file, JSON.stringify(header) + "\n").catch(
       () => {},
     );
   }
+  /**
+   * Frames are written together every 100 ms (or each 64 KB), not one
+   * write each: an agent streaming 200 messages a second was 200 appends.
+   */
   frame(dir, msg) {
     const line =
       JSON.stringify({ t: new Date().toISOString(), dir, msg }) + "\n";
-    // Serialize appends so frames keep their order on disk.
-    this.queue = this.queue.then(() =>
-      appendFile(this.file, line).catch(() => {}),
-    );
+    this.pending.push(line);
+    this.bytes += line.length;
+    if (this.bytes >= this.maxBytes) this.flush();
+    else if (!this.timer) {
+      this.timer = setTimeout(() => this.flush(), this.everyMs);
+      this.timer.unref?.();
+    }
+  }
+  /** Write what is waiting now; resolves once every frame so far has landed. */
+  flush() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    if (this.pending.length) {
+      const chunk = this.pending.join("");
+      this.pending = [];
+      this.bytes = 0;
+      // Serialize appends so frames keep their order on disk.
+      this.chain = this.chain.then(() =>
+        appendFile(this.file, chunk).catch(() => {}),
+      );
+    }
+    return this.chain;
+  }
+  /** Every append so far, landed (what is waiting is written first). */
+  get queue() {
+    return this.flush();
   }
 }

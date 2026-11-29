@@ -125,6 +125,17 @@ signed by whoever made it. Their old key still opens anything they already
 downloaded; it opens nothing sent afterwards. Invites made before a new key
 stop working.
 
+**Who may make a new key.** Any current teammate may rotate, but a key is
+taken only if it is exactly one generation ahead of the newest key this
+computer holds, or of the same generation (two teammates rotated at once;
+every member then sends with the same one, picked by its id). A key
+further ahead is refused, so nobody can plant a key that outranks the next
+rotation. Each key remembers who wrapped it to this computer. When a
+member is removed or leaves, every key they wrapped is discarded and the
+rotation that follows replaces it, so a key they slipped to one teammate
+before going stops being used. Until that rotation arrives, nothing is
+sent under a discarded key.
+
 **Your computer** keeps its private keys, the team keys and what teammates
 shared in one file encrypted with the operating system's protection for app
 secrets (Electron's safeStorage: DPAPI on Windows, the desktop keyring on

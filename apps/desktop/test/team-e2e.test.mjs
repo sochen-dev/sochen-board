@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { startSync } from "@sochen/sync";
 import { b64u } from "@sochen/sync/protocol.mjs";
 import { Team } from "../main/team.mjs";
-import { currentKey, open, openFrom, seal } from "../main/team-crypto.mjs";
+import { currentKey, newTeamKey, open, openFrom, seal, wrapFor } from "../main/team-crypto.mjs";
 import { shareTask } from "../main/team-share.mjs";
 import { SECRET, secretSession } from "./team-fixtures.mjs";
 
@@ -211,6 +211,53 @@ test("a review's diff reaches only the teammate it was for: other members and a 
     assert.equal(bob.view().requests.filter((r) => r.id === "x1").length, 0);
   } finally {
     for (const t of [alice, bob, carol]) t.stop();
+    await relay.close();
+  }
+});
+
+test("a key a teammate planted far ahead is refused, and one they made is dropped with them", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const victim = member();
+  const mallory = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await victim.join({ code: (await alice.invite()).code, name: "Victor" });
+    await mallory.join({ code: (await alice.invite()).code, name: "Mallory" });
+    await until("everyone to trust everyone", () =>
+      trusted(alice, victim.me) && trusted(alice, mallory.me) && trusted(victim, mallory.me) && trusted(mallory, victim.me) && trusted(victim, alice.me) && trusted(mallory, alice.me));
+    const teamId = alice.view().team.id;
+    const plant = async (n) => {
+      const key = newTeamKey(n - 1);
+      const blob = wrapFor(victim.keys.box, { kind: "key", key }, { team: teamId, from: mallory.me, signPrivate: mallory.keys.signPrivate });
+      await mallory.relay().call("POST", `/v1/teams/${teamId}/messages`, { to: victim.me, blob });
+      return key;
+    };
+    const base = currentKey(victim.data.team.keys).n;
+
+    // Far ahead: refused.
+    const far = await plant(base + 1000);
+    await alice.send({ kind: "hello", name: "Alice", box: alice.keys.box });
+    await until("the victim to read past it", () => victim.data.team.cursor >= relay.sync.db.prepare("SELECT max(seq) AS s FROM messages").get().s);
+    assert.ok(!victim.data.team.keys.some((k) => k.id === far.id), "a key 1000 generations ahead was taken");
+
+    // One ahead: a member may rotate, and the key remembers who wrapped it.
+    const near = await plant(base + 1);
+    await until("the victim to take the next key", () => victim.data.team.keys.some((k) => k.id === near.id));
+    assert.equal(victim.data.team.keys.find((k) => k.id === near.id).by, mallory.me);
+
+    // Mallory is removed: her key goes, and everyone ends on a key she never held.
+    await alice.remove(mallory.me);
+    await until("alice and the victim to agree on a key mallory did not make", () => {
+      const a = currentKey(alice.data.team.keys);
+      const v = currentKey(victim.data.team.keys);
+      return a && v && a.id === v.id && !victim.data.team.keys.some((k) => k.by === mallory.me) && !victim.data.team.removed.includes(victim.me) && victim.data.team.removed.includes(mallory.me);
+    });
+    assert.ok(!victim.data.team.keys.some((k) => k.id === near.id));
+    assert.notEqual(currentKey(victim.data.team.keys).id, near.id);
+  } finally {
+    for (const t of [alice, victim, mallory]) t.stop();
     await relay.close();
   }
 });

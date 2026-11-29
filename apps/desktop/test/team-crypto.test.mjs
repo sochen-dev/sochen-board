@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unb64u } from "@sochen/sync/protocol.mjs";
 import {
-  currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, wrapFor,
+  acceptableKey, currentKey, decodeInvite, keyBase, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, wrapFor,
 } from "../main/team-crypto.mjs";
 import { createVault } from "../main/team-vault.mjs";
 
@@ -131,4 +131,18 @@ test("a message for one member opens only for that member, from that sender, nam
   // A signature for someone else does not hold even if the box is right.
   const misnamed = sealTo({ to: carol.key, toBox: bob.box }, body, { team, from: alice.key, signPrivate: alice.signPrivate });
   assert.throws(() => openFrom(misnamed, forBob));
+});
+
+test("a new key is taken only one generation ahead (or a same-generation rival), never further", () => {
+  const held = [newTeamKey(0), newTeamKey(1)];
+  assert.equal(keyBase(held), 2);
+  assert.equal(acceptableKey(held, { id: "a", n: 3 }), true);
+  assert.equal(acceptableKey(held, { id: "b", n: 2 }), true, "two teammates rotated at once");
+  assert.equal(acceptableKey(held, { id: "c", n: 1002 }), false, "a key planted far ahead");
+  assert.equal(acceptableKey(held, { id: "d", n: 1 }), false);
+  assert.equal(acceptableKey(held, { id: held[1].id, n: 2 }), false, "already held");
+  // With every key discarded, the newest discarded generation is the base.
+  assert.equal(keyBase([], 5), 5);
+  assert.equal(acceptableKey([], { id: "e", n: 6 }, 5), true);
+  assert.equal(acceptableKey([], { id: "f", n: 9 }, 5), false);
 });

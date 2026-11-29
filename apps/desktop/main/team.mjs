@@ -14,6 +14,13 @@
  * with the smallest key does the same. Invites made before a new key
  * stop working.
  *
+ * Who may make a key: any current teammate, but only one generation
+ * ahead of the newest key here (or the same generation, when two rotate
+ * at once). Each key remembers who wrapped it to this device; when that
+ * person is dropped, keys they wrapped are discarded and the next
+ * rotation replaces them, so a key planted before a removal never
+ * outlives it.
+ *
  * Nothing here runs an agent. A teammate's request waits until the
  * person answers it; index.mjs starts the agent on this computer, with
  * this person's own CLI, only after they accept.
@@ -22,7 +29,7 @@ import { EventEmitter } from "node:events";
 import { cleanShared, fitTasks } from "./team-share.mjs";
 import { RelayError, plainHttp, relayClient, relayUrl } from "./team-client.mjs";
 import {
-  currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, wrapFor,
+  acceptableKey, currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, keyBase, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, wrapFor,
 } from "./team-crypto.mjs";
 
 const MAX_PATCH = 200_000;
@@ -151,7 +158,7 @@ export class Team extends EventEmitter {
         owner: members.find((m) => m.you)?.owner ?? t.owner === this.me,
         members,
         invites: (t.invites ?? []).filter((i) => i.expiresAt > this.now()).map((i) => ({ id: i.id, expiresAt: new Date(i.expiresAt).toISOString() })),
-        generation: currentKey(t.keys)?.n ?? 0,
+        generation: keyBase(t.keys, t.keyFloor),
       },
       teammates,
       requests: t.requests.map((r) => ({ ...r, peerName: t.roster[r.peer]?.name ?? r.peerName ?? "a former teammate" })),
@@ -189,7 +196,7 @@ export class Team extends EventEmitter {
       server: url,
       name: team,
       owner: this.me,
-      keys: [newTeamKey(0)],
+      keys: [newTeamKey(0, this.me)],
       cursor: 0,
       roster: { [this.me]: { name: this.data.name, box: this.keys.box, seenAt: this.now() } },
       members: res.members ?? [],
@@ -244,7 +251,7 @@ export class Team extends EventEmitter {
       server: url,
       name: short(sealed.name, 60) || "Team",
       owner: sealed.from,
-      keys: [sealed.key],
+      keys: [{ id: sealed.key.id, n: sealed.key.n, key: sealed.key.key, by: sealed.from }],
       cursor: 0,
       roster: {
         [this.me]: { name: this.data.name, box: this.keys.box, seenAt: this.now() },
@@ -295,11 +302,17 @@ export class Team extends EventEmitter {
     this.persist();
   }
 
+  /** Forget a member: their roster entry, what they shared, and every team key they wrapped to us. */
   drop(key) {
     const t = this.data.team;
     delete t.roster[key];
     delete t.tasks[key];
     t.removed = [...new Set([...(t.removed ?? []), key])].slice(-200);
+    const theirs = t.keys.filter((k) => k.by === key);
+    if (theirs.length) {
+      t.keyFloor = keyBase(theirs, t.keyFloor);
+      t.keys = t.keys.filter((k) => k.by !== key);
+    }
   }
 
   /** A new team key, wrapped to every teammate this device trusts who is still listed. */
@@ -314,7 +327,7 @@ export class Team extends EventEmitter {
   async rotateNow() {
     const t = this.mustHaveTeam();
     this.rotateDue = null;
-    const next = newTeamKey(currentKey(t.keys).n);
+    const next = newTeamKey(keyBase(t.keys, t.keyFloor), this.me);
     // Who is in the team right now, not as of the last look.
     const { members } = await this.relay().call("GET", `/v1/teams/${t.id}/members`);
     t.members = members;
@@ -348,7 +361,10 @@ export class Team extends EventEmitter {
       const blob = sealTo({ to, toBox: r.box }, body, { team: t.id, from, signPrivate, at: this.now() });
       return this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to, blob });
     }
-    const blob = seal(currentKey(t.keys), { team: t.id, from, body, signPrivate, at: this.now() });
+    const key = currentKey(t.keys);
+    // Every key here was discarded (its maker was removed): wait for the next one.
+    if (!key) throw new Error("waiting for the team's new key");
+    const blob = seal(key, { team: t.id, from, body, signPrivate, at: this.now() });
     return this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to: null, blob });
   }
 
@@ -538,10 +554,10 @@ export class Team extends EventEmitter {
       // One teammate makes the new key: the remaining one with the smallest
       // key, after a moment, in case whoever removed them already did.
       const stay = Object.keys(t.roster).filter((key) => listed.has(key)).sort();
-      if (stay[0] === this.me) this.rotateDue = { n: currentKey(t.keys).n, at: this.now() + this.rotateDelayMs };
+      if (stay[0] === this.me) this.rotateDue = { n: keyBase(t.keys, t.keyFloor), at: this.now() + this.rotateDelayMs };
     }
     if (this.rotateDue && this.now() >= this.rotateDue.at) {
-      if (currentKey(t.keys).n === this.rotateDue.n) await this.rotate();
+      if (keyBase(t.keys, t.keyFloor) === this.rotateDue.n) await this.rotate();
       this.rotateDue = null;
     }
     this.persist();
@@ -557,8 +573,10 @@ export class Team extends EventEmitter {
       if (!t.roster[m.from]) return;
       const { payload } = unwrap(m.blob, { team: t.id, from: m.from, box: this.keys.box, boxPrivate: this.keys.boxPrivate });
       const k = payload?.key;
-      if (payload?.kind !== "key" || !k?.id || !Number.isInteger(k.n) || typeof k.key !== "string") return;
-      if (!t.keys.some((x) => x.id === k.id)) t.keys = [...t.keys, k].sort((a, b) => a.n - b.n).slice(-8);
+      if (payload?.kind !== "key" || typeof k?.id !== "string" || !Number.isInteger(k.n) || typeof k.key !== "string") return;
+      // One generation ahead at most; who wrapped it is recorded here, not taken from the payload.
+      if (!acceptableKey(t.keys, k, t.keyFloor)) return;
+      t.keys = [...t.keys, { id: k.id, n: k.n, key: k.key, by: m.from }].sort((a, b) => a.n - b.n).slice(-8);
       t.invites = [];
       await this.announce(true);
       const later = this.unopened;
@@ -582,7 +600,7 @@ export class Team extends EventEmitter {
     }
     if (!t.roster[m.from]) {
       // A new teammate proves themselves with a message under the newest key.
-      if (opened.n !== currentKey(t.keys).n || opened.body?.kind !== "hello") return;
+      if (opened.n !== currentKey(t.keys)?.n || opened.body?.kind !== "hello") return;
     }
     // Under the team key every member can read it: only what is meant for everyone counts.
     const body = opened.body ?? {};

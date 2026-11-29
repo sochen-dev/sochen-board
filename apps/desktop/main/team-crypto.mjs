@@ -49,9 +49,30 @@ export function deviceKeys(device) {
   };
 }
 
-/** A new team key, one generation after `previous`. */
-export function newTeamKey(previous = 0) {
-  return { id: b64u(randomBytes(9)), n: previous + 1, key: b64u(randomBytes(32)) };
+/** A new team key, one generation after `previous`, made (and wrapped) by `by`. */
+export function newTeamKey(previous = 0, by = null) {
+  return { id: b64u(randomBytes(9)), n: previous + 1, key: b64u(randomBytes(32)), by };
+}
+
+/**
+ * The generation a new key is measured against: the newest key held, or,
+ * when every key was discarded (team.mjs drops those a removed member
+ * made), the newest generation discarded.
+ */
+export function keyBase(keys, floor = 0) {
+  return Math.max(floor ?? 0, ...keys.map((k) => k.n));
+}
+
+/**
+ * Whether a key wrapped by a current teammate may be taken: one
+ * generation ahead of the base, or the same generation (two teammates
+ * rotated at once; currentKey picks the same one everywhere). A key
+ * further ahead is refused, so nobody can plant a key that outranks the
+ * next rotation.
+ */
+export function acceptableKey(keys, k, floor = 0) {
+  const base = keyBase(keys, floor);
+  return (k.n === base + 1 || k.n === base) && !keys.some((x) => x.id === k.id);
 }
 
 /** The key to send with: the newest generation, ties broken by id so every member picks the same. */

@@ -32,7 +32,7 @@ import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rank } from "@sochen/engine/attention.mjs";
-import { taskDiff } from "@sochen/engine/diff.mjs";
+import { fileDiffText, taskDiff } from "@sochen/engine/diff.mjs";
 import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
@@ -1322,6 +1322,12 @@ function registerIpc() {
   });
   handle("task:thread", (id) => thread(id));
   handle("task:diff", (id) => diffOf(id));
+  // One file's diff to the clipboard, worked out here: the diff on screen is only the rows in view.
+  handle("task:copyFileDiff", async (id, path) => {
+    const file = (await diffOf(id)).files.find((f) => f.path === String(path));
+    if (!file) throw new Error("that file is no longer in the diff");
+    clipboard.writeText(fileDiffText(file));
+  });
   handle("confirm:begin", (request) => {
     const { purpose, expected, describe } = riskyPurpose(request ?? {});
     return { ...passkeys.begin(purpose), expected, describe };

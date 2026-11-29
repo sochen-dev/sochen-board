@@ -772,6 +772,8 @@ export interface Bridge {
   /** Opens the agent's install (or sign-in) docs from the registry in the browser. */
   openAgentDocs(id: string, which?: "install" | "signIn"): Result;
   copy(text: string): Result;
+  /** One file of a task's diff, to the clipboard. */
+  copyFileDiff(id: string, path: string): Result;
   hooksPlan(): Result<{ plan: { file: string; adds: unknown } }>;
   hooksEnable(): Result;
   hooksDisable(): Result;

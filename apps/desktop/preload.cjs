@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld("sochen", {
   threadOpen: call("thread:open"),
   threadClose: call("thread:close"),
   diff: call("task:diff"),
+  copyFileDiff: call("task:copyFileDiff"),
   confirmBegin: call("confirm:begin"),
   passkeyAddBegin: call("passkey:addBegin"),
   passkeyAdd: call("passkey:add"),

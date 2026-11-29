@@ -316,6 +316,10 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .agent-line { display: flex; align-items: center; gap: 8px; }
 .agent-line .who { font-weight: 600; }
 .reply { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 21px; }
+.reply-chunks { display: flex; flex-direction: column; }
+/* 200 lines of 21 px; once drawn, its own size holds its place. */
+.reply.chunk { content-visibility: auto; contain-intrinsic-size: auto 4200px; }
+.show-earlier { align-self: flex-start; margin-bottom: 8px; }
 .tools { border: 1px solid var(--line); border-radius: 8px; }
 .tools > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; color: var(--ink-2); }
 .tools > summary::-webkit-details-marker { display: none; }
@@ -351,6 +355,19 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .dl.del { background: var(--del-bg); }
 .dl.hunk { color: var(--ink-3); background: var(--surface); }
 .dl.focus { box-shadow: inset 3px 0 0 var(--ink); }
+/* The diff, windowed: rows of fixed height, absolutely placed; only those on screen exist. */
+.diff-find { width: 210px; height: 28px; }
+.diff-list { position: relative; flex: none; font: 12px/20px var(--mono); }
+.diff-list .dr { position: absolute; left: 0; right: 0; box-sizing: border-box; }
+.diff-list .dl, .diff-list .note, .diff-list .comment { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+.diff-list .dl .code { white-space: pre; overflow-wrap: normal; tab-size: 4; }
+.diff-list .head { padding-top: 12px; }
+.diff-list .head.first { padding-top: 0; }
+.diff-list .head .diff-file-head { height: 34px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px 8px 0 0; }
+.diff-list .head .diff-file-head .link { font: inherit; font-size: 12px; white-space: nowrap; }
+.diff-list .note { padding: 8px 12px; }
+.diff-list .end { background: var(--line); }
+.diff-list .found { box-shadow: inset 0 0 0 2px var(--signal); }
 .comment-box { font-family: var(--sans); margin: 6px 12px 10px 66px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
 .terminal { margin: 0; padding: 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); min-height: 120px; }
 .preview-frame { flex: 1 1 auto; min-height: 320px; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; }

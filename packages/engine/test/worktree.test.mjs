@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { taskDiff, parseDiff } from "../src/diff.mjs";
+import { fileDiffText, taskDiff, parseDiff } from "../src/diff.mjs";
 import { checkBranchName, createWorktree, git, mergeWorktree, removeWorktree, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
 
 async function repo() {
@@ -183,4 +183,23 @@ test("a task's patch has every change, new files included, and applies to a fres
   await writeFile(join(other.dir, "x.patch"), patch);
   await git(other.dir, ["apply", "--check", "x.patch"]);
   await removeWorktree(wt);
+});
+
+test("fileDiffText prints a parsed file back as unified diff text", () => {
+  const text = [
+    "diff --git a/src/a.mjs b/src/a.mjs",
+    "index 1111111..2222222 100644",
+    "--- a/src/a.mjs",
+    "+++ b/src/a.mjs",
+    "@@ -1,3 +1,3 @@",
+    " keep",
+    "-old line",
+    "+new line",
+    " \tindented",
+    "",
+  ].join("\n");
+  const [file] = parseDiff(text);
+  assert.equal(fileDiffText(file), ["--- a/src/a.mjs", "+++ b/src/a.mjs", "@@ -1,3 +1,3 @@", " keep", "-old line", "+new line", " \tindented", ""].join("\n"));
+  const [added] = parseDiff("diff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+hi\n");
+  assert.match(fileDiffText(added), /^--- \/dev\/null\n\+\+\+ b\/n.txt\n/);
 });

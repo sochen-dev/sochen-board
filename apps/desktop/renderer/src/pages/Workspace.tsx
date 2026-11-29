@@ -12,6 +12,7 @@ import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
+import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
 type Tab = "diff" | "terminal" | "preview";
 
@@ -33,6 +34,55 @@ function toolsSummary(tools: NonNullable<PartView["tool"]>[]) {
   if (other) parts.push(`${count(other, "other step")}`);
   const text = parts.join(", ");
   return text ? text[0].toUpperCase() + text.slice(1) : "Worked";
+}
+
+const CHUNK_LINES = 200; // lines per element of a long reply
+const FIRST_CHUNKS = 3; // shown at first: the newest 600 lines
+const MORE_CHUNKS = 10; // each "show earlier": 2,000 more
+
+function lineCount(text: string) {
+  let n = 1;
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) n++;
+  return n;
+}
+
+/** Where each run of CHUNK_LINES lines starts, found without splitting the text into lines. */
+function chunkStarts(text: string) {
+  const starts = [0];
+  let lines = 0;
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) {
+    if (++lines % CHUNK_LINES === 0 && at + 1 < text.length) starts.push(at + 1);
+  }
+  return starts;
+}
+
+/**
+ * A reply, in elements of 200 lines (each laid out only on screen), and
+ * only the newest 600 lines at first: a reply of 20,000 lines is one click
+ * per 2,000 earlier ones away, instead of one text node the page lays out
+ * and paints whole on every change.
+ */
+function Reply({ text }: { text: string }) {
+  const [extra, setExtra] = useState(0);
+  const starts = useMemo(() => chunkStarts(text), [text]);
+  const shown = Math.min(starts.length, FIRST_CHUNKS + extra * MORE_CHUNKS);
+  const first = starts.length - shown;
+  if (starts.length === 1) return <div className="reply">{text}</div>;
+  const hiddenLines = first * CHUNK_LINES;
+  return (
+    <div className="reply-chunks">
+      {first > 0 && (
+        <button className="btn small quiet show-earlier" onClick={() => setExtra(extra + 1)}>
+          Show {Math.min(hiddenLines, MORE_CHUNKS * CHUNK_LINES).toLocaleString()} earlier lines ({hiddenLines.toLocaleString()} hidden)
+        </button>
+      )}
+      {starts.slice(first).map((start, k) => {
+        const i = first + k;
+        const end = i + 1 < starts.length ? starts[i + 1] : text.length;
+        return <div key={i} className="reply chunk">{text.slice(start, end)}</div>;
+      })}
+    </div>
+  );
 }
 
 /**
@@ -57,6 +107,19 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
     }
   }
   const v = last ? s?.verified : null;
+  // A long turn shows its newest 600 lines; earlier blocks are a click away (2,000 lines a click).
+  const [extra, setExtra] = useState(0);
+  const budget = FIRST_CHUNKS * CHUNK_LINES + extra * MORE_CHUNKS * CHUNK_LINES;
+  let firstBlock = blocks.length;
+  let hiddenLines = 0;
+  for (let used = 0; firstBlock > 0; ) {
+    const b = blocks[firstBlock - 1];
+    const n = b.kind === "text" ? lineCount(b.text) : 1;
+    if (used > 0 && used + n > budget) break;
+    used += n;
+    firstBlock--;
+  }
+  for (let i = 0; i < firstBlock; i++) hiddenLines += blocks[i].kind === "text" ? lineCount((blocks[i] as { text: string }).text) : 0;
   return (
     <div className="cell">
       <div className="bubble">{cell.prompt}</div>
@@ -65,9 +128,14 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
         <span className="who">{agent}</span>
         <span className="muted">{model ?? ""}{cell.promptAt ? ` · ${clock(cell.promptAt)}` : ""}</span>
       </div>
+      {firstBlock > 0 && (
+        <button className="btn small quiet show-earlier" onClick={() => setExtra(extra + 1)}>
+          Show earlier lines of this reply ({hiddenLines.toLocaleString()} hidden)
+        </button>
+      )}
       {blocks.map((b, i) =>
-        b.kind === "text" ? (
-          <div key={i} className="reply">{b.text.trim()}</div>
+        i < firstBlock ? null : b.kind === "text" ? (
+          <Reply key={i} text={b.text.trim()} />
         ) : (
           <details key={i} className="tools">
             <summary><Caret />{toolsSummary(b.tools)}</summary>
@@ -291,8 +359,16 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null); // "path:line" with its comment box open
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [copied, setCopied] = useState<string | null>(null);
+  const [find, setFind] = useState("");
+  const [hit, setHit] = useState(0);
+  const [commentHeight, setCommentHeight] = useState(140);
+  const [view, setView] = useState({ top: 0, height: 900 });
+  const [focusRow, setFocusRow] = useState<number | null>(null);
   const { run, error: sendError, busy } = useAction();
   const scroller = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const findBox = useRef<HTMLInputElement>(null);
   const restored = useRef(false);
   const stamp = `${s.turns}:${s.status === "done" || s.status === "idle"}`;
 
@@ -310,6 +386,33 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
     load();
   }, [load, stamp]);
 
+  const rows = useMemo(() => diffRows(files ?? [], open), [files, open]);
+  const tops = useMemo(() => rowTops(rows, commentHeight), [rows, commentHeight]);
+  const width = useMemo(() => widest(files ?? []), [files]);
+  const matches = useMemo(() => {
+    const q = find.trim().toLowerCase();
+    if (!q) return [];
+    const out: number[] = [];
+    rows.forEach((r, i) => {
+      if ((r.kind === "line" && r.line.text.toLowerCase().includes(q)) || (r.kind === "head" && r.file.path.toLowerCase().includes(q))) out.push(i);
+    });
+    return out;
+  }, [rows, find]);
+
+  /** Where the list is in the scroller, and how much of it shows. */
+  const measure = useCallback(() => {
+    const el = scroller.current;
+    if (!el || !list.current) return;
+    setView({ top: el.scrollTop - list.current.offsetTop, height: el.clientHeight });
+  }, []);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [measure, files]);
+
   useEffect(() => {
     if (!ui || restored.current || !files) return;
     restored.current = true;
@@ -319,8 +422,9 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
     else if (ui.diffFile && ui.diffLine) setOpen(`${ui.diffFile}:${ui.diffLine}`);
     requestAnimationFrame(() => {
       if (scroller.current && ui.diffScroll) scroller.current.scrollTop = ui.diffScroll;
+      measure();
     });
-  }, [ui, files]);
+  }, [ui, files, measure]);
 
   const setDraft = (key: string, value: string) => {
     const next = { ...drafts };
@@ -332,96 +436,211 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
 
   const onScroll = useMemo(() => {
     let t: number | null = null;
+    let frame = 0;
     return () => {
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = 0;
+        measure();
+      });
       if (t) window.clearTimeout(t);
       t = window.setTimeout(() => save(id, { diffScroll: scroller.current?.scrollTop ?? 0 }), 400);
     };
-  }, [id]);
+  }, [id, measure]);
+
+  /** Bring row `i` into view, a third of the way down. */
+  const reveal = useCallback((i: number) => {
+    const el = scroller.current;
+    if (!el || !list.current || i < 0 || i >= rows.length) return;
+    const top = list.current.offsetTop + tops[i];
+    if (top < el.scrollTop || top + LINE > el.scrollTop + el.clientHeight) el.scrollTop = top - el.clientHeight / 3;
+    measure();
+  }, [rows.length, tops, measure]);
+
+  // Ctrl F looks in the diff: only the rows on screen are drawn, so the page's own find would miss the rest.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        findBox.current?.focus();
+        findBox.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const current = matches.length ? matches[Math.min(hit, matches.length - 1)] : null;
+  // Typing a search shows its first match.
+  useEffect(() => {
+    if (matches.length) reveal(matches[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [find]);
+
+  /** Up and Down move between lines, keeping the focus on a line number as rows come and go. */
+  const onListKey = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const from = Number((e.target as HTMLElement).closest("[data-row]")?.getAttribute("data-row"));
+    if (!Number.isInteger(from)) return;
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    let j = from + step;
+    while (j >= 0 && j < rows.length && rows[j].kind !== "line") j += step;
+    if (j < 0 || j >= rows.length) return;
+    e.preventDefault();
+    setFocusRow(j);
+    reveal(j);
+    requestAnimationFrame(() => (list.current?.querySelector(`[data-row="${j}"] .num`) as HTMLElement | null)?.focus());
+  };
 
   if (!files) return <div className="tab-body"><span className="muted">Reading the diff…</span></div>;
+  // Only the rows on screen (and a margin) are drawn, plus the one holding the focus and the open comment box.
+  const margin = 600;
+  const from = rowAt(tops, view.top - margin);
+  const to = rowAt(tops, view.top + view.height + margin);
+  const drawn = new Set<number>();
+  for (let i = from; i <= to && i < rows.length; i++) drawn.add(i);
+  if (focusRow !== null && focusRow < rows.length) drawn.add(focusRow);
+  const commentAt = rows.findIndex((r) => r.kind === "comment");
+  if (commentAt >= 0) drawn.add(commentAt);
+
+  const row = (r: DiffRow, i: number) => {
+    const style = { top: tops[i], ...(r.kind === "comment" ? {} : { height: tops[i + 1] - tops[i] }) };
+    const common = { "data-row": i, role: "row", "aria-rowindex": i + 1, style };
+    if (r.kind === "head") {
+      const f = r.file;
+      return (
+        <div key={i} {...common} className={`dr head ${r.first ? "first" : ""} ${current === i ? "found" : ""}`}>
+          <div className="diff-file-head" role="cell">
+            <span className="ellipsis">{f.oldPath ? `${f.oldPath} → ` : ""}{f.path}</span>
+            {f.status !== "modified" && <Chip>{f.status}</Chip>}
+            <span className="stat">+{f.added} −{f.removed}</span>
+            <button
+              className="link"
+              onClick={async () => {
+                const x = await run(api().copyFileDiff(id, f.path));
+                if (!isError(x)) setCopied(f.path);
+              }}
+            >
+              {copied === f.path ? "Copied" : "Copy file diff"}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    if (r.kind === "note") return <div key={i} {...common} className="dr note"><span className="hint" role="cell">{r.text}</span></div>;
+    if (r.kind === "hunk") return <div key={i} {...common} className="dr dl hunk"><span /><span /><span className="code" role="cell">{r.header}</span></div>;
+    if (r.kind === "end") return <div key={i} {...common} className="dr end" />;
+    const { file: f, line: l, at, key } = r;
+    if (r.kind === "comment") {
+      return (
+        <div
+          {...common}
+          className="dr comment"
+          ref={(el) => {
+            if (!el) return;
+            const h = Math.ceil(el.getBoundingClientRect().height);
+            if (h && Math.abs(h - commentHeight) > 1) setCommentHeight(h);
+          }}
+        >
+          <div className="comment-box" role="cell">
+            <span className="hint">Your comment on {f.path}:{at}{drafts[key] ? " · kept until you send it" : ""}</span>
+            <textarea
+              className="field"
+              autoFocus
+              rows={2}
+              aria-label={`Comment on ${f.path} line ${at}`}
+              value={drafts[key] ?? ""}
+              onChange={(e) => setDraft(key, e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setOpen(null)}
+            />
+            <div className="row">
+              <button
+                className="btn"
+                disabled={!drafts[key]?.trim() || busy}
+                onClick={async () => {
+                  const x = await run(api().comment(id, { path: f.path, line: at, text: drafts[key], code: l.text }));
+                  if (!isError(x)) {
+                    setDraft(key, "");
+                    setOpen(null);
+                  }
+                }}
+              >
+                Send to {s.agentLabel}
+              </button>
+              <button className="btn quiet" onClick={() => setOpen(null)}>Close</button>
+              {sendError && <span className="error">{sendError}</span>}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    const isOpen = open === key;
+    return (
+      <div key={i} {...common} className={`dr dl ${l.kind} ${isOpen ? "focus" : ""} ${current === i ? "found" : ""}`}>
+        <button
+          className="num"
+          aria-label={`Comment on ${f.path} line ${at}`}
+          onClick={() => {
+            setOpen(isOpen ? null : key);
+            save(id, { diffFile: f.path, diffLine: at });
+          }}
+        >
+          {at}
+        </button>
+        <span className="sign" aria-hidden="true">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
+        <span className="code" role="cell">{l.text || " "}</span>
+      </div>
+    );
+  };
+
   return (
     <div className="tab-body" ref={scroller} onScroll={onScroll}>
       <div className="row">
         <span className="muted">{s.worktree ? "Against the commit it started from, in its own worktree." : s.step ? "Against the commit the run started from, in its own worktree." : "Against HEAD, in your checkout."}</span>
         <span className="grow" />
+        {rows.length > 0 && (
+          <span className="row" style={{ gap: 6 }}>
+            <input
+              ref={findBox}
+              className="field diff-find"
+              placeholder="Find in the diff (Ctrl F)"
+              aria-label="Find in the diff"
+              value={find}
+              onChange={(e) => {
+                setFind(e.target.value);
+                setHit(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && matches.length) {
+                  e.preventDefault();
+                  const next = (hit + (e.shiftKey ? matches.length - 1 : 1)) % matches.length;
+                  setHit(next);
+                  reveal(matches[next]);
+                } else if (e.key === "Escape") setFind("");
+              }}
+            />
+            {find.trim() && <span className="muted mono" role="status">{matches.length ? `${Math.min(hit, matches.length - 1) + 1} of ${matches.length}` : "none"}</span>}
+          </span>
+        )}
         <button className="btn small" onClick={load}>Refresh</button>
       </div>
       {error && <span className="error">{error}</span>}
       {!error && !files.length && <div className="empty"><span>No changes yet.</span></div>}
-      {files.map((f) => (
-        <section key={f.path} className="diff-file" aria-label={f.path}>
-          <div className="diff-file-head">
-            <span>{f.oldPath ? `${f.oldPath} → ` : ""}{f.path}</span>
-            {f.status !== "modified" && <Chip>{f.status}</Chip>}
-            <span className="stat">+{f.added} −{f.removed}</span>
-          </div>
-          {f.binary ? (
-            <div className="hint" style={{ padding: "8px 12px" }}>A binary file; not shown.</div>
-          ) : (
-            <div className="diff-lines">
-              {f.hunks.map((h, hi) => (
-                <div key={hi}>
-                  <div className="dl hunk"><span /><span /><span className="code">{h.header}</span></div>
-                  {h.lines.map((l, li) => {
-                    const line = l.new ?? l.old;
-                    const key = `${f.path}:${line}`;
-                    const isOpen = open === key;
-                    return (
-                      <div key={li}>
-                        <div className={`dl ${l.kind} ${isOpen ? "focus" : ""}`}>
-                          <button
-                            className="num"
-                            aria-label={`Comment on ${f.path} line ${line}`}
-                            onClick={() => {
-                              setOpen(isOpen ? null : key);
-                              save(id, { diffFile: f.path, diffLine: line });
-                            }}
-                          >
-                            {line}
-                          </button>
-                          <span className="sign" aria-hidden="true">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
-                          <span className="code">{l.text || " "}</span>
-                        </div>
-                        {isOpen && (
-                          <div className="comment-box">
-                            <span className="hint">Your comment on {f.path}:{line}{drafts[key] ? " · kept until you send it" : ""}</span>
-                            <textarea
-                              className="field"
-                              autoFocus
-                              rows={2}
-                              aria-label={`Comment on ${f.path} line ${line}`}
-                              value={drafts[key] ?? ""}
-                              onChange={(e) => setDraft(key, e.target.value)}
-                              onKeyDown={(e) => e.key === "Escape" && setOpen(null)}
-                            />
-                            <div className="row">
-                              <button
-                                className="btn"
-                                disabled={!drafts[key]?.trim() || busy}
-                                onClick={async () => {
-                                  const r = await run(api().comment(id, { path: f.path, line, text: drafts[key], code: l.text }));
-                                  if (!isError(r)) {
-                                    setDraft(key, "");
-                                    setOpen(null);
-                                  }
-                                }}
-                              >
-                                Send to {s.agentLabel}
-                              </button>
-                              <button className="btn quiet" onClick={() => setOpen(null)}>Close</button>
-                              {sendError && <span className="error">{sendError}</span>}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      ))}
+      {rows.length > 0 && (
+        <div
+          ref={list}
+          className="diff-list"
+          role="table"
+          aria-label="Changes"
+          aria-rowcount={rows.length}
+          style={{ height: tops[rows.length], minWidth: `calc(${width}ch + 90px)` }}
+          onKeyDown={onListKey}
+          onFocus={(e) => {
+            const i = Number((e.target as HTMLElement).closest("[data-row]")?.getAttribute("data-row"));
+            if (Number.isInteger(i)) setFocusRow(i);
+          }}
+        >
+          {[...drawn].sort((a, b) => a - b).map((i) => row(rows[i], i))}
+        </div>
+      )}
       {files.length > 0 && <Evidence s={s} extra={false} />}
     </div>
   );

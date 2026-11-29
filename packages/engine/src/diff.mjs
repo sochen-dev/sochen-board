@@ -73,6 +73,19 @@ export function parseDiff(text) {
   return files;
 }
 
+/** One parsed file back as unified diff text, for copying: what `git diff` printed for it, give or take its index line. */
+export function fileDiffText(file) {
+  const from = file.status === "added" ? "/dev/null" : `a/${file.oldPath ?? file.path}`;
+  const to = file.status === "deleted" ? "/dev/null" : `b/${file.path}`;
+  const out = [`--- ${from}`, `+++ ${to}`];
+  if (file.binary) out.push("Binary files differ");
+  for (const h of file.hunks) {
+    out.push(h.header);
+    for (const l of h.lines) out.push(`${l.kind === "add" ? "+" : l.kind === "del" ? "-" : " "}${l.text}`);
+  }
+  return `${out.join("\n")}\n`;
+}
+
 /** A file the agent created in the person's checkout, as an all-added diff. */
 async function untrackedAsDiff(cwd, path) {
   let text;

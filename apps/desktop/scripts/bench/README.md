@@ -26,7 +26,7 @@ at the same time, and compare runs from the same machine.
 | `busy5` | 5 live tasks, each making a tool call every 2 s | the same |
 | `stream` | one agent sending 200 messages a second for 60 s, its workspace open, a key typed into the reply box every 250 ms | dropped frames, long tasks, key-to-next-frame, state pushes (rate, gaps, size), main event-loop delay, CPU, peak memory |
 | `history` | 2,000 past tasks in the store | start time, Ctrl K open and search, the Threads page, round trips of `state()`, `timeline()` and search |
-| `workspace` | a task with a 20,000-line reply and a 5,000-line diff | time to show the thread and the diff, DOM size, heap, frames while scrolling each |
+| `workspace` | a task with a 20,000-line reply and a 5,000-line diff | time to show the thread (its last line on the page) and the diff (its rows laid out), DOM size, heap, frames while scrolling each |
 | `store` | 20,000 events into a fresh store on the app's own runtime | appends per second (single, batched, renaming), read times, journal load |
 | `size` | the built renderer | JS, CSS and fonts, raw and gzip; with `--package`, the unpacked app |
 

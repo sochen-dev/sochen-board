@@ -242,13 +242,19 @@ export async function workspace(o, { lines = 20000, diffLines = 5000 } = {}) {
     await pageMonitor(app.page);
     const t = Date.now();
     await go(app.page, { route: "task", taskId: id });
-    await until(app.page, `(document.querySelector(".thread")?.innerText.length ?? 0) > ${lines * 20}`, { every: 10, timeout: 120_000 });
+    // Shown: the reply's last line is on the page (older lines may be one "show earlier" away),
+    // and the diff's rows are laid out (only those on screen exist once the diff is windowed).
+    await until(app.page, `document.querySelector(".thread")?.textContent.includes("${lines}. ")`, { every: 10, timeout: 120_000 });
     const threadMs = Date.now() - t;
-    await until(app.page, `document.querySelectorAll(".diff-lines .dl").length >= ${diffLines}`, { every: 10, timeout: 120_000 });
+    await until(
+      app.page,
+      `Number(document.querySelector(".diff-list")?.getAttribute("aria-rowcount") ?? 0) >= ${diffLines} && document.querySelector(".diff-list .dl.add") !== null || document.querySelectorAll(".diff-lines .dl").length >= ${diffLines}`,
+      { every: 10, timeout: 120_000 },
+    );
     const diffMs = Date.now() - t;
     const open = await pageReport(app.page);
     const threadScroll = await scrollTest(app.page, ".thread");
-    const diffScroll = await scrollTest(app.page, ".diff-lines");
+    const diffScroll = await scrollTest(app.page, ".diff-list, .diff-lines");
     const mem = await steadyMemory(app.pid, { samples: 1 });
     return { lines, diffLines, mainHeapMB, openMs: { thread: threadMs, diff: diffMs }, open: { longTasks: open.longTasks, domNodes: open.domNodes, jsHeapMB: open.jsHeapMB }, threadScroll, diffScroll, memory: mem };
   } finally {

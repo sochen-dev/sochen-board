@@ -55,7 +55,18 @@ yourself starts with the environment as it is, all but `GEMINI_API_KEY`.
 
 Only on `127.0.0.1`, each with its own secret: the permission relay agents
 ask through, the window's own pages, the context help server if installed,
-and, only if you turn on terminal sessions, a hook listener on port 47821.
+and, only if you turn on terminal sessions, a hook listener on a random
+port.
+
+Terminal sessions add hooks to `~/.claude/settings.json` (you see them
+first, the file is backed up and keeps its permissions). Each hook is a
+command that runs a small script shipped with the app; it holds no port
+and no secret. The app writes the port and a fresh secret for each start
+to `~/.sochen/claude-hook.json`, readable only by you (on Windows it sits
+in your profile folder, which only you and administrators can read), and
+removes it when it quits. The script talks only to that port, trusts only
+an answer signed with that secret, and with the app closed does nothing,
+so Claude Code carries on as if Sochen Board were not there.
 
 ## What stays on your computer
 

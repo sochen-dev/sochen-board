@@ -75,7 +75,8 @@
     ],
     "asarUnpack": [
       "**/node_modules/@sochen/engine/src/permission-mcp.mjs",
-      "main/context-watchdog.mjs"
+      "main/context-watchdog.mjs",
+      "main/sochen-claude-hook.mjs"
     ],
     "publish": [
       {

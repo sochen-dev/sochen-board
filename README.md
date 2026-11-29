@@ -265,8 +265,10 @@ no account to sign in to.
   refuses any request without a per-run secret; the window's own pages, on
   another random port, served only to requests carrying a second per-run
   secret (passkeys need a `localhost` page, which a file is not); and,
-  only if you turn on terminal sessions, a hook listener on port 47821
-  that needs its own token. Context help, when installed, adds its server
+  only if you turn on terminal sessions, a hook listener on another
+  random port, found by Claude Code's hook command through an owner-only
+  file in `~/.sochen` and answering only requests signed with a per-start
+  secret. Context help, when installed, adds its server
   on another random port with its own per-start token. The windows themselves may load nothing but
   those pages and a task's own local dev server, for its preview.
 - **The update check is yours to turn on.** The first time the window

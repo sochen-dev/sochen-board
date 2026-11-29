@@ -111,8 +111,12 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
   false positive it guards against.
 - **Read-only against other tools' files.** Sochen Board never writes into
   another tool's directories, with one exception the user approves first:
-  the Claude Code hooks, backed up before any change. Its own state lives
-  in the app's data folder and `~/.sochen`.
+  the Claude Code hooks, backed up before any change, written atomically
+  with the file's own mode. Those hooks are commands
+  (`main/sochen-claude-hook.mjs`, shipped unpacked) that find the app
+  through an owner-only file in `~/.sochen` and stay silent when it is
+  not running; never a fixed port or a secret in another tool's settings.
+  Its own state lives in the app's data folder and `~/.sochen`.
 - **Synthetic fixtures only.** Transcripts hold private material. Tests,
   screenshots and demos use invented sessions, never real ones
   (`apps/desktop/scripts/demo/` has stand-in agents for that).

@@ -4,17 +4,33 @@
  *
  * Nothing is written until the person has seen exactly what will be
  * added (plan()) and said yes. Their settings file is backed up first,
- * every other setting and hook is kept as it was, and Sochen Board's
- * entries are recognised by their URL path, so removing them never
- * touches anything else.
+ * every other setting and hook is kept as it was, the file keeps its
+ * mode (a new one is owner-only), and it is replaced atomically. Sochen
+ * Board's entries are recognised by the helper script's name (and, from
+ * older versions, by the http address they posted to), so removing them
+ * never touches anything else.
+ *
+ * Each hook is a command (sochen-claude-hook.mjs) run with the app's own
+ * runtime. The command finds the app through an owner-only file the app
+ * writes when it listens, so nothing in these settings names a port or
+ * holds a secret, and with the app closed the hooks do nothing at all.
  */
-import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const MARK = "/hooks/claude";
+export const SCRIPT_NAME = "sochen-claude-hook.mjs";
 
-/** The events Sochen Board listens to, and how long Claude Code waits for an answer. */
+// Run by path as its own process: in a packaged app, the unpacked copy.
+export const HOOK_SCRIPT = fileURLToPath(new URL("./sochen-claude-hook.mjs", import.meta.url))
+  .replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
+
+/** Older versions posted to http://127.0.0.1:<port>/hooks/claude?t=<token>. */
+const OLD_MARK = "/hooks/claude";
+
+/** The events Sochen Board listens to, and how long Claude Code waits for an answer (seconds). */
 const EVENTS = {
   SessionStart: { timeout: 5 },
   UserPromptSubmit: { timeout: 5 },
@@ -30,16 +46,52 @@ export function claudeSettingsFile(env = process.env) {
   return join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json");
 }
 
-export const hookUrl = (port, token) => `http://127.0.0.1:${port}${MARK}?t=${token}`;
+const shQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+const psQuote = (text) => `'${String(text).replace(/'/g, "''")}'`;
 
-const ours = (hook) => typeof hook?.url === "string" && hook.url.includes(MARK);
+/**
+ * The hook handler: the app's runtime (Electron, which runs a script as
+ * Node only when ELECTRON_RUN_AS_NODE is set) on the helper script.
+ * Claude Code runs a command through sh on Linux and macOS; on Windows
+ * PowerShell is asked for by name, since Git Bash may not be installed.
+ */
+export function hookHandler({ runner, script, platform = process.platform, timeout }) {
+  if (platform === "win32") {
+    return { type: "command", shell: "powershell", command: `$env:ELECTRON_RUN_AS_NODE='1'; & ${psQuote(runner)} ${psQuote(script)}`, timeout };
+  }
+  return { type: "command", command: `ELECTRON_RUN_AS_NODE=1 ${shQuote(runner)} ${shQuote(script)}`, timeout };
+}
+
+/**
+ * What runs the hook. An AppImage is mounted at a new path each start, so
+ * there the AppImage file itself is the runner and the script is copied
+ * to ~/.sochen (copyScript does that); elsewhere, the installed app's own
+ * files, which stay put across updates.
+ */
+export function hookLaunch({ execPath = process.execPath, appImage = process.env.APPIMAGE, script = HOOK_SCRIPT, home = homedir() } = {}) {
+  if (appImage) return { runner: appImage, script: join(home, ".sochen", SCRIPT_NAME), copyFrom: script };
+  return { runner: execPath, script };
+}
+
+/** Put the script where hookLaunch said, when it is a copy (owner-only, atomically). */
+export async function copyScript(launch) {
+  if (!launch.copyFrom) return;
+  await mkdir(dirname(launch.script), { recursive: true, mode: 0o700 });
+  const temp = `${launch.script}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(temp, await readFile(launch.copyFrom), { mode: 0o600, flag: "wx" });
+  await rename(temp, launch.script);
+}
+
+const ours = (hook) =>
+  (hook?.type === "command" && typeof hook.command === "string" && hook.command.includes(SCRIPT_NAME)) ||
+  (typeof hook?.url === "string" && hook.url.includes(OLD_MARK) && /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(hook.url));
 
 /** The hooks block Sochen Board adds, as Claude Code expects it. */
-export function sochenHooks(url) {
+export function sochenHooks(launch, platform = process.platform) {
   return Object.fromEntries(
     Object.entries(EVENTS).map(([event, { timeout, matcher }]) => [
       event,
-      [{ ...(matcher ? { matcher } : {}), hooks: [{ type: "http", url, timeout }] }],
+      [{ ...(matcher ? { matcher } : {}), hooks: [hookHandler({ ...launch, platform, timeout })] }],
     ]),
   );
 }
@@ -60,10 +112,10 @@ export function withoutOurs(settings) {
 }
 
 /** Settings with Sochen Board's hooks added (replacing any older Sochen Board entries). */
-export function withOurs(settings, url) {
+export function withOurs(settings, launch, platform = process.platform) {
   const next = withoutOurs(settings);
   next.hooks ??= {};
-  for (const [event, groups] of Object.entries(sochenHooks(url))) {
+  for (const [event, groups] of Object.entries(sochenHooks(launch, platform))) {
     next.hooks[event] = [...(next.hooks[event] ?? []), ...groups];
   }
   return next;
@@ -78,34 +130,67 @@ async function readSettings(file) {
   }
 }
 
+const ourHandlers = (settings) =>
+  Object.values(settings.hooks ?? {}).flatMap((groups) => (Array.isArray(groups) ? groups.flatMap((g) => (g.hooks ?? []).filter(ours)) : []));
+
 /** Are Sochen Board's hooks in the settings file now? */
 export async function installed(file = claudeSettingsFile()) {
   const settings = await readSettings(file).catch(() => ({}));
-  return Object.values(settings.hooks ?? {}).some((groups) =>
-    Array.isArray(groups) && groups.some((g) => (g.hooks ?? []).some(ours)));
+  return ourHandlers(settings).length > 0;
 }
 
 /** What would be added, for the person to read before saying yes. */
-export function plan(url, file = claudeSettingsFile()) {
-  return { file, adds: { hooks: sochenHooks(url) } };
+export function plan(launch, file = claudeSettingsFile(), platform = process.platform) {
+  return { file, adds: { hooks: sochenHooks(launch, platform) } };
 }
 
+/**
+ * Replace the file atomically, keeping its mode. A new file is owner-only.
+ * The backup gets the same mode as the file it copies.
+ */
 async function save(file, settings) {
   await mkdir(dirname(file), { recursive: true });
+  let mode = 0o600;
   try {
+    mode = (await stat(file)).mode & 0o777;
     await copyFile(file, `${file}.sochen-backup`);
-  } catch {
+    await chmod(`${file}.sochen-backup`, mode);
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
     // no file yet: nothing to back up
   }
-  const temp = `${file}.sochen-tmp`;
-  await writeFile(temp, `${JSON.stringify(settings, null, 2)}\n`);
-  await rename(temp, file);
+  const temp = `${file}.${randomBytes(6).toString("hex")}.sochen-tmp`;
+  try {
+    await writeFile(temp, `${JSON.stringify(settings, null, 2)}\n`, { mode, flag: "wx" });
+    // The umask may have taken bits away; set exactly the original mode.
+    await chmod(temp, mode);
+    await rename(temp, file);
+  } catch (err) {
+    await rm(temp, { force: true });
+    throw err;
+  }
 }
 
-export async function install(url, file = claudeSettingsFile()) {
-  await save(file, withOurs(await readSettings(file), url));
+export async function install(launch, file = claudeSettingsFile(), platform = process.platform) {
+  await save(file, withOurs(await readSettings(file), launch, platform));
 }
 
 export async function uninstall(file = claudeSettingsFile()) {
   await save(file, withoutOurs(await readSettings(file)));
+}
+
+/**
+ * On start, with terminal sessions on: bring Sochen Board's own entries up
+ * to date (the old http ones become commands; a moved app is followed).
+ * Hooks the person took out are not put back, and nothing else changes.
+ * Resolves to whether the file was rewritten.
+ */
+export async function refresh(launch, file = claudeSettingsFile(), platform = process.platform) {
+  const settings = await readSettings(file);
+  const now = ourHandlers(settings);
+  if (!now.length) return false;
+  const want = withOurs(settings, launch, platform);
+  if (JSON.stringify(ourHandlers(want)) === JSON.stringify(now)) return false;
+  await save(file, want);
+  return true;
 }

@@ -23,8 +23,6 @@ export const DEFAULTS = {
   shortcut: "CommandOrControl+Shift+Space",
   // Claude Code sessions started in a terminal show up too (hooks).
   terminalSessions: false,
-  hookPort: 47821,
-  hookToken: null,
   // The pill: a small live capsule above the taskbar, and where it was dragged to.
   pill: true,
   pillPosition: null,
@@ -60,6 +58,9 @@ export const DEFAULTS = {
   lastUpdateCheck: null,
 };
 
+/** Settings older versions kept that are no longer used; dropped on load (the hook token among them). */
+const RETIRED = ["hookPort", "hookToken"];
+
 export class Settings {
   constructor(file) {
     this.file = file;
@@ -78,6 +79,7 @@ export class Settings {
     }
     try {
       this.value = { ...DEFAULTS, ...JSON.parse(text) };
+      for (const key of RETIRED) delete this.value[key];
     } catch {
       await rename(this.file, `${this.file}.broken-${Date.now()}`).catch(() => {});
     }

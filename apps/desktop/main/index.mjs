@@ -320,7 +320,7 @@ function snapshot() {
     agents,
     editors,
     // The hook token stays in this process; integrations are asked for on their own.
-    settings: { ...settings.get(), hookToken: undefined, integrations: undefined },
+    settings: { ...settings.get(), integrations: undefined },
     hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
     context: contextHelp?.status() ?? null,
     updates: updates?.view() ?? null,
@@ -710,25 +710,44 @@ function closeTask(id) {
   else fleet.close(id);
 }
 
-const hookUrlNow = () => claudeHooks.hookUrl(settings.get().hookPort, settings.get().hookToken);
+/** What Claude Code's hook command runs; an AppImage's copy of the script is refreshed first. */
+async function hookLaunchNow() {
+  const launch = claudeHooks.hookLaunch();
+  await claudeHooks.copyScript(launch);
+  return launch;
+}
 
-/** Listen for Claude Code's hooks while the person has them switched on. */
+/**
+ * Listen for Claude Code's hooks while the person has them switched on:
+ * a random port and a fresh token each time, published owner-only in
+ * ~/.sochen for the hook command (hook-server.mjs).
+ */
 async function syncHookServer() {
-  const want = settings.get().terminalSessions && settings.get().hookToken;
+  const want = settings.get().terminalSessions;
   if (!want && hookServer) {
     hookServer.close();
     hookServer = null;
   }
   if (want && !hookServer) {
     try {
-      hookServer = await startHookServer({ port: settings.get().hookPort, token: settings.get().hookToken, external, log });
+      hookServer = await startHookServer({ token: randomBytes(32).toString("hex"), external, log });
       hookError = null;
     } catch (err) {
-      hookError = `port ${settings.get().hookPort} is busy (${err.code ?? err.message})`;
+      hookError = `could not listen (${err.code ?? err.message})`;
       log(`hook server: ${hookError}`);
     }
   }
   pushState();
+}
+
+/** Hooks from older versions (an http address with a token) become commands; a moved app is followed. */
+async function migrateHooks() {
+  if (!settings.get().terminalSessions) return;
+  try {
+    if (await claudeHooks.refresh(await hookLaunchNow())) log("Claude Code hooks: updated Sochen Board's own entries");
+  } catch (err) {
+    log(`Claude Code hooks: not updated (${err.message})`);
+  }
 }
 
 // ── Actions ──────────────────────────────────────────────────────────
@@ -1317,13 +1336,9 @@ function registerIpc() {
     return shell.openExternal(url);
   });
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
-  handle("hooks:plan", async () => {
-    if (!settings.get().hookToken) await settings.set({ hookToken: randomBytes(18).toString("hex") });
-    return { plan: claudeHooks.plan(hookUrlNow()) };
-  });
+  handle("hooks:plan", () => ({ plan: claudeHooks.plan(claudeHooks.hookLaunch()) }));
   handle("hooks:enable", async () => {
-    if (!settings.get().hookToken) await settings.set({ hookToken: randomBytes(18).toString("hex") });
-    await claudeHooks.install(hookUrlNow());
+    await claudeHooks.install(await hookLaunchNow());
     await settings.set({ terminalSessions: true });
     await syncHookServer();
   });
@@ -1617,6 +1632,7 @@ if (!app.requestSingleInstanceLock()) {
         pushState();
       });
     }
+    await migrateHooks();
     await syncHookServer();
 
     ensureDevShortcut();
@@ -1657,6 +1673,8 @@ if (!app.requestSingleInstanceLock()) {
     // if the app goes down first.
     contextHelp?.close({ waitFor: fleet?.closeAll(), graceMs: 1_000 });
     pages?.close();
+    // Takes the hook endpoint file away, so Claude Code's hooks go quiet.
+    hookServer?.close();
   });
   app.on("will-quit", () => store?.close());
 }

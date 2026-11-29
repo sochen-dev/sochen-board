@@ -1,0 +1,183 @@
+name: release
+
+# A `v*` tag builds the installers on Windows and Linux, signs them when the
+# signing secrets exist, and uploads them with the update feeds and
+# SHA256SUMS to a draft GitHub Release. Nothing is published until a person
+# publishes the draft. "Run workflow" (workflow_dispatch) is a dry run: the
+# same builds and checksums, kept as workflow artifacts, no release.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: build (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            targets: --linux
+          - os: windows-latest
+            targets: --win
+    runs-on: ${{ matrix.os }}
+    env:
+      # electron-builder downloads the Electron it packages; the npm package's own download is not needed.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match apps/desktop/package.json version $version"
+            exit 1
+          fi
+
+      - name: rpmbuild, for the .rpm packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
+
+      - name: Renderer build
+        run: pnpm --filter desktop build
+
+      - name: Installers
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          TARGETS: ${{ matrix.targets }}
+          # Windows, either a PFX certificate...
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          # ...or Azure Trusted Signing (an app registration's secret, and the account's names).
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
+        run: |
+          args=("$TARGETS" --publish never)
+          # Empty secrets arrive as empty strings; electron-builder must not see them at all.
+          unset CSC_LINK CSC_KEY_PASSWORD
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            if [ -n "$AZURE_CLIENT_SECRET" ] && [ -n "$AZURE_SIGNING_ENDPOINT" ] && [ -n "$AZURE_SIGNING_ACCOUNT" ] && [ -n "$AZURE_SIGNING_PROFILE" ] && [ -n "$WINDOWS_PUBLISHER_NAME" ]; then
+              echo "Windows signing: Azure Trusted Signing, account $AZURE_SIGNING_ACCOUNT, profile $AZURE_SIGNING_PROFILE"
+              args+=(
+                "-c.win.azureSignOptions.publisherName=$WINDOWS_PUBLISHER_NAME"
+                "-c.win.azureSignOptions.endpoint=$AZURE_SIGNING_ENDPOINT"
+                "-c.win.azureSignOptions.codeSigningAccountName=$AZURE_SIGNING_ACCOUNT"
+                "-c.win.azureSignOptions.certificateProfileName=$AZURE_SIGNING_PROFILE"
+              )
+            elif [ -n "$WINDOWS_CERTIFICATE" ]; then
+              echo "Windows signing: PFX certificate from the WINDOWS_CERTIFICATE secret"
+              export CSC_LINK="$WINDOWS_CERTIFICATE"
+              export CSC_KEY_PASSWORD="$WINDOWS_CERTIFICATE_PASSWORD"
+            else
+              echo "::notice::Windows signing: skipped, no signing secrets are set. The installer and the portable zip are unsigned (SmartScreen will warn)."
+            fi
+          fi
+          if [ -z "$AZURE_CLIENT_SECRET" ]; then unset AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET; fi
+          unset WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD
+          pnpm exec electron-builder "${args[@]}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.rpm
+            apps/desktop/release/latest*.yml
+
+  release:
+    name: checksums and draft release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Sign SHA256SUMS
+        working-directory: dist
+        env:
+          LINUX_SIGNING_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
+          LINUX_SIGNING_KEY_PASSPHRASE: ${{ secrets.LINUX_SIGNING_KEY_PASSPHRASE }}
+        run: |
+          if [ -z "$LINUX_SIGNING_KEY" ]; then
+            echo "::notice::Checksum signing: skipped, LINUX_SIGNING_KEY is not set. SHA256SUMS is published without SHA256SUMS.asc."
+            exit 0
+          fi
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$LINUX_SIGNING_KEY" | gpg --batch --import
+          printf '%s' "$LINUX_SIGNING_KEY_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS
+          gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+          echo "Checksum signing: SHA256SUMS.asc made with key $(gpg --batch --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')"
+
+      - name: Dry run
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: dist
+        run: |
+          echo "Dry run: nothing is published. These files would go to the draft release:"
+          ls -l
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: release-dry-run
+          path: dist/
+
+      - name: Draft release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload --clobber "$GITHUB_REF_NAME" ./*
+          else
+            gh release create --draft --verify-tag --title "Sochen Board ${GITHUB_REF_NAME#v}" \
+              --notes "Installers for Windows and Linux. See docs/guide/install.md, and SHA256SUMS to check a download." \
+              "$GITHUB_REF_NAME" ./*
+          fi

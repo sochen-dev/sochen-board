@@ -124,12 +124,18 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
   own worktree (a merge, a workflow approval that merges) goes through
   `riskyPurpose` and `passkeys.confirm` in `main/index.mjs`, checked in
   the main process. Never offer it as a one-click button on a
-  notification, the tray or the pill.
+  notification, the tray or the pill. Which proofs count follows the
+  state in the main process, never the page: with a key registered, only
+  an assertion from it; adding another key takes an assertion first
+  (`beginAdd`/`add`).
 - **Teams share only what `team-share.mjs` builds.** It copies named
   fields, never a filtered session; a change to what is shared updates
   the preview, `docs/teams.md` and `test/team-share.test.mjs` together.
   A teammate's request never runs anything until its person accepts it in
   Needs you, and never from a notification, the tray or a timeline row.
+  Anything meant for one teammate goes through `send(body, { to })`, which
+  seals it to their own key; the team key carries only broadcasts. A
+  task's title is shared only when the person named it.
   Team secrets go only in the safeStorage vault, never the store.
 - **The event log is append-only.** Write state as events through the
   store; derive views from them.

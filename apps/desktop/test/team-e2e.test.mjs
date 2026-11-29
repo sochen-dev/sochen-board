@@ -483,6 +483,37 @@ test("an invite revoked here, or past its expiry, gets no team key even through 
   }
 });
 
+test("only a message under a key not held yet waits for it; a forged one is dropped", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const bob = member();
+  const eve = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await until("trust", () => trusted(alice, bob.me) && trusted(bob, alice.me) && currentKey(bob.data.team.keys));
+    bob.stop();
+    const teamId = alice.view().team.id;
+    const key = currentKey(bob.data.team.keys);
+    const body = { kind: "hello", name: "Alice", box: alice.keys.box };
+    bob.unopened = [];
+
+    // Under the team key, claiming to be alice, signed by someone else: never opens, so never kept.
+    const forged = seal(key, { team: teamId, from: alice.me, body, signPrivate: eve.keys.signPrivate });
+    await assert.rejects(bob.receive({ seq: 1, from: alice.me, to: null, blob: forged }), /signature does not hold/);
+    assert.equal(bob.unopened.length, 0);
+
+    // Under a key whose wrap has not arrived yet: kept for when it does.
+    const ahead = seal(newTeamKey(key.n), { team: teamId, from: alice.me, body, signPrivate: alice.keys.signPrivate });
+    await assert.rejects(bob.receive({ seq: 2, from: alice.me, to: null, blob: ahead }), /key this device does not hold/);
+    assert.equal(bob.unopened.length, 1);
+  } finally {
+    for (const t of [alice, bob, eve]) t.stop();
+    await relay.close();
+  }
+});
+
 test("the relay cannot turn back a teammate's shared state, or bring back a request once seen", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
   const relay = await startSync({ port: 0, db: join(dir, "relay.db") });

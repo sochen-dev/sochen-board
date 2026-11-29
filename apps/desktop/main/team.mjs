@@ -33,7 +33,7 @@ import { EventEmitter } from "node:events";
 import { cleanShared, fitTasks } from "./team-share.mjs";
 import { RelayError, plainHttp, relayClient, relayUrl } from "./team-client.mjs";
 import {
-  acceptableKey, currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, keyBase, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, wrapFor,
+  KEY_MISSING, acceptableKey, currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, keyBase, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, wrapFor,
 } from "./team-crypto.mjs";
 
 const MAX_PATCH = 200_000;
@@ -732,7 +732,8 @@ export class Team extends EventEmitter {
     } catch (err) {
       // From a teammate, under a key whose wrap is still on its way; or, while
       // joining, anything before the team key arrived (teammates' hellos among it).
-      if (/does not hold/.test(err.message) && (t.roster[m.from] || t.joining)) this.unopened = [...this.unopened, m].slice(-200);
+      // Only a missing key is worth waiting out; a bad signature or a changed byte never opens later.
+      if (err.message === KEY_MISSING && (t.roster[m.from] || t.joining)) this.unopened = [...this.unopened, m].slice(-200);
       throw err;
     }
     if (!t.roster[m.from]) {

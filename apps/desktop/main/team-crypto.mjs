@@ -112,6 +112,9 @@ export function seal(teamKey, { team, from, body, signPrivate, at = Date.now() }
   return `m1.${teamKey.id}.${b64u(nonce)}.${b64u(c)}`;
 }
 
+/** What `open` throws when the message names a key not held here (yet): the one error worth waiting out. */
+export const KEY_MISSING = "sealed with a key this device does not hold";
+
 /**
  * Open a sealed message with whichever of `keys` it names, and check
  * that `from` (who the relay says sent it) really signed it. Throws on
@@ -121,7 +124,7 @@ export function open(keys, blob, { team, from }) {
   const [v, keyId, nonce, c] = String(blob).split(".");
   if (v !== "m1" || !keyId || !nonce || !c) throw new Error("not a sealed message");
   const teamKey = keys.find((k) => k.id === keyId);
-  if (!teamKey) throw new Error("sealed with a key this device does not hold");
+  if (!teamKey) throw new Error(KEY_MISSING);
   const plain = gcmOpen(unb64u(teamKey.key), unb64u(nonce), unb64u(c), `sochen-team-msg-v1|${team}|${keyId}|${from}`);
   const { b, t, s } = JSON.parse(plain.toString("utf8"));
   if (!verify(null, signed("sochen-team-msg-sig-v1", [team, keyId, from, t, b]), signingKey(from), unb64u(s))) {

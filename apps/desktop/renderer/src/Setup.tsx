@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { api, isError, type AgentInfo, type AppState } from "./api";
 import { Check, Folder, Mark } from "./icons";
 import type { Navigate } from "./Shell";
-import { AgentChip, AgentUseNote, CopyLine, useAction } from "./ui";
+import { AgentChip, AgentUseNote, CopyLine, InstallHelp, useAction } from "./ui";
 
 const STEPS = ["Your agents", "A repo", "Your name", "A first task"] as const;
 
@@ -29,6 +29,7 @@ function Agents() {
     check(false);
   }, []);
   const shown = (agents ?? []).filter((a) => a.available || a.id === "claude" || a.id === "codex");
+  const missing = (agents ?? []).filter((a) => !shown.includes(a));
   return (
     <>
       <h2 id="setup-step">Agents on this computer</h2>
@@ -61,8 +62,9 @@ function Agents() {
                           : "Found."}
                 </span>
                 <AgentUseNote a={a} />
+                {!a.available && <InstallHelp a={a} />}
               </span>
-              {a.login && (signedOut || !a.available || a.signIn?.state === "unknown") && <CopyLine text={a.login} />}
+              {a.login && (signedOut || a.available) && (signedOut || a.signIn?.state === "unknown") && <CopyLine text={a.login} />}
               {a.available && !signedOut ? (
                 <span className="row" style={{ gap: 6, whiteSpace: "nowrap" }}><span className="status-dot" aria-hidden="true" />Ready</span>
               ) : (
@@ -73,6 +75,24 @@ function Agents() {
         })}
         {agents && !shown.length && <span className="muted">No agents found yet.</span>}
       </div>
+      {missing.length > 0 && (
+        <details className="setup-more">
+          <summary>{missing.length} more agents, not installed here</summary>
+          <p className="hint">Each with its maker's own install command, to run yourself in a terminal. Sochen Board installs nothing.</p>
+          <div className="setup-list">
+            {missing.map((a) => (
+              <div key={a.id} className="setup-row">
+                <AgentChip label={a.label} />
+                <span className="grow" style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                  <b>{a.label}</b>
+                  <AgentUseNote a={a} />
+                  <InstallHelp a={a} />
+                </span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
       <div>
         <button type="button" className="btn small" disabled={checking} onClick={() => check(true)}>{checking ? "Checking…" : "Check again"}</button>
       </div>

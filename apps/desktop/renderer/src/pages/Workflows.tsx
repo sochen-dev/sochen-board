@@ -248,6 +248,7 @@ function RunDetail({ run, state }: { run: Run; state: AppState }) {
           </div>
           {selected.needs.length > 0 && <span className="muted">Waits on {selected.needs.join(", ")}</span>}
           {selected.reason && <span className={selected.status === "failed" ? "error" : "muted"}>{selected.reason}</span>}
+          {selected.note && <span className="hint">{selected.note.charAt(0).toUpperCase() + selected.note.slice(1)}</span>}
           {typeof selected.output?.reply === "string" && <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{String(selected.output.reply).slice(0, 1200)}</p>}
           {typeof selected.output?.verdict === "string" && (
             <span>Tests {String(selected.output.verdict)}{selected.output.reason ? `: ${String(selected.output.reason)}` : ""} · checked by Sochen Board</span>

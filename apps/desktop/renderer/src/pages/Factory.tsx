@@ -234,6 +234,7 @@ function Limits({ f }: { f: FactoryView }) {
         {rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd className="mono">{v}</dd></div>)}
       </dl>
       <span className={f.paused?.by === "stop-rule" ? "error" : "muted"} style={{ fontSize: 12 }}>{n.why ? `Not starting new work: ${n.why}.` : "Starts work as it comes in."}</span>
+      {l.note && <span className="hint">{l.note}</span>}
     </div>
   );
 }
@@ -357,11 +358,11 @@ function Detail({ f, go }: { f: FactoryView; go: Navigate }) {
 }
 
 /** A labelled input; outside the form so typing keeps its focus. */
-function L({ label, value, onChange, width = 90, mono = false }: { label: string; value: string; onChange: (v: string) => void; width?: number; mono?: boolean }) {
+function L({ label, value, onChange, width = 90, mono = false, placeholder }: { label: string; value: string; onChange: (v: string) => void; width?: number; mono?: boolean; placeholder?: string }) {
   return (
     <label className="label" style={{ gap: 4 }}>
       <span>{label}</span>
-      <input className={`field ${mono ? "mono" : ""}`} style={{ width }} value={value} onChange={(e) => onChange(e.target.value)} />
+      <input className={`field ${mono ? "mono" : ""}`} style={{ width }} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
     </label>
   );
 }
@@ -377,7 +378,7 @@ function StartFactory({ state, onDone }: { state: AppState; onDone: () => void }
   const [schedule, setSchedule] = useState({ on: false, cron: "30 9 * * mon-fri", task: "" });
   const [bugs, setBugs] = useState({ label: "bug", workflow: "" });
   const [rest, setRest] = useState("");
-  const [limits, setLimits] = useState({ concurrent: "2", attempts: "40", quiet: "22:00-07:00", retries: "1", reverts: "20", red: "50" });
+  const [limits, setLimits] = useState({ concurrent: "", attempts: "40", quiet: "22:00-07:00", retries: "1", reverts: "20", red: "50" });
   const { run, error, busy } = useAction();
   useEffect(() => {
     if (!repo) return;
@@ -477,7 +478,7 @@ function StartFactory({ state, onDone }: { state: AppState; onDone: () => void }
       <fieldset className="card card-pad label fset">
         <legend>Limits</legend>
         <div className="row wrap" style={{ gap: 12 }}>
-          <L label="At once" value={limits.concurrent} onChange={(v) => setLimits({ ...limits, concurrent: v })} width={70} mono />
+          <L label="At once" value={limits.concurrent} onChange={(v) => setLimits({ ...limits, concurrent: v })} width={70} mono placeholder="auto" />
           <L label="Attempts a day" value={limits.attempts} onChange={(v) => setLimits({ ...limits, attempts: v })} width={70} mono />
           <L label="Quiet hours" value={limits.quiet} onChange={(v) => setLimits({ ...limits, quiet: v })} width={120} mono />
           <L label="Retries" value={limits.retries} onChange={(v) => setLimits({ ...limits, retries: v })} width={70} mono />
@@ -486,6 +487,7 @@ function StartFactory({ state, onDone }: { state: AppState; onDone: () => void }
           <L label="Pause when reverted, %" value={limits.reverts} onChange={(v) => setLimits({ ...limits, reverts: v })} width={70} mono />
           <L label="or tests red, %" value={limits.red} onChange={(v) => setLimits({ ...limits, red: v })} width={70} mono />
         </div>
+        <span className="hint">At once, left blank: one at a time when an agent runs on your personal plan, two otherwise. An API key allows more.</span>
       </fieldset>
       {error && <pre className="error mono" role="alert" style={{ whiteSpace: "pre-wrap", margin: 0 }}>{error}</pre>}
       <div className="row">

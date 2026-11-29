@@ -43,6 +43,7 @@ import { Journal, digest, today } from "@sochen/engine/journal.mjs";
 import { FleetRunner, Orchestrator, formatError } from "@sochen/orchestrator";
 import { openStore } from "@sochen/store";
 import { describeAgents, permissionsFor } from "./agents-info.mjs";
+import { agentEntry } from "@sochen/engine/agents/registry.mjs";
 import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
@@ -1300,7 +1301,14 @@ function registerIpc() {
     agents = catalog();
     editors = installedEditors();
   });
-  handle("agents:describe", async () => ({ agents: await describeAgents(fleetAgentCatalog(process.env, agentPolicy)) }));
+  handle("agents:describe", async () => ({ agents: await describeAgents(fleetAgentCatalog(process.env, agentPolicy), { policy: agentPolicy }) }));
+  // An agent's install or sign-in docs, in the browser: only the registry's own pages, by agent id.
+  handle("agents:openDocs", (id, which) => {
+    const entry = agentEntry(String(id));
+    const url = which === "signIn" ? entry?.signIn.docs : entry?.install.docs;
+    if (!url || !url.startsWith("https://")) throw new Error("no docs for that agent");
+    return shell.openExternal(url);
+  });
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
   handle("hooks:plan", async () => {
     if (!settings.get().hookToken) await settings.set({ hookToken: randomBytes(18).toString("hex") });

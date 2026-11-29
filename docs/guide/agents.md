@@ -6,11 +6,17 @@ CLI with its own instructions, sign in once in a terminal, then open
 **Agents and settings** (`Ctrl 7`) and click **Refresh**: each agent shows
 its path, version and, where the CLI can say, whether it is signed in.
 
-API key variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-`OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`) are removed before
-Claude Code or Codex starts, so it uses your subscription and not
-pay-per-token billing. `GEMINI_API_KEY` reaches only Antigravity, and only
-in API-key mode.
+Not installed yet? Each agent's card, and the first-run setup, shows its
+maker's install command for your system with a **Copy** button and a link
+to its install docs. Sochen Board installs nothing itself.
+
+Each agent gets only its own key variables; every other vendor's API key
+(`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`,
+`CODEX_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY` and the rest) is
+removed before it starts. Claude Code and Codex get none, so they use
+your subscription and not pay-per-token billing. `GEMINI_API_KEY` reaches
+only Antigravity, and only in API-key mode. Each card says which of its
+own variables reach it, and which are set (by name, never the value).
 
 Some agents may only be used by you, not by workflows, queues or other
 agents. Each card says how it is billed and, for those, **Only when you
@@ -52,14 +58,28 @@ are found on `PATH` by name; sign in with their own commands:
 
 | Agent | Command found | Sign in |
 |---|---|---|
-| OpenCode | `opencode` | `opencode auth login`, with your own API keys |
+| OpenCode | `opencode` | run `opencode`, then `/connect`, with your own API keys |
 | Goose | `goose` | `goose configure`, with your own API keys |
 | Qwen Code | `qwen` | run `qwen`, then `/auth` |
-| Kimi CLI | `kimi` | run `kimi`, then `/login` |
+| Kimi Code | `kimi` | `kimi login` |
 | GitHub Copilot CLI | `copilot` | run `copilot`, then `/login` |
+| Kiro | `kiro-cli` | `kiro-cli login` |
 | Cursor CLI | `agent` | run `agent`, then `/login` |
-| Cline | `cline` | run `cline` and pick a provider |
-| Mistral Vibe | `vibe-acp` | run `vibe` and sign in, or set an API key |
+| Cline | `cline` | `cline auth`, with your own API keys |
+| Mistral Vibe | `vibe-acp` | run `vibe` and sign in, or `vibe --setup` for an API key |
+| Hermes Agent | `hermes` | `hermes model`, with your own API keys |
+| OpenClaw | `openclaw` | `openclaw onboard`, with your own API keys |
+
+OpenCode, Goose, Cline, Hermes Agent and OpenClaw run on your own provider
+keys: set them up in each one's own settings, as above. Vendor API keys in
+the app's environment are not passed to them.
+
+Each launch is its maker's own: the command in the official
+[ACP registry](https://agentclientprotocol.com), or, where the maker's
+docs say otherwise, what those docs say. Options that copy another CLI's
+login (such as `--from-codex`) and community adapters around a vendor's
+agent are refused, in the presets, in overrides and in commands you
+name.
 
 An ACP agent asks before every edit or command, and you answer in Sochen
 Board. If a CLI is installed somewhere unusual, set its launch command in
@@ -86,5 +106,7 @@ API key or an enterprise account it may run in workflows too. See
 The **Claude Code (API key)** and **Codex (API key)** entries are the
 ACP adapters, fetched with `npx` the first time you pick them. They are
 for API keys only: the SDKs they use do not cover routing a personal
-subscription through another app. Use the plain Claude Code and Codex
+subscription through another app. They get only Anthropic's
+(`ANTHROPIC_API_KEY`) or OpenAI's (`OPENAI_API_KEY`, `CODEX_API_KEY`) key,
+never `CLAUDE_CODE_OAUTH_TOKEN`. Use the plain Claude Code and Codex
 entries for your subscription.

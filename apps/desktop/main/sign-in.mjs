@@ -1,48 +1,72 @@
 /**
  * How each agent is signed in, as far as this computer says, for its
- * automation policy (agent-policy.mjs in the engine).
+ * automation policy (agent-policy.mjs in the engine). The rules come from
+ * each agent's entry in the agent registry (`detect`, `manualApiKey`):
  *
- *   Antigravity   read from its own files: API-key mode is
- *                 `"modelProvider": "gemini"` in its settings.json *and*
- *                 GEMINI_API_KEY set for the app; `AGY_ADC_AUTH=true` is an
- *                 enterprise account. Only whether the key is set is
- *                 looked at, never its value, and nothing is logged.
- *   Qwen, Kimi,   the person's own setting: "I sign in to this agent with
- *   Mistral Vibe  an API key (pay per use)".
+ *   no plan login   an API-key adapter, or a harness on your own keys:
+ *                   always "api-key"
+ *   env             one of its own key variables is set
+ *   settings file   a setting in the agent's own file, read only, and for
+ *                   Antigravity the key set too: `"modelProvider": "gemini"`
+ *                   in its settings.json *and* GEMINI_API_KEY (its docs say
+ *                   the key alone does nothing); `AGY_ADC_AUTH=true` is an
+ *                   enterprise account
+ *   manual tick     where the app cannot tell (Qwen, Kimi, Mistral Vibe):
+ *                   the person's own setting, "I sign in to this agent
+ *                   with an API key (pay per use)"
  *
- * Anything unreadable or unclear is "plan", the stricter rule. It is read
- * again on every call, so a change in the agent's own settings counts at
- * the next launch, not at the next restart.
+ * Only whether a key is set is looked at, never its value, and nothing is
+ * logged. Anything unreadable or unclear is "plan", the stricter rule. It
+ * is read again on every call, so a change in the agent's own settings
+ * counts at the next launch, not at the next restart.
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { AGENT_POLICY, policyFor } from "@sochen/engine/agent-policy.mjs";
+import { policyFor } from "@sochen/engine/agent-policy.mjs";
+import { agentEntry, keysSet } from "@sochen/engine/agents/registry.mjs";
 
-/** Antigravity CLI's own settings file. Read only, never written. */
-export const antigravitySettingsFile = (home = homedir()) => join(home, ".gemini", "antigravity-cli", "settings.json");
+const readText = (file) => readFileSync(file, "utf8");
+const valueOf = (env, name) => {
+  const hit = Object.keys(env).find((k) => k.toUpperCase() === name.toUpperCase());
+  return hit === undefined ? "" : String(env[hit] ?? "").trim();
+};
 
-const isSet = (env, name) => Object.entries(env).some(([k, v]) => k.toUpperCase() === name && String(v ?? "").trim() !== "");
+/** An agent's own settings file, from its registry entry. Read only, never written. */
+export const settingsFileOf = (entry, home = homedir()) => join(home, ...entry.detect.settingsFile.path);
 
-export function antigravitySignIn({ env = process.env, home = homedir(), read = (file) => readFileSync(file, "utf8") } = {}) {
-  if (String(env.AGY_ADC_AUTH ?? "").trim().toLowerCase() === "true") return "enterprise";
-  let settings = null;
-  try {
-    settings = JSON.parse(read(antigravitySettingsFile(home)));
-  } catch {
-    return "plan";
+/** Antigravity CLI's own settings file. */
+export const antigravitySettingsFile = (home = homedir()) => settingsFileOf(agentEntry("antigravity"), home);
+
+/** "plan", "api-key" or "enterprise", as the entry's `detect` rules read this computer. */
+export function detectSignIn(entry, { env = process.env, home = homedir(), read = readText } = {}) {
+  const d = entry.detect;
+  if (!d) return "plan";
+  if (d.enterpriseEnv && valueOf(env, d.enterpriseEnv.name).toLowerCase() === d.enterpriseEnv.value) return "enterprise";
+  if (d.settingsFile) {
+    let settings = null;
+    try {
+      settings = JSON.parse(read(settingsFileOf(entry, home)));
+    } catch {
+      return "plan";
+    }
+    const chosen = settings?.[d.settingsFile.key] === d.settingsFile.value;
+    return chosen && (!d.settingsFile.withKey || keysSet(entry, env).length > 0) ? "api-key" : "plan";
   }
-  return settings?.modelProvider === "gemini" && isSet(env, "GEMINI_API_KEY") ? "api-key" : "plan";
+  if (d.env && keysSet(entry, env).length > 0) return "api-key";
+  return "plan";
 }
 
-const DETECTORS = { antigravity: antigravitySignIn };
+export const antigravitySignIn = (options = {}) => detectSignIn(agentEntry("antigravity"), options);
 
 /** "plan", "api-key" or "enterprise" for one agent. `apiKeyAgents` is the person's setting. */
 export function signInOf(id, { apiKeyAgents = [], ...detect } = {}) {
-  const row = AGENT_POLICY[id];
-  if (!row) return "plan";
-  if (row.detected) return DETECTORS[id]?.(detect) ?? "plan";
-  if (row.keyChoice && apiKeyAgents.includes(id)) return "api-key";
+  const entry = agentEntry(id);
+  if (!entry) return "plan";
+  if (entry.policy.plan === null) return "api-key";
+  const found = detectSignIn(entry, detect);
+  if (found !== "plan") return found;
+  if (entry.manualApiKey && apiKeyAgents.includes(id)) return "api-key";
   return "plan";
 }
 
@@ -54,5 +78,5 @@ export function policyNow(options = () => ({})) {
 /** The setting as the page sends it, kept to agents that offer the choice. */
 export function cleanApiKeyAgents(list) {
   const ids = Array.isArray(list) ? list.filter((id) => typeof id === "string") : [];
-  return [...new Set(ids.filter((id) => AGENT_POLICY[id]?.keyChoice))];
+  return [...new Set(ids.filter((id) => agentEntry(id)?.manualApiKey))];
 }

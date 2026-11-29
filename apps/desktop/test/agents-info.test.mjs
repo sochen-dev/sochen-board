@@ -4,7 +4,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describeAgents, parseCodexLogin, parseVersion, permissionsFor } from "../main/agents-info.mjs";
+import { LOGIN, describeAgents, envNote, parseCodexLogin, parseVersion, permissionsFor } from "../main/agents-info.mjs";
+import { policyFor } from "@sochen/engine/agent-policy.mjs";
 
 test("versions and codex's own login status are read, never guessed", () => {
   assert.equal(parseVersion("2.1.3 (Claude Code)\n"), "2.1.3");
@@ -46,4 +47,37 @@ test("installed agents get their path, version and sign-in; missing ones run not
   assert.equal(codex.login, "codex login");
   assert.equal(other.path, null);
   assert.deepEqual(ran, ["/opt/fake/claude --version", "/opt/fake/codex --flag --version", "/opt/fake/codex --flag login status"]);
+});
+
+test("a missing agent shows its maker's install command for this system and its docs; nothing is run", async () => {
+  const ran = [];
+  const exec = async (command, args) => (ran.push(command), { code: 0, out: "" });
+  const catalog = [
+    { id: "goose", label: "Goose", available: false },
+    { id: "kiro", label: "Kiro", available: false },
+    { id: "claude", label: "Claude Code", available: false },
+  ];
+  const [linux, kiroWin, claudeWin] = [
+    (await describeAgents([catalog[0]], { env: { PATH: "" }, exec, platform: "linux" }))[0],
+    (await describeAgents([catalog[1]], { env: { PATH: "" }, exec, platform: "win32" }))[0],
+    (await describeAgents([catalog[2]], { env: { PATH: "" }, exec, platform: "win32" }))[0],
+  ];
+  assert.match(linux.install.command, /^curl -fsSL https:\/\/github\.com\/aaif-goose\//);
+  assert.match(linux.install.docs, /^https:\/\//);
+  assert.equal(kiroWin.install.command, null, "no one-line install: the docs say how");
+  assert.equal(claudeWin.install.command, "irm https://claude.ai/install.ps1 | iex");
+  assert.equal(linux.login, "goose configure");
+  assert.deepEqual(ran, []);
+});
+
+test("each card says which key variables reach the agent, and which of its own are set, by name only", async () => {
+  assert.equal(LOGIN.kimi, "kimi login");
+  assert.match(envNote("claude"), /^API key variables are removed before it starts, so it uses your plan; it keeps its own CLAUDE_CODE_OAUTH_TOKEN\.$/);
+  assert.match(envNote("vibe"), /^MISTRAL_API_KEY reaches it only once it is signed in with an API key; other vendors'/);
+  assert.match(envNote("vibe", policyFor("vibe", { signIn: "api-key" }).passEnv), /^It gets its own MISTRAL_API_KEY; other vendors'/);
+  assert.match(envNote("codex-acp", policyFor("codex-acp").passEnv), /^It gets its own OPENAI_API_KEY, CODEX_API_KEY;/);
+  assert.match(envNote("node my-agent.mjs"), /as it is, API key variables included/);
+  const [info] = await describeAgents([{ id: "codex-acp", label: "Codex (API key)", available: false }], { env: { PATH: "", OPENAI_API_KEY: "not-a-real-value" }, exec: async () => ({ code: 0, out: "" }), policy: (id) => policyFor(id) });
+  assert.deepEqual(info.keysSet, ["OPENAI_API_KEY"]);
+  assert.equal(JSON.stringify(info).includes("not-a-real-value"), false, "a key's value never reaches the page");
 });

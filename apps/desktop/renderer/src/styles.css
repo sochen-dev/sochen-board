@@ -557,6 +557,8 @@ button.fchip:hover { background: var(--hover); }
 .setup-body { display: flex; flex-direction: column; gap: 14px; padding: 22px 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .setup-lead { margin: -6px 0 0; color: var(--ink-2); max-width: 560px; }
 .setup-list { display: flex; flex-direction: column; gap: 8px; }
+.setup-more { display: flex; flex-direction: column; gap: 8px; }
+.setup-more summary { cursor: pointer; color: var(--ink-2); }
 .setup-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .setup-row .tick-ok { color: var(--pass); display: inline-flex; }
 .setup-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); }

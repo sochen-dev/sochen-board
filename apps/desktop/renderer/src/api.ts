@@ -98,6 +98,8 @@ export interface Agent {
   note: string | null;
   /** How it is signed in, for its policy: a plan login, an API key or an enterprise account. */
   auth: "plan" | "api-key" | "enterprise";
+  /** Signed in with a personal plan: workflows and factories default to one at a time. */
+  onPlan: boolean;
   /** The person may say they sign in with an API key (Settings). */
   keyChoice: boolean;
   /** The app reads how it is signed in from the agent's own settings. */
@@ -121,6 +123,14 @@ export interface AgentInfo extends Agent {
   version: string | null;
   signIn: { state: "signed-in" | "signed-out" | "unknown"; detail: string; source: string | null } | null;
   login: string | null;
+  /** How to sign in, in a sentence, from the agent registry. */
+  signInHow: string | null;
+  /** Not installed: its maker's install command for this computer (null: see the docs), to copy. */
+  install: { command: string | null; docs: string } | null;
+  /** Names of its own key variables that are set; never their values. */
+  keysSet: string[];
+  /** Which key variables reach it, in a sentence. */
+  envNote: string;
 }
 
 export type StepKind = "agent" | "gate" | "person" | "fanout" | "join" | "merge" | "wait";
@@ -167,6 +177,8 @@ export interface Run {
     ask?: string;
     answer?: "approve" | "text";
     wakeAt?: string;
+    /** A fan-out held to one child at a time on a personal plan, and how to allow more. */
+    note?: string;
     output: Record<string, unknown> | null;
   }[];
   /** Person steps waiting on an answer. */
@@ -481,7 +493,12 @@ export interface FactoryView {
   stations: { id: string; workflow: string; when: { labels: string[]; from: string[]; title: string | null } | null; agent: string | null; permission: Permission | null }[];
   people: string[];
   limits: {
+    /** Runs at once now: the file's own, or the default for its agents' sign-in. */
     concurrent: number;
+    /** The file sets concurrent itself. */
+    set: boolean;
+    /** Why it runs one at a time (a personal plan), and how to allow more. */
+    note: string | null;
     daily: { attempts: number; timeMs: number };
     quiet: string | null;
     retries: number;
@@ -738,6 +755,8 @@ export interface Bridge {
   setSettings(patch: Partial<Settings>): Result;
   refreshAgents(): Result;
   describeAgents(): Result<{ agents: AgentInfo[] }>;
+  /** Opens the agent's install (or sign-in) docs from the registry in the browser. */
+  openAgentDocs(id: string, which?: "install" | "signIn"): Result;
   copy(text: string): Result;
   hooksPlan(): Result<{ plan: { file: string; adds: unknown } }>;
   hooksEnable(): Result;

@@ -7,7 +7,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { antigravitySettingsFile, antigravitySignIn, cleanApiKeyAgents, policyNow, signInOf } from "../main/sign-in.mjs";
+import { antigravitySettingsFile, antigravitySignIn, cleanApiKeyAgents, detectSignIn, policyNow, signInOf } from "../main/sign-in.mjs";
+import { REGISTRY } from "@sochen/engine/agents/registry.mjs";
 
 const HOME = join("home", "you");
 const files = (map) => (file) => {
@@ -51,4 +52,27 @@ test("the shared policy follows the sign-in", () => {
   ticked = ["vibe"];
   assert.equal(policy("vibe").use, "any");
   assert.equal(policy("claude").use, "any");
+});
+
+test("detection comes from each agent's registry entry", () => {
+  // Agents with no plan login are always in API-key mode.
+  for (const id of ["claude-acp", "codex-acp", "opencode", "goose", "cline", "hermes", "openclaw"]) assert.equal(signInOf(id, { env: {} }), "api-key", id);
+  // A plan agent with no rule stays a plan, whatever keys are set.
+  assert.equal(signInOf("claude", { env: { ANTHROPIC_API_KEY: "not-a-real-value" } }), "plan");
+  assert.equal(signInOf("copilot", { env: { COPILOT_GITHUB_TOKEN: "not-a-real-value" } }), "plan", "its token is its plan login");
+  // Where the app cannot tell, the key alone does not decide: the tick does.
+  assert.equal(signInOf("vibe", { env: { MISTRAL_API_KEY: "not-a-real-value" } }), "plan");
+  assert.equal(signInOf("vibe", { env: {}, apiKeyAgents: ["vibe"] }), "api-key");
+  // An env rule: a set key of its own means an API key, an empty one does not.
+  const entry = { apiKeyEnv: ["SOME_VENDOR_API_KEY"], detect: { env: true } };
+  assert.equal(detectSignIn(entry, { env: { some_vendor_api_key: "not-a-real-value" } }), "api-key");
+  assert.equal(detectSignIn(entry, { env: { SOME_VENDOR_API_KEY: " " } }), "plan");
+  assert.equal(detectSignIn(entry, { env: { OTHER_API_KEY: "not-a-real-value" } }), "plan");
+});
+
+test("the manual tick is offered exactly where detection cannot decide", () => {
+  const ticks = REGISTRY.filter((e) => e.manualApiKey).map((e) => e.id);
+  assert.deepEqual(ticks, ["qwen", "kimi", "vibe"]);
+  for (const e of REGISTRY.filter((x) => x.manualApiKey)) assert.equal(e.detect, null, `${e.id}: a tick and a rule would disagree`);
+  assert.deepEqual(cleanApiKeyAgents(REGISTRY.map((e) => e.id)), ticks);
 });

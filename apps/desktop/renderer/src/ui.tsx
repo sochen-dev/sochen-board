@@ -1,6 +1,6 @@
 /** Small shared pieces: chips, marks, the agent monogram, and an action hook that keeps its error. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, monogram, type Agent, type Overlap, type Session, type Tone } from "./api";
+import { api, monogram, type Agent, type AgentInfo, type Overlap, type Session, type Tone } from "./api";
 
 export function Chip({ tone = "plain", children }: { tone?: Tone; children: React.ReactNode }) {
   return <span className={`chip ${tone === "plain" ? "" : tone}`}>{children}</span>;
@@ -127,6 +127,20 @@ export function CopyLine({ text }: { text: string }) {
       >
         {copied ? "Copied" : "Copy"}
       </button>
+    </span>
+  );
+}
+
+/**
+ * For an agent not found on this computer: its maker's install command to
+ * copy and run yourself, and its install docs. Nothing is installed here.
+ */
+export function InstallHelp({ a }: { a: Pick<AgentInfo, "id" | "label" | "install"> }) {
+  if (!a.install) return null;
+  return (
+    <span className="row wrap" style={{ gap: 6 }}>
+      {a.install.command ? <CopyLine text={a.install.command} /> : <span className="hint">No one-line install for this system; see its docs.</span>}
+      <button className="btn small quiet" aria-label={`${a.label}: install docs`} onClick={() => api().openAgentDocs(a.id, "install")}>Install docs</button>
     </span>
   );
 }

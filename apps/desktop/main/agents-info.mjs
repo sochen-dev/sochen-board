@@ -8,12 +8,16 @@
  *     (`codex login status`). Claude Code has no status command to ask, so
  *     the page says so rather than guess, and never looks at its files.
  *
+ * For an agent that is not installed: its maker's install command and docs
+ * (from the agent registry), for the person to run. Nothing is installed.
+ *
  * Nothing is run at start-up: only when the page asks. Every command runs
  * with agentEnv, so no API key reaches it.
  */
 import { execFile } from "node:child_process";
 import { agentEnv, resolveAgentBinary } from "@sochen/engine/agent-bin.mjs";
-import { ACP_AGENTS, FLEET_AGENTS } from "@sochen/engine/fleet.mjs";
+import { FLEET_AGENTS } from "@sochen/engine/fleet.mjs";
+import { agentEntry, installFor, keysSet } from "@sochen/engine/agents/registry.mjs";
 
 /**
  * What each agent may do, per its driver: only modes the driver can
@@ -43,8 +47,30 @@ export const PERMISSIONS = {
 
 export const permissionsFor = (id) => PERMISSIONS[id] ?? PERMISSIONS[FLEET_AGENTS[id]?.driver === "acp" ? "acp" : id] ?? PERMISSIONS.acp;
 
-/** The commands a person runs to sign in, in their own terminal. */
-export const LOGIN = { claude: "claude", codex: "codex login", antigravity: "agy" };
+/** The commands a person runs to sign in, in their own terminal, from the registry. */
+export const LOGIN = Object.fromEntries(
+  Object.keys(FLEET_AGENTS).map((id) => [id, agentEntry(id)?.signIn.command ?? null]).filter(([, command]) => command),
+);
+
+const list = (names) => names.join(", ");
+
+/**
+ * Which key variables reach an agent, in a sentence: only its own, from
+ * its registry entry and how it is signed in now (`passEnv`).
+ */
+export function envNote(id, passEnv = []) {
+  const entry = agentEntry(id);
+  if (!entry) return "A command you named starts with this app's environment as it is, API key variables included (all but GEMINI_API_KEY, which only Antigravity gets).";
+  const passed = [...entry.loginEnv, ...passEnv.filter((k) => entry.apiKeyEnv.includes(k))];
+  const held = entry.apiKeyEnv.filter((k) => !passed.includes(k));
+  if (entry.kind === "native") return `API key variables are removed before it starts, so it uses your plan${passed.length ? `; it keeps its own ${list(passed)}` : ""}.`;
+  const parts = [];
+  if (passed.length) parts.push(`It gets its own ${list(passed)}`);
+  if (held.length) parts.push(`${list(held)} ${held.length > 1 ? "reach" : "reaches"} it only once it is signed in with an API key`);
+  parts.push("other vendors' API key variables are removed before it starts");
+  const text = parts.join("; ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+}
 
 /** "claude 2.1.3 (Claude Code)" → "2.1.3"; otherwise the first line, short. */
 export function parseVersion(text) {
@@ -79,8 +105,7 @@ function binaryOf(id, env) {
     const [command, ...args] = override.trim().split(/\s+/);
     return { command, args, via: "override" };
   }
-  const entry = FLEET_AGENTS[id];
-  const name = id === "claude" || id === "codex" ? id : ACP_AGENTS[entry?.acp]?.command;
+  const name = agentEntry(id)?.launch.command;
   if (!name || name === "npx") return null;
   return resolveAgentBinary(name, { env });
 }
@@ -89,11 +114,26 @@ function binaryOf(id, env) {
  * Describe the agents in `catalog` (fleetAgentCatalog()). Only agents
  * that are installed get their CLI run.
  */
-export async function describeAgents(catalog, { env = process.env, exec = run } = {}) {
+export async function describeAgents(catalog, { env = process.env, exec = run, platform = process.platform, policy = () => ({}) } = {}) {
   return Promise.all(
     catalog.map(async (a) => {
       const perms = permissionsFor(a.id);
-      const info = { ...a, path: null, version: null, signIn: null, login: LOGIN[a.id] ?? null, permissions: perms.modes, permissionNote: perms.note };
+      const entry = agentEntry(a.id);
+      const info = {
+        ...a,
+        path: null,
+        version: null,
+        signIn: null,
+        login: LOGIN[a.id] ?? null,
+        signInHow: entry?.signIn.description ?? null,
+        // The maker's install command for this platform, to copy; never run here.
+        install: entry && !a.available ? installFor(entry, platform) : null,
+        // Names of its own key variables that are set; never their values.
+        keysSet: entry ? keysSet(entry, env) : [],
+        envNote: envNote(a.id, policy(a.id)?.passEnv ?? []),
+        permissions: perms.modes,
+        permissionNote: perms.note,
+      };
       if (!a.available) return info;
       const bin = binaryOf(a.id, env);
       if (!bin) return info;

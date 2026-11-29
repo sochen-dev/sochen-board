@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, isError, type AgentInfo, type AppState, type ContextStatus, type Permission, type Settings } from "../api";
 import type { Navigate } from "../Shell";
-import { AgentChip, AgentUseNote, CopyLine, ONLY_YOU, useAction } from "../ui";
+import { AgentChip, AgentUseNote, CopyLine, InstallHelp, ONLY_YOU, useAction } from "../ui";
 import { TeamSharing } from "./TeamSharing";
 import { UpdatesRow } from "../Updates";
 
@@ -39,6 +39,7 @@ function AgentCard({ a, apiKey, onApiKey }: { a: AgentInfo; apiKey: boolean; onA
       <AgentUseNote a={a} />
       {a.use === "interactive" && <span className="hint">{ONLY_YOU}: {a.why} Workflows, factories, Then… steps, reviews and teammates' requests cannot start it.</span>}
       {a.detected && <span className="hint">{DETECTED[a.auth]}</span>}
+      <span className="hint">{a.envNote}{a.keysSet.length ? ` Set here: ${a.keysSet.join(", ")}.` : ""}</span>
       {a.keyChoice && (
         <label className="check">
           <input type="checkbox" checked={apiKey} onChange={(e) => onApiKey(e.target.checked)} />
@@ -56,7 +57,8 @@ function AgentCard({ a, apiKey, onApiKey }: { a: AgentInfo; apiKey: boolean; onA
       )}
       {ready && a.signIn?.state === "unknown" && a.id === "claude" && <span className="hint">{a.signIn.detail}</span>}
       {ready && a.signIn?.state === "signed-out" && <span className="hint">Run it in a terminal. The CLI opens its own sign-in and keeps the login; this page shows it when you refresh.</span>}
-      {!ready && a.login && <span className="hint">Install it yourself, sign in with <code className="mono">{a.login}</code> in a terminal, then refresh.</span>}
+      {!ready && <InstallHelp a={a} />}
+      {!ready && <span className="hint">Install it yourself{a.login ? <>, sign in with <code className="mono">{a.login}</code> in a terminal,</> : ","} then refresh.</span>}
     </div>
   );
 }
@@ -233,11 +235,26 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
             />
           ))}
           {others.length > 0 && (
-            <div className="card card-pad">
-              <b>Also works with any agent that speaks ACP</b>
-              <p className="hint" style={{ margin: "4px 0 0" }}>Not found here: {others.map((a) => a.label).join(", ")}. Install one yourself and it shows up after a refresh.</p>
+            <div className="card card-pad" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <b>Not installed on this computer</b>
+              <span className="hint">Each with its maker's own install command, to run yourself in a terminal; Sochen Board installs nothing. It shows up here after a refresh.</span>
+              {others.map((a) => (
+                <div key={a.id} className="row wrap" style={{ gap: 10, alignItems: "flex-start" }}>
+                  <AgentChip label={a.label} />
+                  <span className="grow" style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                    <b>{a.label}</b>
+                    <AgentUseNote a={a} />
+                    <InstallHelp a={a} />
+                    {a.signInHow && <span className="hint">Then: {a.signInHow}</span>}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
+          <div className="card card-pad">
+            <b>Also works with any agent that speaks ACP</b>
+            <p className="hint" style={{ margin: "4px 0 0" }}>A command you name yourself starts with this app's environment as it is, API key variables included (all but GEMINI_API_KEY, which only Antigravity gets). Whether its terms allow automated use is yours to check.</p>
+          </div>
 
           <section ref={settingsRef} aria-label="Settings" style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 12 }}>
             <h1>Settings</h1>
@@ -334,7 +351,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
             <h2>How your plans are used</h2>
             <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 6 }}>
               <li>Each agent's own CLI runs unmodified on this computer. Your login stays in it; Sochen Board never reads, stores or forwards it.</li>
-              <li>API key variables such as <code className="mono">ANTHROPIC_API_KEY</code> and <code className="mono">OPENAI_API_KEY</code> are removed before an agent starts, so it uses your plan.</li>
+              <li>API key variables such as <code className="mono">ANTHROPIC_API_KEY</code> and <code className="mono">OPENAI_API_KEY</code> are removed before an agent starts, so it uses your plan. An agent signed in with an API key gets only its own key, never another vendor's.</li>
             </ul>
           </div>
           <div className="card card-pad label" style={{ color: "var(--ink)" }}>

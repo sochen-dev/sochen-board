@@ -168,7 +168,7 @@ export class Factories extends EventEmitter {
    * stops taking work; what it measured stays.
    */
   async load(repo) {
-    const { factories, errors, file } = await loadFactories(repo, { agents: this.orch.agents });
+    const { factories, errors, file } = await loadFactories(repo, { agents: this.orch.agents, policyOf: this.orch.policyOf });
     const ids = [];
     for (const { factory, workflows } of factories) {
       const stations = {};

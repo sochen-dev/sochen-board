@@ -38,7 +38,8 @@ import { testCommandFor, verifyRepo } from "@sochen/engine/verify.mjs";
 import { createWorktree, git, linkDependencies, mergeWorktree, removeWorktree, repoRoot, worktreeChanges, worktreeRoot } from "@sochen/engine/worktree.mjs";
 import { iso, systemClock } from "./clock.mjs";
 import { alreadyMerged, checkpointRef, commitWork, restoreCheckpoint, saveCheckpoint, treeOf } from "./git.mjs";
-import { DAYS, digestOf, knownAgents, loadWorkflows } from "./schema.mjs";
+import { policyFor } from "@sochen/engine/agent-policy.mjs";
+import { DAYS, automationRefusal, digestOf, knownAgents, loadWorkflows } from "./schema.mjs";
 
 /** What an agent is told when its step continues after a restart. */
 export const RESUME_PROMPT =
@@ -209,6 +210,7 @@ export class Orchestrator extends EventEmitter {
     clock = systemClock,
     verify = verifyRepo,
     agents = knownAgents(),
+    policyOf = policyFor,
     accountOf = agentFamily,
     limits = {},
     silenceMs = 10 * 60_000,
@@ -230,6 +232,8 @@ export class Orchestrator extends EventEmitter {
     this.clock = clock;
     this.verify = verify;
     this.agents = agents;
+    // Which agents may run with no one at the keyboard (agent-policy.mjs).
+    this.policyOf = policyOf;
     this.accountOf = accountOf;
     this.limits = { agents: { default: 2, ...limits.agents }, accounts: { default: 3, ...limits.accounts } };
     this.silenceMs = silenceMs;
@@ -356,7 +360,7 @@ export class Orchestrator extends EventEmitter {
 
   /** Read a repo's `.sochen/workflows/*.yaml` and register each good one. */
   async loadRepo(repo) {
-    const { workflows, errors } = await loadWorkflows(repo, { agents: this.agents });
+    const { workflows, errors } = await loadWorkflows(repo, { agents: this.agents, policyOf: this.policyOf });
     const loaded = workflows.map(({ file, workflow }) => ({
       ...this.register(workflow, { source: file }),
       description: workflow.description,
@@ -387,6 +391,12 @@ export class Orchestrator extends EventEmitter {
       const wf = this.workflow(workflow);
       if (!wf) throw new Error(`there is no workflow "${workflow}"; is it in .sochen/workflows?`);
       const def = wf.definition;
+      // Checked again here, not only where the file is read: a definition
+      // stored before a policy changed must not start an agent it forbids.
+      for (const step of def.steps) {
+        const refusal = step.agent ? automationRefusal(step.agent, `step "${step.id}"`, this.policyOf) : null;
+        if (refusal) throw new Error(`workflow "${def.name}" cannot run: ${refusal}`);
+      }
       const values = {};
       for (const key of Object.keys(inputs)) {
         if (!Object.hasOwn(def.inputs, key)) throw new Error(`workflow "${def.name}" takes no input "${key}"`);
@@ -999,6 +1009,13 @@ export class Orchestrator extends EventEmitter {
     // The agent's task is named for the work; where it sits in the workflow travels beside it.
     const top = this.steps(run.id).filter((s) => !s.parent);
     const at = top.findIndex((s) => s.id === (step.parent ? this.stepNamed(run.id, step.parent)?.id : step.id));
+    // Every launch, first or a retry, restart or resume, is automation.
+    const refusal = automationRefusal(step.spec.agent, `step "${step.name}"`, this.policyOf);
+    if (refusal) {
+      this.live.delete(a.id);
+      this.fenced(a.id, generation, ["running"], (current) => this.failAttempt(current, refusal, { retry: false }));
+      return;
+    }
     try {
       live.handle = this.runner.start({
         key: `${run.id}-a${a.id}`,
@@ -1009,6 +1026,7 @@ export class Orchestrator extends EventEmitter {
         prompt,
         permission: step.spec.permission ?? "ask",
         resume,
+        by: "workflow",
         // Every attempt at a step is the same task: a fresh agent on a retry
         // or a resume picks up what context help kept from the one before.
         handoff: `run-${run.id}-step-${step.id}`,

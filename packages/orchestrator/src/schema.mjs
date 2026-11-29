@@ -15,6 +15,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LineCounter, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { FLEET_AGENTS } from "@sochen/engine/fleet.mjs";
+import { policyFor } from "@sochen/engine/agent-policy.mjs";
 
 export const WORKFLOW_DIR = join(".sochen", "workflows");
 
@@ -86,11 +87,23 @@ export const knownAgents = () => Object.fromEntries(Object.entries(FLEET_AGENTS)
 const quoteList = (items) => items.map((i) => `"${i}"`).join(", ");
 
 /**
+ * Why `agent` cannot run in a workflow, or null when it can. A workflow
+ * is automation from end to end, so an agent that runs only when the
+ * person drives it is refused here, where the file is read.
+ */
+export function automationRefusal(agent, what, policyOf = policyFor) {
+  const policy = policyOf(agent);
+  if (policy.use !== "interactive") return null;
+  return `${what} uses agent "${agent}", which runs only when you drive it: ${policy.why} Pick an agent that may run on its own`;
+}
+
+/**
  * Read one definition. Returns `{ workflow, errors }`: the normalised
  * workflow when there are no errors, else null and every error found.
- * `agents` is `{ id: driver }`, the agents steps may name.
+ * `agents` is `{ id: driver }`, the agents steps may name; `policyOf`
+ * says which of them may run on their own (agent-policy.mjs).
  */
-export function parseWorkflow(source, { file = null, agents = knownAgents(), defaults: over = null } = {}) {
+export function parseWorkflow(source, { file = null, agents = knownAgents(), defaults: over = null, policyOf = policyFor } = {}) {
   const lineCounter = new LineCounter();
   const doc = parseDocument(String(source ?? ""), { lineCounter, prettyErrors: false, uniqueKeys: true });
   const errors = [];
@@ -355,6 +368,9 @@ export function parseWorkflow(source, { file = null, agents = knownAgents(), def
         const agent = agentEntry ? text(agentEntry, `${what}'s agent`, { required: true }) : defaults.agent;
         if (agent && !Object.hasOwn(agents, agent)) {
           error(agentEntry ? where(agentEntry) : item, `${what} names agent "${agent}", which Sochen Board does not know; use one of ${quoteList(Object.keys(agents))}`);
+        } else if (agent) {
+          const refusal = automationRefusal(agent, what, policyOf);
+          if (refusal) error(agentEntry ? where(agentEntry) : item, refusal);
         }
         const permission = oneOf(fields.get("permission"), PERMISSIONS, `${what}'s permission`, defaults.permission);
         if (agents[agent] === "acp" && permission !== "ask") {
@@ -566,12 +582,12 @@ export function digestOf(workflow) {
  * `{ workflows: [{ file, workflow }], errors }`; one bad file never hides
  * the good ones.
  */
-export async function loadWorkflows(repo, { agents } = {}) {
+export async function loadWorkflows(repo, { agents, policyOf } = {}) {
   const workflows = [];
   const errors = [];
   const seen = new Map();
   for (const { file, text } of await readWorkflowFiles(repo)) {
-    const parsed = parseWorkflow(text, { file, agents });
+    const parsed = parseWorkflow(text, { file, agents, policyOf });
     errors.push(...parsed.errors);
     if (!parsed.workflow) continue;
     if (seen.has(parsed.workflow.name)) {

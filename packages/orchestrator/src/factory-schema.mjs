@@ -17,7 +17,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LineCounter, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { parseCron, parseQuiet } from "./cron.mjs";
-import { knownAgents, parseDuration, parseWorkflow, readWorkflowFiles } from "./schema.mjs";
+import { policyFor } from "@sochen/engine/agent-policy.mjs";
+import { automationRefusal, knownAgents, parseDuration, parseWorkflow, readWorkflowFiles } from "./schema.mjs";
 
 export const FACTORY_FILE = join(".sochen", "factory.yaml");
 
@@ -66,7 +67,7 @@ function fraction(value) {
  * the normalised definition, and per station the workflow as that station
  * runs it.
  */
-export function parseFactories(source, { file = null, agents = knownAgents(), workflows = [] } = {}) {
+export function parseFactories(source, { file = null, agents = knownAgents(), workflows = [], policyOf = policyFor } = {}) {
   const lineCounter = new LineCounter();
   const doc = parseDocument(String(source ?? ""), { lineCounter, prettyErrors: false, uniqueKeys: true });
   const errors = [];
@@ -162,7 +163,7 @@ export function parseFactories(source, { file = null, agents = knownAgents(), wo
 
   const byName = new Map();
   for (const wf of workflows) {
-    const parsed = parseWorkflow(wf.text, { file: wf.file, agents });
+    const parsed = parseWorkflow(wf.text, { file: wf.file, agents, policyOf });
     if (parsed.workflow && !byName.has(parsed.workflow.name)) byName.set(parsed.workflow.name, { ...wf, workflow: parsed.workflow });
     else if (!parsed.workflow) {
       // A broken file still has a name worth matching, to say why.
@@ -319,6 +320,9 @@ export function parseFactories(source, { file = null, agents = knownAgents(), wo
         const agentEntry = s.get("agent");
         const agent = agentEntry ? text(agentEntry, "a station's agent") : null;
         if (agent && !Object.hasOwn(agents, agent)) error(where(agentEntry), `station "${id}" names agent "${agent}", which Sochen Board does not know; use one of ${quoteList(Object.keys(agents))}`);
+        // A factory runs with no one at the keyboard: its station's agent must be allowed to.
+        const refused = agent && Object.hasOwn(agents, agent) ? automationRefusal(agent, `station "${id}"`, policyOf) : null;
+        if (refused) error(where(agentEntry), refused);
         const permEntry = s.get("permission");
         const permission = permEntry ? text(permEntry, "a station's permission") : null;
         if (permission && !PERMISSIONS.includes(permission)) error(where(permEntry), `a station's permission should be one of ${quoteList(PERMISSIONS)}`);
@@ -328,8 +332,8 @@ export function parseFactories(source, { file = null, agents = knownAgents(), wo
           error(where(s.get("workflow")), `there is no workflow "${workflow}" in .sochen/workflows${byName.size ? `; there is ${quoteList([...byName.keys()])}` : ""}`);
         } else if (found && !found.workflow) {
           error(where(s.get("workflow")), `workflow "${workflow}" has mistakes of its own (${found.errors[0]?.message ?? "see its file"}); fix ${found.file} first`);
-        } else if (found && id && STATION_ID.test(id)) {
-          const run = parseWorkflow(found.text, { file: found.file, agents, defaults: { agent, permission } });
+        } else if (found && id && STATION_ID.test(id) && !refused) {
+          const run = parseWorkflow(found.text, { file: found.file, agents, defaults: { agent, permission }, policyOf });
           const inputs = run.workflow ? Object.entries(run.workflow.inputs) : [];
           const needed = inputs.filter(([, i]) => i.required);
           if (!run.workflow) error(where(agentEntry ?? permEntry ?? s.get("workflow")), `with this station's settings, workflow "${workflow}" does not hold: ${run.errors[0].message}`);
@@ -471,7 +475,7 @@ export function factoryDigest(factory) {
 }
 
 /** Read a repo's `.sochen/factory.yaml` against its workflows. No file, no factories. */
-export async function loadFactories(repo, { agents } = {}) {
+export async function loadFactories(repo, { agents, policyOf } = {}) {
   const file = join(repo, FACTORY_FILE);
   let text;
   try {
@@ -479,7 +483,7 @@ export async function loadFactories(repo, { agents } = {}) {
   } catch {
     return { factories: [], errors: [], file: null };
   }
-  return { ...parseFactories(text, { file, agents, workflows: await readWorkflowFiles(repo) }), file };
+  return { ...parseFactories(text, { file, agents, policyOf, workflows: await readWorkflowFiles(repo) }), file };
 }
 
 /** Which station takes an item: the first whose `when` it matches, else null. */

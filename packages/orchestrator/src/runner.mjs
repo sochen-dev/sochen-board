@@ -30,8 +30,10 @@ export class FleetRunner {
     return this.launched.has(sessionId);
   }
 
-  start({ key, name, agent, cwd, prompt, permission = "ask", resume = null, handoff = null, step = null }, hooks) {
-    const snap = this.fleet.launch({ agent, cwd, name, prompt, id: key, permission, resume, handoff, step, verify: false });
+  start({ key, name, agent, cwd, prompt, permission = "ask", resume = null, handoff = null, step = null, by = "workflow" }, hooks) {
+    // `by` tells the fleet this is automation, so it refuses any agent
+    // that may run only when the person drives it.
+    const snap = this.fleet.launch({ agent, cwd, name, prompt, id: key, permission, resume, handoff, step, verify: false, by });
     this.launched.add(snap.id);
     const s = this.fleet.get(snap.id);
     let lastActivity = s.lastActivityAt;

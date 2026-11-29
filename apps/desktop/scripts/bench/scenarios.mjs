@@ -132,10 +132,13 @@ export async function idle(o, { history = 0, live = 0, busy = false } = {}) {
     if (live && !busy) await settled(app.page, live);
     await sleep(secs(o, 20, 6));
     const mem = await steadyMemory(app.pid);
-    await mainLagStart(app.main);
     await pageMonitor(app.page, { frames: false });
+    // CPU first, on its own: the event-loop delay monitor wakes the main process every
+    // 10 ms, about 1 % of a core, which at rest is more than the app itself.
     const cpu = await cpuOver(app.pid, secs(o, 60, 15));
     const page = await pageReport(app.page);
+    await mainLagStart(app.main);
+    await sleep(secs(o, 15, 5));
     const lag = await mainLagReport(app.main);
     return { history, live, busy, memory: mem, cpu, mainLoopLagMs: lag, page: { statePushes: page.statePushes, longTasks: page.longTasks, domMutations: page.domMutations, domNodes: page.domNodes, jsHeapMB: page.jsHeapMB } };
   } finally {

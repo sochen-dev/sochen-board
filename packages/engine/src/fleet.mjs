@@ -52,8 +52,8 @@ import { createWorktree, mergeWorktree, removeWorktree, repoRoot, worktreeChange
 import { DevRun } from "./dev-run.mjs";
 import { PortBlocks, portEnv } from "./ports.mjs";
 import { createAcpDriver } from "./drivers/acp.mjs";
-import { createClaudeDriver } from "./drivers/claude.mjs";
-import { createCodexExecDriver } from "./drivers/codex-exec.mjs";
+import { claudeSpec, createClaudeDriver } from "./drivers/claude.mjs";
+import { codexSpec, createCodexExecDriver } from "./drivers/codex-exec.mjs";
 
 /**
  * What the new-task form offers, from the agent registry. Raw commands
@@ -232,6 +232,17 @@ export function nameFromPrompt(prompt) {
   const line = String(prompt ?? "").split(/\r?\n/).find((l) => l.trim()) ?? "";
   const sentence = line.trim().split(/[.!?](?:\s|$)/)[0].trim();
   return sentence ? clip(sentence, 32) : null;
+}
+
+/**
+ * What a fleet agent would launch, for launchRefusal: an ACP agent's
+ * command, or Claude Code's and Codex's own, including a SOCHEN_CLAUDE or
+ * SOCHEN_CODEX override, which is checked like any other command.
+ */
+function launchOf(agent, driver) {
+  if (driver === "claude") return claudeSpec();
+  if (driver === "codex-exec") return codexSpec();
+  return resolveAgent(FLEET_AGENTS[agent]?.acp ?? agent);
 }
 
 export class AgentSession extends EventEmitter {
@@ -834,7 +845,7 @@ export class Fleet extends EventEmitter {
     const refuse = (who) => useRefusal(agent, who, { label, policy });
     // Login-copying options and unofficial adapters, preset, override or a named command.
     const driver = FLEET_AGENTS[agent]?.driver ?? "acp";
-    return (driver === "acp" ? launchRefusal(resolveAgent(FLEET_AGENTS[agent]?.acp ?? agent)) : null)
+    return launchRefusal(launchOf(agent, driver))
       ?? refuse(by ?? "unnamed")
       ?? (queue.some((q) => String(q).trim()) ? refuse("queue") : null)
       ?? (handoff ? refuse("handoff") : null);

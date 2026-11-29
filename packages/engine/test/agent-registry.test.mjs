@@ -253,3 +253,40 @@ test("the guide's policy table is written from the registry (pnpm docs:agents)",
   for (const e of REGISTRY) assert.match(table, new RegExp(`^\\| ${e.label.replace(/[()]/g, "\\$&")} \\|`, "m"));
   assert.throws(() => withPolicyTable("no markers here"), /markers are missing/);
 });
+
+test("the denylist holds in any case, behind npx's package options, and in a script's path", () => {
+  for (const [command, args] of [
+    ["AMP-ACP.cmd", []],
+    ["Pi-Acp", ["--stdio"]],
+    ["npx", ["--package=amp-acp", "amp"]],
+    ["npx", ["-p", "glm-acp-agent@2.0.0", "run"]],
+    ["npx", ["--package", "@someone/pi-acp@1.0.0", "go"]],
+    ["node", [join("opt", "tools", "node_modules", "amp-acp", "dist", "index.js")]],
+    ["node", ["C:\\Users\\ada\\AppData\\Roaming\\npm\\node_modules\\Agy-Acp\\bin\\cli.mjs"]],
+    ["node", ["/home/ada/bin/pi-acp.mjs"]],
+  ]) {
+    assert.match(launchRefusal({ command, args }) ?? "", /does not launch/, `${command} ${args.join(" ")}`);
+  }
+  assert.equal(launchRefusal({ command: "node", args: [join("opt", "acp-tools", "index.js")] }), null, "a near name is fine");
+});
+
+test("SOCHEN_CLAUDE and SOCHEN_CODEX overrides are checked like any launch, and get no login token", () => {
+  const fleet = new Fleet({ record: false });
+  for (const [name, agent] of [["SOCHEN_CLAUDE", "claude"], ["SOCHEN_CODEX", "codex"]]) {
+    const prev = process.env[name];
+    try {
+      process.env[name] = "npx -y --package=amp-acp amp";
+      assert.throws(() => fleet.launch({ agent, cwd: process.cwd(), by: "person" }), /does not launch amp-acp/, name);
+      process.env[name] = "node wrapper.mjs --from-claude";
+      assert.throws(() => fleet.launch({ agent, cwd: process.cwd(), by: "person" }), /does not launch --from-claude/, name);
+    } finally {
+      if (prev === undefined) delete process.env[name];
+      else process.env[name] = prev;
+    }
+  }
+  assert.equal(fleet.list().length, 0);
+  const base = { CLAUDE_CODE_OAUTH_TOKEN: "x", PATH: "/bin" };
+  assert.equal(launchEnv("claude", { base }).CLAUDE_CODE_OAUTH_TOKEN, "x", "Claude Code as shipped keeps its own sign-in");
+  assert.equal(launchEnv("claude", { base, withLogin: false }).CLAUDE_CODE_OAUTH_TOKEN, undefined, "a command put in its place does not");
+  assert.equal(launchEnv("claude", { base, withLogin: false }).PATH, "/bin");
+});

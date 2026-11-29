@@ -37,10 +37,10 @@ const MCP_SERVER = fileURLToPath(new URL("../permission-mcp.mjs", import.meta.ur
   .replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
 
 export function claudeSpec() {
-  const override = process.env.SOCHEN_CLAUDE;
+  const override = process.env.SOCHEN_CLAUDE?.trim();
   if (override) {
-    const parts = override.trim().split(/\s+/);
-    return { label: "claude code", command: parts[0], args: parts.slice(1) };
+    const parts = override.split(/\s+/);
+    return { label: "claude code", command: parts[0], args: parts.slice(1), overridden: true };
   }
   const found = resolveAgentBinary("claude");
   return { label: "claude code", command: found?.command ?? "claude", args: found?.args ?? [] };
@@ -196,7 +196,8 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
     // No API keys (they would bill the API, not the subscription), no
     // other vendor's keys, and no nesting marker (Claude Code refuses to
     // start inside a session). `extraEnv` is the task's own, such as its PORT.
-    const env = launchEnv("claude", { extra: extraEnv });
+    // A command named in SOCHEN_CLAUDE is not Claude Code as shipped: it gets no login token either.
+    const env = launchEnv("claude", { extra: extraEnv, withLogin: !spec.overridden });
 
     child = spawnAgent({ ...spec, args }, cwd, env);
     child.stdout.on("data", (chunk) => {

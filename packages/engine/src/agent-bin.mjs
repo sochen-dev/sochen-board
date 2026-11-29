@@ -164,9 +164,17 @@ export function scopedEnv(base = process.env, extra = {}, own = []) {
   return env;
 }
 
-/** The environment for launching fleet agent `id`; a command not in the registry keeps acpEnv's. */
-export function launchEnv(id, { base = process.env, extra = {}, passEnv = [] } = {}) {
-  const own = ownEnvOf(id, passEnv);
+/**
+ * The environment for launching fleet agent `id`; a command not in the
+ * registry keeps acpEnv's. `withLogin: false` (a command the person put in
+ * place of the agent's own) also drops the agent's login token.
+ */
+export function launchEnv(id, { base = process.env, extra = {}, passEnv = [], withLogin = true } = {}) {
+  let own = ownEnvOf(id, passEnv);
+  if (own && !withLogin) {
+    const logins = new Set(loginKeyEnv().map((k) => k.toUpperCase()));
+    own = own.filter((k) => !logins.has(k.toUpperCase()));
+  }
   return own ? scopedEnv(base, extra, own) : acpEnv(base, extra, passEnv);
 }
 

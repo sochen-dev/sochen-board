@@ -76,6 +76,24 @@ export const packageName = (spec) => String(spec).replace(/^(@[^/]+\/[^@]+|[^@]+
 /** A path's last part without "./", directories or ".exe": what a person types. */
 export const programName = (cmd) => String(cmd).split(/[\\/]/).pop().replace(/\.(exe|cmd|bat)$/i, "");
 
+/**
+ * Every name a launch word could be a denied program by, lowercased (Windows
+ * matches names in any case): the word itself as a package or a program,
+ * the value of an option (`--package=amp-acp`), and each folder or file
+ * in a path (`node …/amp-acp/index.js`), without a version or extension.
+ */
+function namesIn(word) {
+  const values = [word, ...(word.includes("=") ? [word.slice(word.indexOf("=") + 1)] : [])];
+  const out = new Set();
+  for (const value of values) {
+    out.add(programName(packageName(value)).toLowerCase());
+    for (const part of value.split(/[\\/]/)) {
+      if (part) out.add(packageName(part).replace(/\.(exe|cmd|bat|ps1|js|mjs|cjs)$/i, "").toLowerCase());
+    }
+  }
+  return out;
+}
+
 /** Why a launch `{ command, args }` is refused, or null. */
 export function launchRefusal({ command, args = [] }) {
   const words = [command, ...args].map(String);
@@ -84,8 +102,9 @@ export function launchRefusal({ command, args = [] }) {
       const flag = word.split("=")[0];
       if (pattern.test(flag)) return `Sochen Board does not launch ${flag}: ${why}. Sign in to each agent in its own CLI.`;
     }
-    const name = programName(packageName(word));
-    if (Object.hasOwn(DENIED_PROGRAMS, name)) return `Sochen Board does not launch ${name}: ${DENIED_PROGRAMS[name]}.`;
+    for (const name of namesIn(word)) {
+      if (Object.hasOwn(DENIED_PROGRAMS, name)) return `Sochen Board does not launch ${name}: ${DENIED_PROGRAMS[name]}.`;
+    }
   }
   return null;
 }

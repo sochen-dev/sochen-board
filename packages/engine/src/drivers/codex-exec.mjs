@@ -21,10 +21,10 @@ import { launchEnv, resolveAgentBinary } from "../agent-bin.mjs";
 import { terminateProcessTree } from "./process.mjs";
 
 export function codexSpec() {
-  const override = process.env.SOCHEN_CODEX;
+  const override = process.env.SOCHEN_CODEX?.trim();
   if (override) {
-    const parts = override.trim().split(/\s+/);
-    return { label: "codex", command: parts[0], args: parts.slice(1) };
+    const parts = override.split(/\s+/);
+    return { label: "codex", command: parts[0], args: parts.slice(1), overridden: true };
   }
   const found = resolveAgentBinary("codex");
   return { label: "codex", command: found?.command ?? "codex", args: found?.args ?? [] };
@@ -73,7 +73,7 @@ export function createCodexExecDriver({ cwd, model = null, permission = "ask", r
         fn(value);
       };
 
-      child = spawnAgent({ ...spec, args }, cwd, launchEnv("codex", { extra: extraEnv }));
+      child = spawnAgent({ ...spec, args }, cwd, launchEnv("codex", { extra: extraEnv, withLogin: !spec.overridden }));
       onFrame("c2a", { type: "prompt", text });
       child.stdin.end(text);
 

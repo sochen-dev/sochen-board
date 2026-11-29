@@ -81,8 +81,13 @@ Each launch is its maker's own: the command in the official
 [ACP registry](https://agentclientprotocol.com), or, where the maker's
 docs say otherwise, what those docs say. Options that copy another CLI's
 login (such as `--from-codex`) and community adapters around a vendor's
-agent are refused, in the presets, in overrides and in commands you
-name.
+agent are refused, in the presets, in overrides (`SOCHEN_CLAUDE` and
+`SOCHEN_CODEX` included) and in commands you name, whatever the case of
+the name, whether npx is given the package with `--package=`/`-p`, or a
+script is run from the adapter's folder. These rules are about what the
+app offers, not a sandbox: a command you name is still yours to run. A
+command in `SOCHEN_CLAUDE` or `SOCHEN_CODEX` is not given Claude Code's
+login variable.
 
 An ACP agent asks before every edit or command, and you answer in Sochen
 Board. If a CLI is installed somewhere unusual, set its launch command in

@@ -65,7 +65,7 @@ import { Settings } from "./settings.mjs";
 import { overlaps } from "./conflicts.mjs";
 import { Team } from "./team.mjs";
 import { borrowPrompt, localReviewPrompt, requestView, teamItems, teamNote, teammateReviewPrompt, teammateSwitchItems } from "./team-board.mjs";
-import { isShared, normalizeRemote, repoTag, shareList, shareTask } from "./team-share.mjs";
+import { isShared, normalizeRemote, repoForRequest, repoTag, shareList, shareTask } from "./team-share.mjs";
 import { createVault } from "./team-vault.mjs";
 import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
@@ -255,15 +255,12 @@ function teamView(sessions, mates) {
   return { ...v, requests: v.requests.map(requestView), teammates: mates };
 }
 
-/** A local repo the person has that matches a teammate's: by its tag, else by folder name. */
+/** A repo the person shares with the team that matches a teammate's: by its tag, else by folder name. */
 async function localRepoFor(r) {
   const repos = settings.get().repos.map((x) => x.path).filter((p) => existsSync(p));
   const teamId = team.data.team.id;
-  for (const path of repos) {
-    const identity = await git(path, ["remote", "get-url", "origin"]).then((url) => normalizeRemote(url) || `path:${path}`, () => `path:${path}`);
-    if (r.repoTag && repoTag(teamId, identity) === r.repoTag) return path;
-  }
-  return repos.find((p) => basename(p).toLowerCase() === String(r.repo ?? "").toLowerCase()) ?? null;
+  const tagOf = (path) => git(path, ["remote", "get-url", "origin"]).then((url) => normalizeRemote(url) || `path:${path}`, () => `path:${path}`).then((identity) => repoTag(teamId, identity));
+  return repoForRequest(r, repos, { sharedRepos: settings.get().teamSharedRepos ?? [], tagOf });
 }
 
 /** Accept a teammate's request: only now does an agent start, here, with this person's own CLI. */
@@ -271,7 +268,7 @@ async function acceptRequest(id) {
   const r = team.request(id);
   if (!r || r.direction !== "in" || r.state !== "waiting") throw new Error("that request is gone");
   const cwd = await localRepoFor(r);
-  if (!cwd) throw new Error(`Add your copy of ${r.repo || "that repo"} in Repos first, then accept.`);
+  if (!cwd) throw new Error(`Add your copy of ${r.repo || "that repo"} in Repos and share it with the team (Settings, What your team sees), then accept.`);
   // A teammate's words are not the person typing: only an agent that may take others' work.
   const { agent: info, reason } = requestAgent(catalog(), settings.get().defaultAgent);
   if (!info) throw new Error(reason);

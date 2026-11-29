@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SHARED_FIELDS, UNTITLED, cleanShared, fitTasks, isShared, normalizeRemote, repoTag, shareList, shareTask } from "../main/team-share.mjs";
+import { SHARED_FIELDS, UNTITLED, cleanShared, fitTasks, isShared, normalizeRemote, repoForRequest, repoTag, shareList, shareTask } from "../main/team-share.mjs";
 import { AgentSession, nameFromPrompt } from "@sochen/engine/fleet.mjs";
 import { overlaps } from "../main/conflicts.mjs";
 
@@ -95,4 +95,19 @@ test("the conflict radar flags two live tasks on the same files, on both sides",
   assert.equal(map.has("bob:2"), false, "another repo never conflicts");
   assert.equal(map.has("old"), false, "a stopped task never conflicts");
   assert.equal(map.has("mine2"), false);
+});
+
+test("a teammate's request works only in a repo you share, by tag or folder name", async () => {
+  const repos = ["/work/api", "/work/secret-tools", "/work/web"];
+  const tags = { "/work/api": "TAG-API", "/work/secret-tools": "TAG-SECRET", "/work/web": "TAG-WEB" };
+  const tagOf = async (p) => tags[p];
+  const sharedRepos = ["/work/api", "/work/web"];
+  assert.equal(await repoForRequest({ repo: "web", repoTag: "TAG-WEB" }, repos, { sharedRepos, tagOf }), "/work/web");
+  assert.equal(await repoForRequest({ repo: "anything", repoTag: "TAG-API" }, repos, { sharedRepos, tagOf }), "/work/api");
+  // A repo you do not share is never a target, by tag or by name.
+  assert.equal(await repoForRequest({ repo: "secret-tools", repoTag: "TAG-SECRET" }, repos, { sharedRepos, tagOf }), null);
+  assert.equal(await repoForRequest({ repo: "secret-tools", repoTag: null }, repos, { sharedRepos, tagOf }), null);
+  assert.equal(await repoForRequest({ repo: "API", repoTag: "other" }, repos, { sharedRepos, tagOf }), "/work/api");
+  assert.equal(await repoForRequest({ repo: "", repoTag: null }, repos, { sharedRepos, tagOf }), null);
+  assert.equal(await repoForRequest({ repo: "web", repoTag: "TAG-WEB" }, repos, { sharedRepos: [], tagOf }), null);
 });

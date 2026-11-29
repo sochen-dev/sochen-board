@@ -68,6 +68,22 @@ export function isShared(sharedRepos = [], repo) {
   return Boolean(r) && sharedRepos.some((p) => norm(p) === r);
 }
 
+/**
+ * The local repo a teammate's request may work in: only one this person
+ * shares with the team, matched by its tag, else by folder name. A repo
+ * that is not shared is never a target, whatever the request names.
+ * `tagOf(path)` resolves to the repo's tag.
+ */
+export async function repoForRequest(request, repos, { sharedRepos = [], tagOf }) {
+  const shared = repos.filter((p) => isShared(sharedRepos, p));
+  for (const path of shared) {
+    if (request.repoTag && (await tagOf(path)) === request.repoTag) return path;
+  }
+  const name = String(request.repo ?? "").toLowerCase();
+  if (!name) return null;
+  return shared.find((p) => folder(p).toLowerCase() === name) ?? null;
+}
+
 /** When the task's current status began. */
 function sinceOf(s) {
   if (["working", "checking"].includes(s.status)) return s.turnStartedAt ?? s.startedAt ?? null;

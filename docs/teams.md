@@ -71,7 +71,9 @@ added are ignored; everyone in a team should update.
 A teammate's request lands in your Needs you. Nothing starts until you
 accept it there (not from the tray popup, a notification or a timeline
 row). Then your own default agent runs it on this computer, with your own
-CLI and login, in its own worktree; a review runs read-only. Nothing is
+CLI and login, in its own worktree, in your copy of the repo, and only one
+you share with the team (matched by its tag, else its folder name; a repo
+you do not share is never a target); a review runs read-only. Nothing is
 sent back until you choose Send. Declining, or keeping the result, sends
 nothing but the answer.
 

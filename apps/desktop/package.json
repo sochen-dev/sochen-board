@@ -35,7 +35,8 @@
     "@sochen/integrations": "workspace:*",
     "@sochen/orchestrator": "workspace:*",
     "@sochen/store": "workspace:*",
-    "@sochen/sync": "workspace:*"
+    "@sochen/sync": "workspace:*",
+    "electron-updater": "6.8.11"
   },
   "devDependencies": {
     "@fontsource/geist-mono": "5.3.0",

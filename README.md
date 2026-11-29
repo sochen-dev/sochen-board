@@ -238,8 +238,9 @@ no account to sign in to.
 
 - The app itself makes no outbound network connections, except to the
   services you connect in Integrations, from its main process, with your
-  token, when you use them; and, if you make or join a team, to the relay
-  whose address you gave, which gets only encrypted updates (see Teams).
+  token, when you use them; if you make or join a team, to the relay
+  whose address you gave, which gets only encrypted updates (see Teams);
+  and, only if you turn it on, the update check below.
   The agents you launch talk to their own services, exactly as they do in
   your terminal.
   Picking an agent that runs through `npx` (such as the Claude Code and
@@ -252,6 +253,20 @@ no account to sign in to.
   that needs its own token. Context help, when installed, adds its server
   on another random port with its own per-start token. The windows themselves may load nothing but
   those pages and a task's own local dev server, for its preview.
+- **The update check is yours to turn on.** The first time the window
+  opens, the app asks whether to check for updates. Nothing is sent
+  before you answer, and closing the question counts as no. Off, the
+  updater is not even loaded. On (Settings, Check for updates), at most
+  once a day it asks github.com for this project's release feed
+  (`releases.atom`) and the newest release's `latest.yml` (Windows) or
+  `latest-linux.yml`, with no ID, no cookies and a fixed user agent,
+  `Sochen-Board-Updater`; GitHub sees your IP address, as with any
+  download. Any other host is refused. A newer version downloads in the
+  background from that release, is checked against the SHA-512 in that
+  file (and, for a signed Windows build, against the publisher's
+  signature), and installs when you quit or click Restart to update. Only
+  the Windows installer and the AppImage update themselves; a .deb, .rpm
+  or the portable zip is updated the way you installed it.
 - Fonts and everything else the window shows ship inside the app; its
   pages may only load files from the app itself. The spellchecker is off,
   because Chromium would download its dictionaries.
@@ -263,7 +278,10 @@ no account to sign in to.
   local data folder. Workflow runs also keep a checkpoint of each agent
   turn in your repo, as hidden refs under `refs/sochen/checkpoints/`
   that no branch or log shows. Integration tokens are in
-  `integrations.secrets.json` in the app's data folder, encrypted.
+  `integrations.secrets.json` in the app's data folder, encrypted. A
+  downloaded update waits in `sochen-board-updater` under your cache
+  folder (`~/.cache` on Linux, `%LOCALAPPDATA%` on Windows) until it is
+  installed.
 
 ## Repository layout
 

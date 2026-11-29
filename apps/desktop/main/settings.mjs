@@ -48,6 +48,9 @@ export const DEFAULTS = {
   teamSharedRepos: [],
   // Linux without a keyring: keep team secrets with a fixed key, only once the person chose that.
   teamPlainVault: false,
+  // Check GitHub Releases for a new version, at most once a day. null: not asked yet, so never checked.
+  checkForUpdates: null,
+  lastUpdateCheck: null,
 };
 
 export class Settings {

@@ -295,3 +295,47 @@ test("a used code and its invite, leaked later, give neither the team key nor a 
     await relay.close();
   }
 });
+
+test("the relay cannot turn back a teammate's shared state, or bring back a request once seen", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const vault = memoryVault();
+  const alice = member();
+  let bob = new Team({ vault, pollWait: 1, membersMs: 150, publishDelayMs: 10, heartbeatMs: 60_000, rotateDelayMs: 300 });
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await until("trust", () => trusted(alice, bob.me) && trusted(bob, alice.me));
+    const teamId = alice.view().team.id;
+    const titles = () => bob.view().teammates.find((t) => t.key === alice.me)?.tasks.map((x) => x.title) ?? [];
+
+    alice.publish([shareTask(secretSession({ id: "a", name: "Older", named: true }), { owner: "Alice", tag: "T" })]);
+    await until("bob to see the first list", () => titles().includes("Older"));
+    const older = relay.sync.db.prepare("SELECT blob FROM messages WHERE sender = ? AND recipient IS NULL ORDER BY seq DESC LIMIT 1").get(alice.me).blob;
+    await new Promise((done) => setTimeout(done, 5));
+    alice.publish([shareTask(secretSession({ id: "b", name: "Newer", named: true }), { owner: "Alice", tag: "T" })]);
+    await until("bob to see the second list", () => titles().includes("Newer"));
+    await bob.receive({ seq: 1e9, from: alice.me, to: null, blob: older });
+    assert.deepEqual(titles(), ["Newer"], "an older list sent again does not replace the newer one");
+
+    // A request bob dismissed, sent again, stays gone; also after a restart, and beyond the 60 requests kept.
+    const asked = new Promise((done) => bob.once("request", done));
+    const out = await alice.requestRun({ to: bob.me, title: "Try it", prompt: "Run the linter." });
+    const incoming = await asked;
+    const blob = relay.sync.db.prepare("SELECT blob FROM messages WHERE sender = ? AND recipient = ? ORDER BY seq DESC LIMIT 1").get(alice.me, bob.me).blob;
+    bob.dismiss(incoming.id);
+    await bob.receive({ seq: 1e9 + 1, from: alice.me, to: bob.me, blob });
+    assert.equal(bob.request(out.id), null);
+    for (let i = 0; i < 70; i++) bob.addRequest({ id: `filler-${i}`, kind: "run", direction: "in", peer: alice.me, state: "waiting", at: new Date().toISOString() });
+    bob.stop();
+    await bob.flush();
+    bob = await new Team({ vault, pollWait: 1, membersMs: 150, publishDelayMs: 10, heartbeatMs: 60_000, rotateDelayMs: 300 }).load();
+    await bob.receive({ seq: 1e9 + 2, from: alice.me, to: bob.me, blob });
+    assert.equal(bob.request(out.id), null, "the replayed request came back");
+    assert.equal(teamId, bob.view().team.id);
+  } finally {
+    alice.stop();
+    bob.stop();
+    await relay.close();
+  }
+});

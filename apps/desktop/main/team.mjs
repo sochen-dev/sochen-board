@@ -39,6 +39,10 @@ import {
 const MAX_PATCH = 200_000;
 const MAX_TEXT = 20_000;
 const MAX_REQUESTS = 60;
+// Direct messages remembered, so the relay cannot replay one (a dismissed request) later.
+const SEEN_IDS = 2_000;
+// A direct message older than the relay keeps anything is refused.
+const MAX_AGE_MS = 30 * 24 * 3_600_000;
 // How long after an invite expires its one-time key is kept, for a hello still on its way.
 const PENDING_GRACE_MS = 7 * 24 * 3_600_000;
 
@@ -323,6 +327,7 @@ export class Team extends EventEmitter {
     const t = this.data.team;
     delete t.roster[key];
     delete t.tasks[key];
+    if (t.heard) delete t.heard[key];
     t.removed = [...new Set([...(t.removed ?? []), key])].slice(-200);
     const theirs = t.keys.filter((k) => k.by === key);
     if (theirs.length) {
@@ -588,6 +593,26 @@ export class Team extends EventEmitter {
     this.persist();
   }
 
+  /** Whether `at` is no older than the last `kind` message from `from`; records it when it is. */
+  fresher(from, kind, at) {
+    const t = this.data.team;
+    if (!Number.isFinite(at)) return false;
+    t.heard ??= {};
+    const last = t.heard[from]?.[kind] ?? 0;
+    if (at < last) return false;
+    t.heard[from] = { ...t.heard[from], [kind]: at };
+    return true;
+  }
+
+  /** Whether a message id is new here; remembers the last SEEN_IDS of them, saved with the team. */
+  firstTime(id) {
+    const t = this.data.team;
+    t.seen ??= [];
+    if (t.seen.includes(id)) return false;
+    t.seen = [...t.seen, id].slice(-SEEN_IDS);
+    return true;
+  }
+
   /** Messages under a key that was not here yet, once one arrives. */
   async retryUnopened() {
     const later = this.unopened;
@@ -670,6 +695,9 @@ export class Team extends EventEmitter {
     }
     // Under the team key every member can read it: only what is meant for everyone counts.
     const body = opened.body ?? {};
+    // State a teammate announces (who they are, what they share) only moves forward:
+    // an older copy the relay sends again is ignored.
+    if (["hello", "tasks"].includes(body.kind) && !this.fresher(m.from, body.kind, opened.at)) return;
     switch (body.kind) {
       case "hello": {
         if (typeof body.box !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.box)) return;
@@ -698,6 +726,9 @@ export class Team extends EventEmitter {
   receiveDirect(from, opened) {
     const t = this.data.team;
     const body = opened.body ?? {};
+    // Each request, answer and result counts once, even after it was dismissed, and not when stale.
+    if (!Number.isFinite(opened.at) || this.now() - opened.at > MAX_AGE_MS) return;
+    if (!this.firstTime(`${from}|${String(body.kind)}|${String(body.id)}`)) return;
     switch (body.kind) {
       case "review-request":
       case "run-request": {

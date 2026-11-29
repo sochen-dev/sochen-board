@@ -120,6 +120,13 @@ team key, and the relay never holds a team key, not even in an invite. A
 key nobody has heard from is shown as "not heard from yet" and never
 receives a team key.
 
+**It cannot replay a teammate's message to undo something:** each message
+carries the time its sender signed. A teammate's announced state (who they
+are, what they share) only moves forward, so an older copy sent again is
+ignored; each request, answer and result counts once (the last 2,000 are
+remembered with the team, past restarts and dismissals), and one older
+than 30 days is refused.
+
 **What it can still do:** refuse service, delay or drop messages, show you
 an old member list (which can only make you trust fewer people), and keep
 ciphertext longer than it says.

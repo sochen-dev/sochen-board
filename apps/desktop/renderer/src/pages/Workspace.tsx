@@ -90,20 +90,62 @@ function Reply({ text }: { text: string }) {
  * (the thread log keeps every other cell's identity), and only the last
  * cell is given the session.
  */
+// Lines in a text part, worked out once per part: the thread log replaces only the parts that changed.
+const linesOf = new WeakMap<PartView, number>();
+const partLines = (p: PartView) => {
+  let n = linesOf.get(p);
+  if (n === undefined) linesOf.set(p, (n = lineCount(p.text ?? "")));
+  return n;
+};
+
+type Block = { kind: "text"; parts: PartView[]; lines: number } | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] };
+
+const sameItems = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Text parts in a row, as the reply: drawn again only when one of its parts changed. */
+const TextBlock = memo(
+  function TextBlock({ parts }: { parts: PartView[] }) {
+    const text = parts.length === 1 ? (parts[0].text ?? "") : parts.map((p) => p.text ?? "").join("");
+    return <Reply text={text.trim()} />;
+  },
+  (a, b) => sameItems(a.parts, b.parts),
+);
+
+/** Tool calls in a row, folded into one line. */
+const ToolsBlock = memo(
+  function ToolsBlock({ tools }: { tools: NonNullable<PartView["tool"]>[] }) {
+    return (
+      <details className="tools">
+        <summary><Caret />{toolsSummary(tools)}</summary>
+        <ul className="tool-list">
+          {tools.map((t) => (
+            <li key={t.id} className={t.isError ? "err" : undefined}>
+              <span>{t.isError ? "✗" : t.status === "in_progress" ? "…" : "✓"}</span>
+              <span className="t" title={t.label ?? "Used a tool"}>{t.label ?? "Used a tool"}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    );
+  },
+  (a, b) => sameItems(a.tools, b.tools),
+);
+
 const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellView; agent: string; model: string | null; last: boolean; s: Session | null }) {
   // Consecutive tool calls fold into one line; text is the reply.
-  const blocks: ({ kind: "text"; text: string } | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] })[] = [];
+  const blocks: Block[] = [];
   for (const part of cell.parts) {
     // The to-do list is shown as the plan, not as a tool call.
     if (part.kind === "tool" && part.tool?.name === "TodoWrite") continue;
+    const prev = blocks.at(-1);
     if (part.kind === "tool" && part.tool) {
-      const prev = blocks.at(-1);
       if (prev?.kind === "tools") prev.tools.push(part.tool);
       else blocks.push({ kind: "tools", tools: [part.tool] });
     } else if (part.kind === "text" && part.text?.trim()) {
-      const prev = blocks.at(-1);
-      if (prev?.kind === "text") prev.text += part.text;
-      else blocks.push({ kind: "text", text: part.text });
+      if (prev?.kind === "text") {
+        prev.parts.push(part);
+        prev.lines += partLines(part) - 1;
+      } else blocks.push({ kind: "text", parts: [part], lines: partLines(part) });
     }
   }
   const v = last ? s?.verified : null;
@@ -114,12 +156,15 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
   let hiddenLines = 0;
   for (let used = 0; firstBlock > 0; ) {
     const b = blocks[firstBlock - 1];
-    const n = b.kind === "text" ? lineCount(b.text) : 1;
+    const n = b.kind === "text" ? b.lines : 1;
     if (used > 0 && used + n > budget) break;
     used += n;
     firstBlock--;
   }
-  for (let i = 0; i < firstBlock; i++) hiddenLines += blocks[i].kind === "text" ? lineCount((blocks[i] as { text: string }).text) : 0;
+  for (let i = 0; i < firstBlock; i++) {
+    const b = blocks[i];
+    if (b.kind === "text") hiddenLines += b.lines;
+  }
   return (
     <div className="cell">
       <div className="bubble">{cell.prompt}</div>
@@ -133,23 +178,7 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
           Show earlier lines of this reply ({hiddenLines.toLocaleString()} hidden)
         </button>
       )}
-      {blocks.map((b, i) =>
-        i < firstBlock ? null : b.kind === "text" ? (
-          <Reply key={i} text={b.text.trim()} />
-        ) : (
-          <details key={i} className="tools">
-            <summary><Caret />{toolsSummary(b.tools)}</summary>
-            <ul className="tool-list">
-              {b.tools.map((t) => (
-                <li key={t.id} className={t.isError ? "err" : undefined}>
-                  <span>{t.isError ? "✗" : t.status === "in_progress" ? "…" : "✓"}</span>
-                  <span className="t" title={t.label ?? "Used a tool"}>{t.label ?? "Used a tool"}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        ),
-      )}
+      {blocks.map((b, i) => (i < firstBlock ? null : b.kind === "text" ? <TextBlock key={i} parts={b.parts} /> : <ToolsBlock key={i} tools={b.tools} />))}
       {v && s && ["done", "idle"].includes(s.status) && (
         <div className="box">
           <span className="head">Turn {s.turns} finished{s.doneAt ? ` · ${clock(s.doneAt)}` : ""}</span>
@@ -237,7 +266,11 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
     if (ui && !restored.current) setText(ui.composer ?? "");
   }, [ui]);
 
-  // Put the scroll back once, then follow the newest message while at the bottom.
+  // Put the scroll back once, then follow the newest message while the view is at the bottom.
+  // Following waits for the next frame, once per frame: reading scrollHeight right after each
+  // change laid the whole thread out an extra time, sixty times a second while an agent streamed.
+  const stuck = useRef(true);
+  const follow = useRef(0);
   useEffect(() => {
     const el = scroller.current;
     if (!el || !thread || !ui) return;
@@ -246,12 +279,20 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
       el.scrollTop = ui.scroll ?? el.scrollHeight;
       return;
     }
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight;
+    if (!stuck.current || follow.current) return;
+    follow.current = requestAnimationFrame(() => {
+      follow.current = 0;
+      el.scrollTop = el.scrollHeight;
+    });
   }, [thread, ui]);
+  useEffect(() => () => cancelAnimationFrame(follow.current), []);
 
   const onScroll = useMemo(() => {
     let t: number | null = null;
     return () => {
+      // After a scroll the layout is fresh: reading it here costs nothing extra.
+      const el = scroller.current;
+      if (el) stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       if (t) window.clearTimeout(t);
       t = window.setTimeout(() => save(id, { scroll: scroller.current?.scrollTop ?? 0 }), 400);
     };

@@ -60,7 +60,7 @@ import { NotificationGate } from "./notify-policy.mjs";
 import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
-import { TOKEN_HEADER, servePages } from "./serve.mjs";
+import { TOKEN_HEADER, onOrigin, servePages } from "./serve.mjs";
 import { Settings } from "./settings.mjs";
 import { overlaps } from "./conflicts.mjs";
 import { Team } from "./team.mjs";
@@ -464,11 +464,11 @@ const background = () => (nativeTheme.shouldUseDarkColors ? "#14110E" : "#F6F2EA
 /** Pages stay on the app's own origin; links to a task's local server open outside. */
 function guard(win) {
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url) && !url.startsWith(pageOrigin())) shell.openExternal(url);
+    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url) && !onOrigin(url, pageOrigin())) shell.openExternal(url);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(pageOrigin())) event.preventDefault();
+    if (!onOrigin(url, pageOrigin())) event.preventDefault();
   });
 }
 
@@ -1018,7 +1018,7 @@ async function inspectRepo(path) {
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     // Only the app's own pages may call in.
-    if (!String(event.senderFrame?.url ?? "").startsWith(pageOrigin())) return { error: "refused" };
+    if (!onOrigin(event.senderFrame?.url, pageOrigin())) return { error: "refused" };
     try {
       const result = await fn(...args);
       pushState();
@@ -1062,7 +1062,7 @@ function sourceOf(source) {
 }
 
 function registerIpc() {
-  ipcMain.handle("state:get", (event) => (String(event.senderFrame?.url ?? "").startsWith(pageOrigin()) ? snapshot() : null));
+  ipcMain.handle("state:get", (event) => (onOrigin(event.senderFrame?.url, pageOrigin()) ? snapshot() : null));
   handle("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
     if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
     let text = String(prompt ?? "").trim();
@@ -1489,8 +1489,7 @@ function startOrchestrator() {
 function lockNetwork(ses) {
   const own = () => pageOrigin();
   const allowed = (url) =>
-    url.startsWith(`${own()}/`) ||
-    url === own() ||
+    onOrigin(url, own()) ||
     /^(data|blob|devtools):/.test(url) ||
     // A task's dev server, for the Preview tab: loopback only.
     /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(url) ||

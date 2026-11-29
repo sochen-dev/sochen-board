@@ -8,7 +8,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TOKEN_HEADER, fileFor, servePages } from "../main/serve.mjs";
+import { TOKEN_HEADER, fileFor, onOrigin, servePages } from "../main/serve.mjs";
 
 const get = (port, path, headers = {}) =>
   new Promise((resolve, reject) => {
@@ -54,4 +54,16 @@ test("fileFor never leaves the root", () => {
   assert.equal(fileFor(root, "/..%2f..%2fetc/passwd"), join(root, "etc", "passwd"), "climbing out of / stays at the root");
   assert.equal(fileFor(root, "/%00"), null);
   assert.equal(fileFor(root, "/%E0%A4%A"), null);
+});
+
+test("a URL is on the pages' origin only when its parsed origin is exactly that", () => {
+  const own = "http://localhost:4000";
+  assert.equal(onOrigin("http://localhost:4000/?view=full", own), true);
+  assert.equal(onOrigin("http://localhost:4000", own), true);
+  assert.equal(onOrigin("http://localhost:4000@elsewhere.example/", own), false);
+  assert.equal(onOrigin("http://localhost:40001/", own), false);
+  assert.equal(onOrigin("http://localhost:4000.elsewhere.example/", own), false);
+  assert.equal(onOrigin("https://localhost:4000/", own), false);
+  assert.equal(onOrigin("not a url", own), false);
+  assert.equal(onOrigin("http://localhost:4000/", ""), false);
 });

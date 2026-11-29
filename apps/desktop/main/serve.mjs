@@ -26,6 +26,19 @@ const TYPES = {
   ".json": "application/json",
 };
 
+/**
+ * Whether `url` is on exactly `origin` (scheme, host and port), by
+ * parsing it: a prefix check would let `http://localhost:4000@elsewhere/`
+ * or `http://localhost:40001/` through.
+ */
+export function onOrigin(url, origin) {
+  try {
+    return Boolean(origin) && new URL(String(url)).origin === new URL(String(origin)).origin;
+  } catch {
+    return false;
+  }
+}
+
 /** The file a URL path names inside `root`, or null when it would leave it. */
 export function fileFor(root, urlPath) {
   let path;

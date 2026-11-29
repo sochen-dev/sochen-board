@@ -4,26 +4,28 @@
  * Keyboard: Ctrl K switch, Ctrl N new task, Ctrl Tab the last task,
  * Ctrl 1 to 9 the sections.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { api, duration, folderName, isError, monogram, repoOf, stepLine, type AppState, type Go, type Route } from "./api";
 import { ConfirmHost } from "./Confirm";
 import {
   AgentsIcon, Close, FactoryIcon, Mark, Maximize, Minimize, NeedsIcon, PlugIcon, Plus, RepoIcon, Restore, Search, TeamIcon, ThreadsIcon, TimelineIcon, WorkflowIcon,
 } from "./icons";
-import { Accounts } from "./pages/Accounts";
-import { FactoryPage } from "./pages/Factory";
-import { Integrations } from "./pages/Integrations";
 import { NeedsYou } from "./pages/NeedsYou";
-import { NewTask } from "./pages/NewTask";
-import { Repos } from "./pages/Repos";
-import { TeamPage } from "./pages/Team";
 import { Threads } from "./pages/Threads";
 import { TimelinePage } from "./pages/Timeline";
-import { Workflows } from "./pages/Workflows";
 import { Workspace } from "./pages/Workspace";
-import { Setup } from "./Setup";
 import { Switcher } from "./Switcher";
 import { StateMark } from "./ui";
+
+// Pages opened now and then load when first opened; the timeline, a task, Needs you and Threads come with the window.
+const Accounts = lazy(() => import("./pages/Accounts").then((m) => ({ default: m.Accounts })));
+const FactoryPage = lazy(() => import("./pages/Factory").then((m) => ({ default: m.FactoryPage })));
+const Integrations = lazy(() => import("./pages/Integrations").then((m) => ({ default: m.Integrations })));
+const TeamPage = lazy(() => import("./pages/Team").then((m) => ({ default: m.TeamPage })));
+const Workflows = lazy(() => import("./pages/Workflows").then((m) => ({ default: m.Workflows })));
+const NewTask = lazy(() => import("./pages/NewTask").then((m) => ({ default: m.NewTask })));
+const Repos = lazy(() => import("./pages/Repos").then((m) => ({ default: m.Repos })));
+const Setup = lazy(() => import("./Setup").then((m) => ({ default: m.Setup })));
 
 export type Nav = { route: Route; taskId?: string | null; runId?: string | null; prefill?: string; agent?: string; from?: boolean; start?: boolean };
 export type Navigate = (to: Nav) => void;
@@ -252,12 +254,12 @@ export function Shell({ state }: { state: AppState }) {
         <TitleBar state={state} nav={nav} onJump={() => setSwitching(true)} />
         {state.settings.setupDone === false ? (
           <div className="body">
-            <main className="content" id="main"><Setup state={state} go={go} /></main>
+            <main className="content" id="main"><Suspense fallback={null}><Setup state={state} go={go} /></Suspense></main>
           </div>
         ) : (
           <div className="body">
             <Sidebar state={state} nav={nav} go={go} />
-            <main className="content" id="main">{page}</main>
+            <main className="content" id="main"><Suspense fallback={null}>{page}</Suspense></main>
           </div>
         )}
         {switching && <Switcher state={state} current={nav.route === "task" ? (nav.taskId ?? null) : null} go={go} onClose={() => setSwitching(false)} />}

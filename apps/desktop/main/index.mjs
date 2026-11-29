@@ -522,7 +522,9 @@ function createTray() {
 const pageOrigin = () => (DEV_URL ? new URL(DEV_URL).origin : pages?.origin);
 
 function loadView(win, view) {
-  return win.loadURL(`${DEV_URL ?? pages.origin}/?view=${view}`);
+  // The popup and the pill are a small page of their own (tray.html), without the app's pages.
+  const page = view === "full" ? "" : "tray.html";
+  return win.loadURL(`${DEV_URL ?? pages.origin}/${page}?view=${view}`);
 }
 
 // Spellcheck is off: on Windows and Linux, Chromium would download its
@@ -566,9 +568,21 @@ function createPanel() {
   panel.on("blur", () => {
     if (!panel.webContents.isDevToolsOpened()) panel.hide();
   });
-  panel.on("hide", markAway);
+  panel.on("hide", () => {
+    markAway();
+    // Hidden a while, the popup gives its memory back; the next open makes it again.
+    clearTimeout(panelIdle);
+    panelIdle = setTimeout(() => {
+      if (panel && !panel.isDestroyed() && !panel.isVisible()) panel.destroy();
+      panel = null;
+    }, PANEL_IDLE_MS);
+  });
+  panel.on("show", () => clearTimeout(panelIdle));
   loadView(panel, "panel");
 }
+
+const PANEL_IDLE_MS = 10 * 60_000;
+let panelIdle = null;
 
 function markAway() {
   awayFrom = Date.now();
@@ -620,9 +634,21 @@ function noteReturn() {
 
 function showPanel({ fromPill = false } = {}) {
   noteReturn();
-  if (!panel || panel.isDestroyed()) createPanel();
-  if (fromPill && pill && !pill.isDestroyed() && pill.isVisible()) placeAbovePill();
-  else placePanel();
+  const place = () => {
+    if (fromPill && pill && !pill.isDestroyed() && pill.isVisible()) placeAbovePill();
+    else placePanel();
+  };
+  // The popup is made the first time it opens (and again after it was put away for a while).
+  if (!panel || panel.isDestroyed()) {
+    createPanel();
+    panel.once("ready-to-show", () => {
+      place();
+      panel.show();
+      panel.focus();
+    });
+    return;
+  }
+  place();
   // A hidden popup is sent nothing: bring it up to date before it shows.
   syncWindow(panel);
   panel.show();
@@ -686,6 +712,12 @@ function syncPill() {
     pill.destroy();
     pill = null;
   }
+}
+
+/** The window a file dialog belongs to: the main window when it shows, else the popup. */
+function dialogParent() {
+  const live = (w) => (w && !w.isDestroyed() ? w : null);
+  return (live(full)?.isVisible() ? full : null) ?? live(panel) ?? live(full) ?? undefined;
 }
 
 function togglePanel() {
@@ -1385,7 +1417,7 @@ function registerIpc() {
     return { restored };
   });
   mutation("repo:pick", async () => {
-    const pick = await dialog.showOpenDialog(full?.isVisible() ? full : panel, { title: "Add a repo", properties: ["openDirectory"] });
+    const pick = await dialog.showOpenDialog(dialogParent(), { title: "Add a repo", properties: ["openDirectory"] });
     if (pick.canceled || !pick.filePaths[0]) return { picked: null };
     // Tasks get their own git worktrees, so only a git repo is added; a folder inside one adds the repo.
     const root = await repoRoot(pick.filePaths[0]).catch(() => null);
@@ -1410,7 +1442,7 @@ function registerIpc() {
   mutation("factory:create", (repo, spec) => needFactories().create(String(repo ?? ""), spec ?? {}));
   handle("repo:inspect", (path) => inspectRepo(path));
   handle("files:pick", async () => {
-    const pick = await dialog.showOpenDialog(full ?? panel, { properties: ["openFile", "multiSelections"] });
+    const pick = await dialog.showOpenDialog(dialogParent(), { properties: ["openFile", "multiSelections"] });
     return { files: pick.canceled ? [] : pick.filePaths };
   });
   mutation("settings:set", async (input = {}) => {
@@ -1493,7 +1525,7 @@ function registerIpc() {
   handle("team:savePatch", async (id) => {
     const r = inTeam().request(String(id));
     if (!r?.result?.patch) throw new Error("there is no patch on that request");
-    const pick = await dialog.showSaveDialog(full ?? panel, { defaultPath: `${(r.result.branch ?? r.title).replace(/[^\w.-]+/g, "-").slice(0, 60)}.patch` });
+    const pick = await dialog.showSaveDialog(dialogParent(), { defaultPath: `${(r.result.branch ?? r.title).replace(/[^\w.-]+/g, "-").slice(0, 60)}.patch` });
     if (pick.canceled || !pick.filePath) return { saved: null };
     await writeFile(pick.filePath, r.result.patch);
     return { saved: pick.filePath };
@@ -1839,7 +1871,6 @@ if (!app.requestSingleInstanceLock()) {
     applySettings();
     startEffects();
     createTray();
-    createPanel();
     syncPill();
     updateTray();
     updates.start();

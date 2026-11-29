@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
-// The panel and the full window are one page; ?view= picks the layout.
+// Two pages: the desktop window (index.html) and the tray popup and pill (tray.html, ?view= picks which).
 export default defineConfig({
   root,
   base: "./",
@@ -17,6 +17,8 @@ export default defineConfig({
     // Never inline assets as data: URLs: the page's CSP loads fonts and
     // images only from the app itself.
     assetsInlineLimit: 0,
+    // The desktop window, and the tray popup and pill, which load none of the app's pages.
+    rollupOptions: { input: { index: fileURLToPath(new URL("index.html", import.meta.url)), tray: fileURLToPath(new URL("tray.html", import.meta.url)) } },
   },
   server: { port: 5199, strictPort: true },
 });

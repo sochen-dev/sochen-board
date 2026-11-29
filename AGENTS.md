@@ -7,7 +7,8 @@ agent. Read them before your first change.
 
 - `packages/engine` (`@sochen/engine`): the session core, plain Node ESM
   (`.mjs`) with hand-written `.d.mts` types next to the modules that need
-  them. Drivers live in `src/drivers/`, one per transport.
+  them. Drivers live in `src/drivers/`, one per transport. Every agent
+  the app offers is one entry in `src/agents/registry.mjs`.
 - `packages/store` (`@sochen/store`): the local store on `node:sqlite`.
   Schema changes are new files in `migrations/` (`NNNN_name.sql`); never
   edit a migration that has shipped.
@@ -68,6 +69,9 @@ pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source
 pnpm --filter desktop dist:linux     # AppImage, .deb, .rpm into apps/desktop/release (dist:win on Windows)
 node apps/desktop/scripts/demo.mjs   # the app on invented repos, with stand-in agents
+pnpm agents:check               # agents whose terms are due a re-read; presets against the ACP registry
+pnpm docs:agents                # the guide's policy table, from the agent registry
+pnpm agents:refresh             # refresh the ACP registry snapshot (fetches it; contributors only)
 ```
 
 Node 22.13 or later. Use the pnpm version pinned in `package.json`
@@ -87,14 +91,15 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
   loaded until then, and its session drops every header but a few plain
   ones and refuses every other host.
 - **Never touch anyone's login.** Agents run as the user's own,
-  unmodified CLIs. Never read, store or forward their tokens. Launched
-  agents never inherit `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-  `OPENAI_API_KEY`, `CODEX_API_KEY` or `GEMINI_API_KEY` (`agentEnv` in
-  `packages/engine/src/agent-bin.mjs`); every new spawn of an agent goes
-  through it. ACP agents go through `acpEnv`, which gives
-  `GEMINI_API_KEY` only to Antigravity in API-key mode.
+  unmodified CLIs. Never read, store or forward their tokens. A launched
+  agent gets only its own key variables (`apiKeyEnv` in API-key mode,
+  `loginEnv` always, from its registry entry); every other known vendor
+  key is removed (`launchEnv` in `packages/engine/src/agent-bin.mjs`), and
+  Claude Code and Codex get no API key at all. Every new spawn of an agent
+  goes through it. Launches that copy another CLI's login, and community
+  adapters, are refused (`launchRefusal` in `agents/official.mjs`).
 - **Respect each agent's rules on automation.** `agent-policy.mjs` in the
-  engine says which agents may run on their own and which only when the
+  engine, from each registry entry's `policy`, says which agents may run on their own and which only when the
   person drives them; every launch says who starts it (`by`), and the
   fleet, the orchestrator and the workflow and factory readers refuse an
   interactive agent for anything but the person.
@@ -124,6 +129,21 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
   Team secrets go only in the safeStorage vault, never the store.
 - **The event log is append-only.** Write state as events through the
   store; derive views from them.
+
+## Adding an agent
+
+Adding an agent = one registry entry + snapshot match + guide section +
+test. The entry goes in `packages/engine/src/agents/registry.mjs`: its
+maker's launch, install and sign-in commands with their docs, its policy
+on a plan and with an API key, its own key variables, how its sign-in is
+detected, and the terms pages read, with the date. Its launch must match
+its entry in the official ACP registry snapshot
+(`agents/acp-registry.snapshot.json`, refreshed with
+`pnpm agents:refresh`), or go in `OFFICIAL_ALLOWLIST` in
+`agents/official.mjs` with the reason and the maker's page. Then add its
+section to `docs/guide/agents.md`, run `pnpm docs:agents` for the policy
+table, and extend the tests. `pnpm agents:check` lists terms not read in
+the last 90 days.
 
 ## Tests
 

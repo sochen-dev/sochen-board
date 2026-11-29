@@ -23,16 +23,29 @@ An agent is one of two kinds:
 
 ## The rules
 
-| Agent | Your own plan login | Signed in with an API key | Billed to |
-|---|---|---|---|
-| Claude Code | May run on its own | May run on its own | Your subscription |
-| Codex | May run on its own | May run on its own | Your subscription |
-| Claude Code (API key), Codex (API key) | n/a | May run on its own | API key, pay per use |
-| Antigravity | Only when you drive it | May run on its own (read from its settings) | Your Google plan, or a Gemini API key |
-| GitHub Copilot CLI, Cursor CLI, Kiro | May run on its own | May run on its own | Your plan with them |
-| Qwen Code, Kimi CLI, Mistral Vibe | Only when you drive it | May run on its own (you say so) | Your plan, or an API key |
-| OpenCode, Goose, Cline, Hermes Agent, OpenClaw | n/a: use your own API keys | May run on its own | Your own API keys |
-| A command you named yourself | May run on its own; its terms are your responsibility | | Whatever it signs in with |
+<!-- agents:policy-table:start (written by `pnpm docs:agents` from packages/engine/src/agents/registry.mjs) -->
+
+| Agent | Your own plan login | Signed in with an API key | Billed to | Terms read |
+|---|---|---|---|---|
+| Claude Code | May run on its own | n/a: its API keys are removed | Your subscription | [2026-11-29](https://code.claude.com/docs/en/legal-and-compliance) |
+| Codex | May run on its own | n/a: its API keys are removed | Your subscription | [2026-11-29](https://learn.chatgpt.com/docs/auth) |
+| Claude Code (API key) | n/a: API keys only | May run on its own | API key, pay per use | [2026-11-29](https://code.claude.com/docs/en/legal-and-compliance) |
+| Codex (API key) | n/a: API keys only | May run on its own | API key, pay per use | [2026-11-29](https://learn.chatgpt.com/docs/auth) |
+| OpenCode | n/a: use your own API keys | May run on its own | Your own API keys | [2026-11-29](https://opencode.ai/docs/cli) |
+| Goose | n/a: use your own API keys | May run on its own | Your own API keys | [2026-11-29](https://goose-docs.ai/docs/guides/acp-providers) |
+| Qwen Code | Only when you drive it | May run on its own (you say so) | Your Qwen plan, or an API key, pay per use | [2026-11-29](https://qwen.ai/termsservice) |
+| Kimi Code | Only when you drive it | May run on its own (you say so) | Your Kimi plan, or an API key, pay per use | [2026-11-29](https://www.kimi.com/user/agreement/en/modelUse?version=v2) |
+| GitHub Copilot CLI | May run on its own | n/a: its sign-in is the plan | Your Copilot plan | [2026-11-29](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli) |
+| Kiro | May run on its own | n/a: its sign-in is the plan | Your Kiro plan | [2026-11-29](https://kiro.dev/docs/cli/headless) |
+| Cursor CLI | May run on its own | n/a: its sign-in is the plan | Your Cursor plan | [2026-11-29](https://cursor.com/docs/cli/headless) |
+| Cline | n/a: use your own API keys | May run on its own | Your own API keys | [2026-11-29](https://docs.cline.bot/cline-cli) |
+| Mistral Vibe | Only when you drive it | May run on its own (you say so) | Your Mistral plan, or an API key, pay per use | [2026-11-29](https://legal.mistral.ai/terms/row-consumer-terms) |
+| Hermes Agent | n/a: use your own API keys | May run on its own | Your own API keys | [2026-11-29](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp) |
+| OpenClaw | n/a: use your own API keys | May run on its own | Your own API keys | [2026-11-29](https://docs.openclaw.ai/cli/acp) |
+| Antigravity | Only when you drive it | May run on its own (read from its settings); an enterprise account too | Your Google plan, or Gemini API key, pay per use | [2026-11-29](https://antigravity.google/terms) |
+| A command you named yourself | May run on its own; its terms are your responsibility | | Whatever it signs in with | |
+
+<!-- agents:policy-table:end -->
 
 Claude Code and Codex on your own login may run on their own. Both makers
 document scripted use on a plan, but recommend an API key for heavy
@@ -71,12 +84,15 @@ The app only checks whether the key is set, never reads its value, and
 reads the settings file again before each launch. Anything it cannot read
 counts as your personal plan. **Agents and settings** shows what it found.
 
-## Qwen Code, Kimi CLI and Mistral Vibe
+## Qwen Code, Kimi Code and Mistral Vibe
 
 Their plan terms say nothing clear about automated use, so on a plan login
 they run only when you drive them. If you sign in with an API key instead,
 tick **I sign in to this agent with an API key (pay per use)** on its card
-in **Agents and settings**, and it may run on its own. See
+in **Agents and settings**, and it may run on its own. Only then do
+their own key variables reach them (`DASHSCOPE_API_KEY` or
+`QWENCLOUD_API_KEY` for Qwen Code, `MISTRAL_API_KEY` for Mistral Vibe;
+Kimi Code keeps its key in its own settings). See
 [Kimi Code membership](https://kimi.com/code/docs/en/kimi-code/membership.html)
 and [Mistral Vibe in other editors](https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides).
 
@@ -88,5 +104,7 @@ Each documents running its CLI in scripts and CI on your own plan:
 `copilot --acp`, `agent acp` ([Cursor and ACP](https://cursor.com/docs/cli/acp))
 and `kiro-cli acp`.
 
-These rules change. They are one table in the app
-(`packages/engine/src/agent-policy.mjs`), and this page changes with it.
+These rules change. Each agent's are one entry in the agent registry
+(`packages/engine/src/agents/registry.mjs`), with the terms pages they
+were read from and when; `pnpm agents:check` lists the ones not read in
+the last 90 days, and `pnpm docs:agents` writes the table above from it.

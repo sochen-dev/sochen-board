@@ -10,12 +10,15 @@
  *
  * The environment matters as much as the binary. An `ANTHROPIC_API_KEY`
  * or `OPENAI_API_KEY` in the parent silently switches an agent from the
- * user's subscription to pay-per-token API billing, so a launched agent
- * never sees one. Neither does it see the markers that make Claude Code
- * refuse to start inside another Claude Code session.
+ * user's subscription to pay-per-token API billing, and one vendor's key
+ * has no business in another vendor's agent. So a launched agent sees
+ * only its own key variables (launchEnv, from the agent registry), and
+ * never the markers that make Claude Code refuse to start inside another
+ * Claude Code session.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { agentEntry, knownKeyEnv } from "./agents/registry.mjs";
 
 /** Where native installers put agents without adding them to PATH. */
 function extraDirs(name, env, platform) {
@@ -112,14 +115,13 @@ export const STRIPPED_ENV = [
 ];
 
 /**
- * Keys ACP agents never get unless their sign-in mode is exactly that key
- * (agent-policy.mjs `passEnv`): Antigravity in API-key mode gets
- * GEMINI_API_KEY, and no other agent ever does. ACP adapters for Claude
- * Code and Codex are for API keys, so theirs are not held back here.
+ * Keys a command the person named never gets: GEMINI_API_KEY belongs to
+ * Antigravity in API-key mode. Everything else in the app's environment
+ * reaches such a command as it is, and the pages say so.
  */
 export const HELD_ENV = ["GEMINI_API_KEY"];
 
-/** The environment for an ACP agent: `base` and `extra`, minus held keys it was not given. */
+/** The environment for a command the person named: `base` and `extra`, minus held keys it was not given. */
 export function acpEnv(base = process.env, extra = {}, pass = []) {
   const allowed = new Set(pass.map((k) => k.toUpperCase()));
   const drop = new Set(HELD_ENV.filter((k) => !allowed.has(k)));
@@ -128,6 +130,39 @@ export function acpEnv(base = process.env, extra = {}, pass = []) {
     if (!drop.has(key.toUpperCase())) env[key] = value;
   }
   return env;
+}
+
+/**
+ * The key variables an agent from the registry may see: its own account
+ * tokens (`loginEnv`) always, and its own API keys (`passEnv`, from its
+ * policy) only when it is signed in with an API key.
+ */
+export function ownEnvOf(id, passEnv = []) {
+  const entry = agentEntry(id);
+  if (!entry) return null;
+  return [...entry.loginEnv, ...passEnv.filter((k) => entry.apiKeyEnv.includes(k))];
+}
+
+/**
+ * The environment for an agent from the registry: `base` and `extra`
+ * with every known vendor key variable removed except the agent's own
+ * (`own`, from ownEnvOf), and without the markers that stop Claude Code
+ * starting inside another Claude Code session. Compared case-insensitively.
+ */
+export function scopedEnv(base = process.env, extra = {}, own = []) {
+  const keep = new Set(own.map((k) => k.toUpperCase()));
+  const drop = new Set([...knownKeyEnv(), ...STRIPPED_ENV].map((k) => k.toUpperCase()).filter((k) => !keep.has(k)));
+  const env = {};
+  for (const [key, value] of Object.entries({ ...base, ...extra })) {
+    if (!drop.has(key.toUpperCase())) env[key] = value;
+  }
+  return env;
+}
+
+/** The environment for launching fleet agent `id`; a command not in the registry keeps acpEnv's. */
+export function launchEnv(id, { base = process.env, extra = {}, passEnv = [] } = {}) {
+  const own = ownEnvOf(id, passEnv);
+  return own ? scopedEnv(base, extra, own) : acpEnv(base, extra, passEnv);
 }
 
 /** A copy of `base` that is safe to hand to an agent. */

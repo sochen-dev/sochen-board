@@ -12,12 +12,15 @@
  *       "slow"  the turn takes a while (for cancel tests)
  *       "port"  the reply says which PORT and SOCHEN_PORTS it was given
  *       "held"  the reply says whether GEMINI_API_KEY reached it (never its value)
+ *       "keys"  the reply names the known vendor key variables that reached
+ *               it, never their values
  *   session/cancel  → the in-flight prompt ends with "cancelled"
  *
  * It also emits a line of noise on stderr and a non-JSON line on stdout,
  * so the tests can pin that neither reaches the wire.
  */
 import { createInterface } from "node:readline";
+import { knownKeyEnv } from "../src/agents/registry.mjs";
 
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -26,6 +29,12 @@ const update = (sessionId, update) =>
 
 process.stderr.write("fake-acp-agent: starting\n");
 process.stdout.write("this line is not json and must be dropped\n");
+
+/** The known vendor key variables set in this process: names only. */
+const keyNames = () => {
+  const known = new Set(knownKeyEnv());
+  return Object.keys(process.env).filter((k) => known.has(k.toUpperCase())).map((k) => k.toUpperCase()).sort();
+};
 
 let inflight = null; // { id, cancelled }
 const waiting = new Map(); // permission request id → resolver
@@ -37,7 +46,7 @@ async function runTurn(req) {
 
   update(sessionId, {
     sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text: text.includes("port") ? `PORT=${process.env.PORT} SOCHEN_PORTS=${process.env.SOCHEN_PORTS} ` : text.includes("held") ? `held key ${process.env.GEMINI_API_KEY ? "present" : "absent"} ` : "working on it" },
+    content: { type: "text", text: text.includes("port") ? `PORT=${process.env.PORT} SOCHEN_PORTS=${process.env.SOCHEN_PORTS} ` : text.includes("held") ? `held key ${process.env.GEMINI_API_KEY ? "present" : "absent"} ` : text.includes("keys") ? `keys: ${keyNames().join(",") || "none"} ` : "working on it" },
   });
   await sleep(text.includes("slow") ? 1500 : 30);
   if (inflight?.cancelled) return;

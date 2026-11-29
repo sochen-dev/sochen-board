@@ -37,6 +37,8 @@ import { mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { AGENTS, Recorder, acpArchiveDir, resolveAgent } from "./acp.mjs";
+import { REGISTRY } from "./agents/registry.mjs";
+import { launchRefusal } from "./agents/official.mjs";
 import { TranscriptBuilder } from "./acp-doc.mjs";
 import { resolveAgentBinary } from "./agent-bin.mjs";
 import { AgentUseError, INTERACTIVE, policyFor, useRefusal } from "./agent-policy.mjs";
@@ -53,20 +55,19 @@ import { createAcpDriver } from "./drivers/acp.mjs";
 import { createClaudeDriver } from "./drivers/claude.mjs";
 import { createCodexExecDriver } from "./drivers/codex-exec.mjs";
 
-/** Personal assistants rather than coding agents: no tests to gate on. */
-const ASSISTANTS = new Set(["hermes", "openclaw"]);
-
-/** What the new-task form offers. Raw commands are treated as ACP agents. */
-export const FLEET_AGENTS = {
-  claude: { label: "Claude Code", driver: "claude" },
-  codex: { label: "Codex", driver: "codex-exec" },
-  ...Object.fromEntries(
-    Object.entries(AGENTS).map(([key, spec]) => [
-      key === "claude" || key === "codex" ? `${key}-acp` : key,
-      { label: spec.label, driver: "acp", acp: key, assistant: ASSISTANTS.has(key) },
-    ]),
-  ),
-};
+/**
+ * What the new-task form offers, from the agent registry. Raw commands
+ * are treated as ACP agents. Personal assistants (`assistant`) have no
+ * tests to gate on.
+ */
+export const FLEET_AGENTS = Object.fromEntries(
+  REGISTRY.map((e) => [
+    e.id,
+    e.kind === "native"
+      ? { label: e.label, driver: e.driver }
+      : { label: e.label, driver: "acp", acp: e.acpKey, assistant: Boolean(e.assistant) },
+  ]),
+);
 
 // "checking" too: the repo's tests are running in that checkout.
 const WRITER_ACTIVE = new Set(["starting", "idle", "working", "blocked", "checking"]);
@@ -123,7 +124,7 @@ export function fleetAgentCatalog(env = process.env, policy = policyFor) {
     const p = policy(id);
     const base = {
       id, label: entry.label, driver: entry.driver, assistant: Boolean(entry.assistant),
-      use: p.use, why: p.why, billing: p.billing, note: p.note ?? null, auth: p.signIn ?? "plan", keyChoice: Boolean(p.keyChoice), detected: Boolean(p.detected),
+      use: p.use, why: p.why, billing: p.billing, note: p.note ?? null, auth: p.signIn ?? "plan", onPlan: Boolean(p.onPlan), keyChoice: Boolean(p.keyChoice), detected: Boolean(p.detected),
     };
     const missing = requirementsFor(id, entry).filter((command) => !found(command));
     const available = missing.length === 0;
@@ -307,7 +308,7 @@ export class AgentSession extends EventEmitter {
       if (resume) throw new Error(`${entry?.label ?? agent} cannot resume a session here`);
       const spec = resolveAgent(entry?.acp ?? agent);
       this.label = entry?.label ?? spec.label;
-      this.driver = createAcpDriver({ spec, cwd, passEnv: policy.passEnv ?? [], ...hooks });
+      this.driver = createAcpDriver({ spec, cwd, id: entry ? agent : null, passEnv: policy.passEnv ?? [], ...hooks });
       this.builder = new TranscriptBuilder();
     }
 
@@ -827,7 +828,10 @@ export class Fleet extends EventEmitter {
     const policy = this.policy(agent);
     const label = FLEET_AGENTS[agent]?.label ?? labelOf(agent);
     const refuse = (who) => useRefusal(agent, who, { label, policy });
-    return refuse(by ?? "unnamed")
+    // Login-copying options and unofficial adapters, preset, override or a named command.
+    const driver = FLEET_AGENTS[agent]?.driver ?? "acp";
+    return (driver === "acp" ? launchRefusal(resolveAgent(FLEET_AGENTS[agent]?.acp ?? agent)) : null)
+      ?? refuse(by ?? "unnamed")
       ?? (queue.some((q) => String(q).trim()) ? refuse("queue") : null)
       ?? (handoff ? refuse("handoff") : null);
   }

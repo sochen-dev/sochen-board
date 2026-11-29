@@ -76,7 +76,8 @@ test("agents with unclear plan terms run only when you drive them, until you say
     assert.equal(policyFor(id).keyChoice, true, id);
     assert.equal(policyFor(id, { signIn: "api-key" }).use, "any", id);
     assert.equal(policyFor(id, { signIn: "enterprise" }).use, "interactive", `${id}: only an API key counts`);
-    assert.deepEqual(policyFor(id, { signIn: "api-key" }).passEnv, [], `${id} never gets the held key`);
+    assert.equal(policyFor(id, { signIn: "api-key" }).passEnv.includes("GEMINI_API_KEY"), false, `${id} never gets the held key`);
+    assert.deepEqual(policyFor(id).passEnv, [], `${id} gets no API key on a plan login`);
   }
   // An API key changes nothing where the plan already may.
   assert.equal(policyFor("claude", { signIn: "api-key" }).use, "any");

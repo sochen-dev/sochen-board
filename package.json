@@ -17,6 +17,9 @@
   "scripts": {
     "test": "pnpm -r test",
     "build": "pnpm --filter desktop build",
-    "dev": "pnpm --filter desktop dev"
+    "dev": "pnpm --filter desktop dev",
+    "agents:check": "node scripts/agents-check.mjs",
+    "agents:refresh": "node scripts/refresh-agent-registry.mjs",
+    "docs:agents": "node scripts/agents-docs.mjs"
   }
 }

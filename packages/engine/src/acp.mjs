@@ -17,42 +17,23 @@ import { spawn } from "node:child_process";
 import { appendFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { REGISTRY, launchFor } from "./agents/registry.mjs";
 
 /** Where recorded sessions land — a first-class archive source. */
 export const acpArchiveDir = () => join(homedir(), ".sochen", "acp");
 
 /**
- * Agents that speak ACP over stdio, by short name. Adapters fetched with
- * npx are pinned, so a launch is the version that was reviewed.
+ * Agents that speak ACP over stdio, by short name, from the agent
+ * registry (agents/registry.mjs). Adapters fetched with npx are pinned,
+ * so a launch is the version that was reviewed. `fixed` presets take no
+ * override: Antigravity is always Google's own ACP server.
  */
-export const AGENTS = {
-  claude: {
-    label: "Claude Code (API key)",
-    command: "npx",
-    args: ["-y", "@agentclientprotocol/claude-agent-acp@0.90.0"],
-  },
-  codex: {
-    label: "Codex (API key)",
-    command: "npx",
-    args: ["-y", "@agentclientprotocol/codex-acp@2.2.2"],
-  },
-  opencode: { label: "OpenCode", command: "opencode", args: ["acp"] },
-  goose: { label: "Goose", command: "goose", args: ["acp"] },
-  qwen: { label: "Qwen Code", command: "qwen", args: ["--acp"] },
-  kimi: { label: "Kimi CLI", command: "kimi", args: ["acp"] },
-  copilot: { label: "GitHub Copilot CLI", command: "copilot", args: ["--acp"] },
-  kiro: { label: "Kiro", command: "kiro-cli", args: ["acp"] },
-  // Each from its maker's own ACP docs: the Cursor CLI's binary is `agent`.
-  cursor: { label: "Cursor CLI", command: "agent", args: ["acp"] },
-  cline: { label: "Cline", command: "cline", args: ["--acp"] },
-  vibe: { label: "Mistral Vibe", command: "vibe-acp", args: [] },
-  // Personal assistants: their ACP side relays approvals to the client.
-  hermes: { label: "Hermes Agent", command: "hermes", args: ["acp"] },
-  openclaw: { label: "OpenClaw", command: "openclaw", args: ["acp"] },
-  // Google's own ACP server in the Antigravity CLI (1.5.0 and later).
-  // Fixed: no override swaps it for an unofficial adapter.
-  antigravity: { label: "Antigravity", command: "agy", args: ["acp"], fixed: true },
-};
+export const AGENTS = Object.fromEntries(
+  REGISTRY.filter((e) => e.kind === "acp").map((e) => {
+    const { command, args, env } = launchFor(e);
+    return [e.acpKey, { label: e.label, command, args, ...(env ? { env } : {}), ...(e.fixed ? { fixed: true } : {}) }];
+  }),
+);
 
 /**
  * Resolve an agent key, or a raw command line, into a launch spec.

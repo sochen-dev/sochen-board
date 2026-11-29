@@ -17,7 +17,7 @@
  * in ~/.codex/config.toml, which may name a model the plan cannot use.
  */
 import { spawnAgent } from "../acp.mjs";
-import { agentEnv, resolveAgentBinary } from "../agent-bin.mjs";
+import { launchEnv, resolveAgentBinary } from "../agent-bin.mjs";
 import { terminateProcessTree } from "./process.mjs";
 
 export function codexSpec() {
@@ -73,7 +73,7 @@ export function createCodexExecDriver({ cwd, model = null, permission = "ask", r
         fn(value);
       };
 
-      child = spawnAgent({ ...spec, args }, cwd, agentEnv(process.env, extraEnv));
+      child = spawnAgent({ ...spec, args }, cwd, launchEnv("codex", { extra: extraEnv }));
       onFrame("c2a", { type: "prompt", text });
       child.stdin.end(text);
 

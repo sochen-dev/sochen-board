@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnAgent } from "../acp.mjs";
-import { agentEnv, resolveAgentBinary } from "../agent-bin.mjs";
+import { launchEnv, resolveAgentBinary } from "../agent-bin.mjs";
 import { terminateProcessTree } from "./process.mjs";
 import { titleOf } from "../claude-stream.mjs";
 
@@ -193,10 +193,10 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
       args.push("--permission-prompt-tool", "mcp__sochen__permission", "--mcp-config", mcpFile);
     }
 
-    // No API keys (they would bill the API, not the subscription) and no
-    // nesting marker (Claude Code refuses to start inside a session).
-    // `extraEnv` is the task's own, such as its PORT.
-    const env = agentEnv(process.env, extraEnv);
+    // No API keys (they would bill the API, not the subscription), no
+    // other vendor's keys, and no nesting marker (Claude Code refuses to
+    // start inside a session). `extraEnv` is the task's own, such as its PORT.
+    const env = launchEnv("claude", { extra: extraEnv });
 
     child = spawnAgent({ ...spec, args }, cwd, env);
     child.stdout.on("data", (chunk) => {

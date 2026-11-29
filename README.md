@@ -23,7 +23,7 @@ integrations, teams, privacy and troubleshooting.
 - **Many agents, one board.** Claude Code and Codex run natively, through
   the CLIs you already have. Any agent that speaks
   [ACP](https://agentclientprotocol.com) (OpenCode, Goose,
-  Qwen Code, Kimi CLI, GitHub Copilot CLI, Kiro, and others) works too.
+  Qwen Code, Kimi Code, GitHub Copilot CLI, Kiro, and others) works too.
 - **Approvals in one place.** When an agent asks to edit a file or run a
   command, answer from Needs you (J, K, A, D, R), the tray, the pill or
   the notification: Approve, Deny, or type a reply. Only "your move"
@@ -232,15 +232,17 @@ Sochen Board starts the agent CLIs you installed and signed in to,
 unmodified, on your own account. It never reads, stores or forwards your
 tokens.
 
-It removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`
-and `CODEX_API_KEY` from the environment of Claude Code and Codex when it
-launches their own CLIs, so a key left in your shell cannot quietly move
-you from your subscription to pay-per-token billing (see `packages/engine/src/agent-bin.mjs`). The Claude
-Code and Codex ACP adapters authenticate through SDKs whose terms do not
-cover routing a personal subscription through another app, so they are
-listed for API keys only. ACP agents keep the keys in your environment,
-because the API-key ones need them; `GEMINI_API_KEY` is the exception and
-reaches only Antigravity, only in API-key mode.
+Each agent it launches gets only its own key variables, as its entry in
+the agent registry (`packages/engine/src/agents/registry.mjs`) names them;
+every other vendor's key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, `MISTRAL_API_KEY` and the rest) is removed first. Claude
+Code and Codex get none, so a key left in your shell cannot quietly move
+you from your subscription to pay-per-token billing. The Claude Code and
+Codex ACP adapters authenticate through SDKs whose terms do not cover
+routing a personal subscription through another app, so they are listed
+for API keys only and get only Anthropic's or OpenAI's key. An agent with
+a plan and an API-key mode (Antigravity, Qwen Code, Mistral Vibe) gets its
+key only once it is signed in with it.
 
 By default Claude Code starts with your own settings and `CLAUDE.md`. Turn
 off **Use my Claude Code settings** to start it with only the repo's.

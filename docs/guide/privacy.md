@@ -41,10 +41,12 @@ Check for updates**.
 
 The agents you run (Claude Code, Codex, ACP agents) talk to their own
 services, exactly as they do in your terminal, on your own login.
-Sochen Board never reads, stores or forwards those logins, and removes
-`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and
-`CODEX_API_KEY` from their environment so a stray key cannot move you to
-pay-per-token billing. `GEMINI_API_KEY` is passed only to Antigravity,
+Sochen Board never reads, stores or forwards those logins. When it starts
+the Claude Code and Codex CLIs, it removes `ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and `CODEX_API_KEY` from their
+environment so a stray key cannot move you to pay-per-token billing. ACP
+agents keep the keys in your environment, since the API-key ones need
+them. `GEMINI_API_KEY` is the exception: it is passed only to Antigravity,
 only in API-key mode. To tell that mode apart, the app reads
 `~/.gemini/antigravity-cli/settings.json` (never writes it) and checks
 only whether `GEMINI_API_KEY` is set, never its value.

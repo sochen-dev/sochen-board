@@ -233,12 +233,14 @@ unmodified, on your own account. It never reads, stores or forwards your
 tokens.
 
 It removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`
-and `CODEX_API_KEY` from the environment of every agent it launches, so a
-key left in your shell cannot quietly move you from your subscription to
-pay-per-token billing (see `packages/engine/src/agent-bin.mjs`). The Claude
+and `CODEX_API_KEY` from the environment of Claude Code and Codex when it
+launches their own CLIs, so a key left in your shell cannot quietly move
+you from your subscription to pay-per-token billing (see `packages/engine/src/agent-bin.mjs`). The Claude
 Code and Codex ACP adapters authenticate through SDKs whose terms do not
 cover routing a personal subscription through another app, so they are
-listed for API keys only.
+listed for API keys only. ACP agents keep the keys in your environment,
+because the API-key ones need them; `GEMINI_API_KEY` is the exception and
+reaches only Antigravity, only in API-key mode.
 
 By default Claude Code starts with your own settings and `CLAUDE.md`. Turn
 off **Use my Claude Code settings** to start it with only the repo's.

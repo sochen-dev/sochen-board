@@ -151,6 +151,8 @@ export function Setup({ state, go }: { state: AppState; go: Navigate }) {
   const repo = state.settings.repos[0] ?? null;
   const agent = state.agents.find((a) => a.available && a.id === state.settings.defaultAgent) ?? state.agents.find((a) => a.available) ?? null;
   const last = step === STEPS.length - 1;
+  // A step counts as done only when it is: skipping one leaves it unticked.
+  const done = [state.agents.some((a) => a.available), state.settings.repos.length > 0, Boolean(state.settings.displayName), false];
 
   const finish = async (to: Parameters<Navigate>[0] = { route: "timeline" }) => {
     const r = await run(api().setSettings({ setupDone: true, ...(name.trim() ? { displayName: name.trim() } : {}) }));
@@ -178,8 +180,8 @@ export function Setup({ state, go }: { state: AppState; go: Navigate }) {
         </div>
         <ol className="setup-steps" aria-label="Steps">
           {STEPS.map((label, i) => (
-            <li key={label} aria-current={i === step ? "step" : undefined} className={i < step ? "done" : undefined}>
-              <span className="n" aria-hidden="true">{i < step ? <Check /> : i + 1}</span>
+            <li key={label} aria-current={i === step ? "step" : undefined} className={i < step && done[i] ? "done" : undefined}>
+              <span className="n" aria-hidden="true">{i < step && done[i] ? <Check /> : i + 1}</span>
               {label}
             </li>
           ))}

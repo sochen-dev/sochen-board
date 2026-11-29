@@ -161,7 +161,7 @@ select.field { padding-right: 6px; }
 .chip.plain { background: var(--raised); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .agent-chip {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 22px; padding: 0 5px;
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 22px; padding: 0 5px;
   border-radius: 6px; border: 1px solid var(--line); background: var(--raised); color: var(--ink-2); font: 500 12px/1 var(--mono);
 }
 .badge { padding: 0 7px; border-radius: 99px; background: var(--signal-fill); color: var(--on-signal); font-size: 12px; font-weight: 600; line-height: 20px; }
@@ -525,7 +525,8 @@ button.fchip:hover { background: var(--hover); }
 .details-dl > div { display: contents; }
 .details-dl dt { color: var(--ink-3); font-size: 12px; }
 .details-dl dd { margin: 0; min-width: 0; }
-.details-dl .copyline { max-width: 100%; }
+.details-dl .copyline { width: 100%; justify-content: space-between; }
+.popover { width: 460px; }
 .details-dl .copyline code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A quiet timeline: today from the journal, and what to start next. */

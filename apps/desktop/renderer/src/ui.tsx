@@ -20,7 +20,7 @@ export function Evidence({ s, extra = true }: { s: Session; extra?: boolean }) {
   if (extra) {
     if (["working", "checking", "blocked"].includes(s.status) && s.turnStartedAt) {
       const minutes = Math.max(0, Math.round((Date.now() - Date.parse(s.turnStartedAt)) / 60_000));
-      chips.push({ text: `turn ${Math.max(1, s.turns)} running · ${minutes} min`, tone: "plain" });
+      chips.push({ text: `turn ${Math.max(1, s.turns)} running · ${minutes < 1 ? "under a minute" : `${minutes} min`}`, tone: "plain" });
     }
     const perm = s.agent === "codex" ? { "read-only": "read-only sandbox", ask: "edits in its sandbox", edits: "edits in its sandbox" }[s.permission ?? "edits"] : s.permission ? { "read-only": "read-only", ask: "asks before edits", edits: "edits allowed in its worktree" }[s.permission] : null;
     if (perm) chips.push({ text: perm, tone: "plain" });

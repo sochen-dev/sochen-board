@@ -11,7 +11,8 @@ export function fullNameFrom(passwd, login) {
     const fields = line.split(":");
     if (fields[0] !== login || fields.length < 5) continue;
     const name = fields[4].split(",")[0].trim();
-    return name || null;
+    // Service accounts often repeat their login there; that is not a name.
+    return name && name.toLowerCase() !== login.toLowerCase() ? name : null;
   }
   return null;
 }

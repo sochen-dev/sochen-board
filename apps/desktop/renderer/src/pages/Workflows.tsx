@@ -244,7 +244,6 @@ function RunDetail({ run, state }: { run: Run; state: AppState }) {
             <Chip tone={selected.status === "succeeded" ? "pass" : selected.status === "failed" ? "failed" : selected.status === "waiting" ? "needs" : "plain"}>{selected.status}</Chip>
             <span className="muted">
               {selected.attempts} tr{selected.attempts === 1 ? "y" : "ies"} · {selected.strikes} of 3 strikes
-              {selected.attempt ? ` · last: ${selected.attempt.cause}, ${selected.attempt.status}` : ""}
             </span>
           </div>
           {selected.needs.length > 0 && <span className="muted">Waits on {selected.needs.join(", ")}</span>}

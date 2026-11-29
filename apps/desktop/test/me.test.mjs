@@ -7,6 +7,8 @@ test("the setup suggests the account's full name, else its login read as a name"
   assert.equal(fullNameFrom(passwd, "ana"), "Ana Lima");
   assert.equal(fullNameFrom(passwd, "bo"), null);
   assert.equal(fullNameFrom(passwd, "cy"), null);
+  assert.equal(fullNameFrom("root:x:0:0:root:/root:/bin/bash", "root"), null, "a login repeated is not a name");
+  assert.equal(suggestName({ login: "root", fullName: null }), "Root");
   assert.equal(suggestName({ login: "ana", fullName: "Ana Lima" }), "Ana Lima");
   assert.equal(suggestName({ login: "ana.lima" }), "Ana Lima");
   assert.equal(suggestName({ login: "DESKTOP\\Bo" }), "Bo");

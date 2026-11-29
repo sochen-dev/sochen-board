@@ -76,11 +76,13 @@ function TitleBar({ state, nav, onJump }: { state: AppState; nav: Nav; onJump: (
           <span className="here">Timeline</span>
         )}
       </nav>
-      <button className="jump" onClick={onJump} aria-label="Jump to a task, or start one (Ctrl K)">
-        <Search />
-        <span className="grow">Jump to a task, or start one</span>
-        <kbd>Ctrl K</kbd>
-      </button>
+      {state.settings.setupDone !== false && (
+        <button className="jump" onClick={onJump} aria-label="Jump to a task, or start one (Ctrl K)">
+          <Search />
+          <span className="grow">Jump to a task, or start one</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+      )}
       {state.me.name && <span className="user ellipsis" title="Your name, as teammates see it. Change it in Settings.">{state.me.name}</span>}
       <div className="winctl">
         <button aria-label="Minimize" title="Minimize" onClick={() => api().minimize()}><Minimize /></button>

@@ -25,7 +25,7 @@ function toolsSummary(tools: NonNullable<ThreadPart["tool"]>[]) {
   if (n("read")) parts.push(`read ${count(n("read"), "file")}`);
   if (n("edit")) parts.push(`edited ${count(n("edit"), "file")}`);
   if (n("run")) parts.push(`ran ${count(n("run"), "command")}`);
-  if (n("search")) parts.push(`searched ${count(n("search"), "time")}`);
+  if (n("search")) parts.push(n("search") === 1 ? "searched once" : `searched ${n("search")} times`);
   if (n("web")) parts.push(`looked up ${count(n("web"), "page")}`);
   if (n("helper")) parts.push(`asked ${count(n("helper"), "helper agent")}`);
   const other = n("other") + n("plan");

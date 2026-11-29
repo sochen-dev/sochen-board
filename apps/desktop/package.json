@@ -27,7 +27,8 @@
     "dist": "pnpm build && electron-builder --publish never",
     "dist:win": "pnpm build && electron-builder --win --publish never",
     "dist:linux": "pnpm build && electron-builder --linux --publish never",
-    "icons": "node scripts/icons.mjs"
+    "icons": "node scripts/icons.mjs",
+    "bench": "node scripts/bench/index.mjs"
   },
   "dependencies": {
     "@sochen/context": "workspace:*",

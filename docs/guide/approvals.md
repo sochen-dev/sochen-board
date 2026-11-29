@@ -1,0 +1,36 @@
+# Approvals and passkeys
+
+## Answering an agent
+
+When an agent asks to edit a file, run a command or answer a question, the
+ask shows in **Needs you** (`Ctrl 2`), the tray, the pill above the
+taskbar and a notification. Answer it from any of them: **Approve**,
+**Deny**, or type a reply.
+
+In Needs you, the keys are `J` and `K` to move, `A` approve, `D` deny and
+`R` reply.
+
+Only "your move" interrupts: a permission, a question, a held step, red
+tests, a stopped agent, a workflow asking. Finished work waits in the
+tray's digest. Settings has **Quiet hours** (even your move waits) and
+per-project mute (from **Repos**).
+
+## Risky actions need a passkey
+
+Anything that changes more than the agent's own worktree asks you to
+confirm: **Merge**, and approving a workflow step that leads to a merge.
+These are never one-click buttons on a notification, the tray or the
+pill; they open the window.
+
+- **Windows:** Windows Hello (face, fingerprint or PIN), or a security key.
+- **Linux:** a security key (FIDO2/WebAuthn, such as a YubiKey).
+
+The first confirmation registers your passkey; after that, only it is
+accepted. Sochen Board checks the signature itself before anything
+happens, and keeps only the key's public half (Settings shows how many
+are registered).
+
+**No authenticator at all** (common on Linux): until a key is registered,
+Sochen Board asks you to type the task's name instead. That stops a stray
+click, not someone at your keyboard. Once a key is registered, typing is
+no longer accepted.

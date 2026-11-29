@@ -1,0 +1,67 @@
+# Privacy
+
+Sochen Board collects no telemetry, no analytics and no usage IDs, has no
+crash reporter, and has no account to sign in to. This is everything that
+leaves your computer, and when.
+
+## What Sochen Board itself sends
+
+| What | Where | When |
+|---|---|---|
+| Requests to a service you connected, with your token | That service's own API (GitHub, Linear, Sentry, PostHog, HubSpot, Slack), or your own Sentry or PostHog server | Only when you use it: browsing issues, a workflow's `notify`, a factory's intake and measurements, Slack posts you turned on |
+| Encrypted team updates | The relay whose address you gave | Only after you make or join a team. The relay sees the team id, members' public keys, message sizes and timing; never a team key, a name, a task or a file |
+| The update check | `github.com` (and GitHub's release download hosts) | Only if you said yes; at most once a day. See below |
+| ACP adapters for Claude Code (API key) and Codex (API key) | npm, through `npx` | The first time you pick one of those two |
+
+Nothing else. The windows may load only the app's own pages and a task's
+own local dev server (for its preview). Fonts ship inside the app. The
+spellchecker is off, because Chromium would download its dictionaries.
+
+## The update check
+
+The first time the window opens, Sochen Board asks whether to check for
+updates. Nothing is sent before you answer, and closing the question
+counts as no. Change it any time in **Agents and settings → Settings →
+Check for updates**.
+
+- **Off** (or not answered): no update request at all; the updater is not
+  even loaded.
+- **On:** at most once a day, the app asks `github.com` for this project's
+  release feed (`releases.atom`) and the newest release's `latest.yml`
+  (Windows) or `latest-linux.yml`. The request carries no ID, no cookies
+  and a fixed user agent, `Sochen-Board-Updater`. GitHub sees your IP
+  address, as with any download. Any other host is refused.
+- If there is a newer version, it is downloaded from that GitHub release
+  in the background, checked against the SHA-512 in that file (and, for a
+  signed Windows build, against the publisher's signature), and installed
+  when you quit or click **Restart to update**.
+- A .deb, .rpm or portable copy never checks: it does not update itself.
+
+## What your agents send
+
+The agents you run (Claude Code, Codex, ACP agents) talk to their own
+services, exactly as they do in your terminal, on your own login.
+Sochen Board never reads, stores or forwards those logins, and removes
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and
+`CODEX_API_KEY` from their environment so a stray key cannot move you to
+pay-per-token billing.
+
+## What listens on your computer
+
+Only on `127.0.0.1`, each with its own secret: the permission relay agents
+ask through, the window's own pages, the context help server if installed,
+and, only if you turn on terminal sessions, a hook listener on port 47821.
+
+## What stays on your computer
+
+- Settings and the local store (`board.db`: task names, prompts, replies,
+  test outcomes, where you were in each task, a registered passkey's
+  public key) in the app's data folder: `~/.config/Sochen Board` on Linux,
+  `%APPDATA%\Sochen Board` on Windows.
+- Integration tokens in `integrations.secrets.json` and team keys in
+  `team.bin` there, encrypted with your keyring.
+- Recordings of the sessions it ran under `~/.sochen/acp`; task worktrees
+  under `~/.local/share/sochen/wt` or `%LOCALAPPDATA%\sochen\wt`; hidden
+  checkpoint refs `refs/sochen/checkpoints/` in your repos.
+- A downloaded update in `sochen-board-updater` under your cache folder,
+  until it is installed.

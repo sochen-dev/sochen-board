@@ -1,0 +1,120 @@
+# Install
+
+Downloads are on the [releases page](https://github.com/sochen-dev/sochen-board/releases).
+Pick the file for your system:
+
+| System | File |
+|---|---|
+| Windows 10 or 11, x64 | `sochen-board-<version>-setup-x64.exe` (installer) or `sochen-board-<version>-win-x64-portable.zip` |
+| Any Linux, x64 or arm64 | `sochen-board-<version>-x86_64.AppImage` or `-arm64.AppImage` |
+| Debian, Ubuntu and relatives | `sochen-board_<version>_amd64.deb` or `_arm64.deb` |
+| Fedora, openSUSE, RHEL and relatives | `sochen-board-<version>.x86_64.rpm` or `.aarch64.rpm` |
+
+Sochen Board runs the agent CLIs you already have, so install and sign in
+to at least one of them too: see [Sign in to your agents](agents.md).
+
+## Windows
+
+1. Run `sochen-board-<version>-setup-x64.exe`.
+2. If Windows shows **Windows protected your PC**, the build you have is
+   not signed. Click **More info**, check that the app is Sochen Board,
+   then click **Run anyway**. (A signed build shows its publisher
+   instead.)
+3. The installer installs for you only, with no administrator prompt, in
+   `%LOCALAPPDATA%\Programs\Sochen Board` unless you pick another folder.
+   It always adds Sochen Board to the Start menu; tick **Also put a
+   shortcut on the desktop** if you want one.
+4. Sochen Board starts in the tray (by the clock) and opens its window.
+
+The **portable zip** needs no install: unpack it anywhere and run
+`Sochen Board.exe`. It does not update itself, and Windows notification
+buttons need the Start menu shortcut the installer makes.
+
+## Linux: AppImage
+
+```sh
+chmod +x sochen-board-<version>-x86_64.AppImage
+./sochen-board-<version>-x86_64.AppImage
+```
+
+- AppImages need FUSE 2. If it says `dlopen(): error loading libfuse.so.2`,
+  install it: `sudo apt install libfuse2t64` (Ubuntu 24.04 and later),
+  `sudo apt install libfuse2` (older Ubuntu, Debian), `sudo dnf install
+  fuse-libs` (Fedora), `sudo pacman -S fuse2` (Arch). Or run it without
+  FUSE: `./sochen-board-<version>-x86_64.AppImage --appimage-extract-and-run`.
+- The AppImage adds no menu entry by itself. Use your AppImage manager, or
+  the .deb or .rpm, if you want one.
+- On Ubuntu 24.04 and later, see [Troubleshooting](troubleshooting.md#the-appimage-closes-at-once-on-ubuntu-2404)
+  if it closes at once with a message about the sandbox.
+
+## Linux: .deb
+
+```sh
+sudo apt install ./sochen-board_<version>_amd64.deb
+```
+
+It installs to `/opt/Sochen Board`, adds `sochen-board` to your `PATH`
+and Sochen Board to your applications menu (under Development), and
+installs an AppArmor profile where the system uses one.
+
+## Linux: .rpm
+
+```sh
+sudo dnf install ./sochen-board-<version>.x86_64.rpm     # Fedora, RHEL
+sudo zypper install ./sochen-board-<version>.x86_64.rpm  # openSUSE
+```
+
+## On GNOME
+
+GNOME shows tray icons only with the AppIndicator extension (Ubuntu has
+it already; elsewhere install "AppIndicator and KStatusNotifierItem
+Support"). Without it, open the window from the applications menu, or
+press `Ctrl Shift Space` for the popup.
+
+## Updates
+
+The first time the window opens, Sochen Board asks whether to check for
+updates. Nothing is sent before you answer. You can change it any time in
+**Agents and settings → Settings → Check for updates**. What a check
+sends is in [Privacy](privacy.md).
+
+- **Windows installer and AppImage:** with checks on, a new version
+  downloads in the background, is checked against its published SHA-512,
+  and installs when you quit, or at once with **Restart to update** (in
+  Settings and the tray menu).
+- **.deb and .rpm:** the app does not update itself. Download the new
+  package and install it the same way; your settings are kept.
+- **Portable zip:** download the new zip and replace the folder.
+
+## Check a download
+
+Each release has a `SHA256SUMS` file, and `SHA256SUMS.asc` when it was
+signed.
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gpg --verify SHA256SUMS.asc SHA256SUMS   # if the release has SHA256SUMS.asc
+```
+
+On Windows, in PowerShell: `Get-FileHash .\sochen-board-<version>-setup-x64.exe`
+and compare the hash with the line for that file in `SHA256SUMS`.
+
+## Uninstall
+
+- **Windows:** Settings → Apps → Installed apps → Sochen Board →
+  Uninstall. It asks whether to remove your data as well (settings, the
+  local history, connected-service tokens, team keys, recordings). Task
+  worktrees in `%LOCALAPPDATA%\sochen\wt` are kept either way, because
+  they may hold work you have not merged.
+- **.deb:** `sudo apt remove sochen-board`. **.rpm:** `sudo dnf remove sochen-board`.
+- **AppImage or zip:** delete the file or folder.
+
+On Linux, and after a Windows uninstall where you kept your data, it
+stays in these folders; delete them to remove it:
+
+| | Linux | Windows |
+|---|---|---|
+| Settings, local history, tokens | `~/.config/Sochen Board` | `%APPDATA%\Sochen Board` |
+| Recordings and per-task agent files | `~/.sochen` | `%USERPROFILE%\.sochen` |
+| Task worktrees | `~/.local/share/sochen/wt` | `%LOCALAPPDATA%\sochen\wt` |
+| A downloaded update | `~/.cache/sochen-board-updater` | `%LOCALAPPDATA%\sochen-board-updater` |

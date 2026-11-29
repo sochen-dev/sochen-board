@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release workflow runs these same tests before it builds anything.
+  workflow_call:
 
 permissions:
   contents: read
@@ -36,6 +38,8 @@ jobs:
         run: pnpm --filter orchestrator test
       - name: Context tests
         run: pnpm --filter context test
+      - name: Integrations tests
+        run: pnpm --filter integrations test
       - name: Sync relay tests
         run: pnpm --filter sync test
       - name: Desktop tests

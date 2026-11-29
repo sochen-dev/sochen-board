@@ -52,6 +52,9 @@ export const DEFAULTS = {
   displayName: null,
   // The first-run setup is done or skipped. A settings file from before the setup counts as done.
   setupDone: true,
+  // Check GitHub Releases for a new version, at most once a day. null: not asked yet, so never checked.
+  checkForUpdates: null,
+  lastUpdateCheck: null,
 };
 
 export class Settings {

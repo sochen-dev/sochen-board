@@ -234,6 +234,22 @@ export interface Settings {
   teamPlainVault: boolean;
   displayName: string | null;
   setupDone: boolean;
+  checkForUpdates: boolean | null;
+  lastUpdateCheck: string | null;
+}
+
+/** The update check (main/updates.mjs). Off, or not answered yet, it sends nothing. */
+export interface UpdateStatus {
+  choice: boolean | null;
+  supported: boolean;
+  kind: "nsis" | "appimage" | null;
+  reason: string | null;
+  status: "unsupported" | "unanswered" | "off" | "idle" | "checking" | "downloading" | "ready" | "current" | "error";
+  version: string | null;
+  percent: number | null;
+  error: string | null;
+  lastCheck: string | null;
+  releasesUrl: string;
 }
 
 /** The local context server, as the main process sees it. */
@@ -481,6 +497,7 @@ export interface AppState {
   settings: Settings;
   hooks: { on: boolean; error: string | null };
   context: ContextStatus | null;
+  updates: UpdateStatus | null;
   today: Digest;
   usage: { agentMs: number; turns: number; green: number; merged: number; costUsd: number | null };
   runs: Run[];
@@ -729,6 +746,9 @@ export interface Bridge {
   reviewLocal(taskId: string, agent: string): Result<{ taskId: string }>;
   dismissDigest(): Result;
   clearDigest(): Result;
+  updatesChoose(on: boolean): Result;
+  updatesCheck(): Result<{ checked: boolean }>;
+  updatesRestart(): Result<{ restarted: boolean }>;
   panelHeight(height: number): void;
   openFull(go?: Go): void;
   openPanel(): void;

@@ -20,7 +20,8 @@
  * The windows' session refuses every request that is not to the app's
  * own pages or a task's own local dev server. The only outbound
  * connections the app makes are this process's own, to services the
- * person connected in Integrations, with their token.
+ * person connected in Integrations, with their token, and, only if the
+ * person turned it on, the daily update check (updates.mjs).
  */
 import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell } from "electron";
 import { execFile } from "node:child_process";
@@ -66,6 +67,7 @@ import { createVault } from "./team-vault.mjs";
 import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
 import { TaskUiState } from "./ui-state.mjs";
+import { UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
 
 const APP_ID = "dev.sochen.board";
 // Windows routes notification button clicks to the app through this COM id.
@@ -122,6 +124,9 @@ let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
 let integrations = null; // connected services; their tokens never leave this process
 let team = null; // this computer's team, if any (team.mjs)
+let updates = null; // the update check, off until the person says yes (updates.mjs)
+let askedAboutUpdates = false;
+let trayHasRestart = false;
 const repoTags = new Map(); // "<team id>|<repo path>" → the repo's tag, once git has said its remote
 let tray = null;
 let panel = null;
@@ -311,6 +316,7 @@ function snapshot() {
     settings: { ...settings.get(), hookToken: undefined, integrations: undefined },
     hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
     context: contextHelp?.status() ?? null,
+    updates: updates?.view() ?? null,
     today: digest(today(journal.events)),
     usage: usage(),
     runs,
@@ -418,6 +424,9 @@ function trayMenu() {
       }),
     },
     { type: "separator" },
+    ...(updates?.view().status === "ready"
+      ? [{ label: `Restart to update${updates.view().version ? ` to ${updates.view().version}` : ""}`, click: () => updates.restart() }]
+      : []),
     { label: "Quit Sochen Board", click: () => app.quit() },
   ]);
 }
@@ -644,6 +653,7 @@ function showFull(go = null) {
     full.once("ready-to-show", () => {
       full.show();
       if (go) full.webContents.send("go", go);
+      setTimeout(askAboutUpdates, 1_500);
     });
   } else {
     if (full.isMinimized()) full.restore();
@@ -653,6 +663,31 @@ function showFull(go = null) {
   }
   panel?.hide();
   pushState();
+}
+
+/**
+ * Ask once whether to check for updates, the first time the window shows.
+ * Nothing is sent before the answer; closing the box counts as no.
+ */
+async function askAboutUpdates() {
+  if (askedAboutUpdates || !updates?.needsAnswer()) return;
+  askedAboutUpdates = true;
+  const parent = full && !full.isDestroyed() ? full : null;
+  const options = {
+    type: "question",
+    title: "Updates",
+    message: "Check for new versions of Sochen Board?",
+    detail:
+      "Once a day, Sochen Board would ask GitHub for this project's list of releases. The request carries no ID and nothing about you or your work; GitHub sees it come from your IP address, as with any download.\n\n" +
+      "A new version downloads in the background, is checked against its published checksum, and installs when you quit or choose Restart to update.\n\n" +
+      "Nothing is sent until you answer. You can change this in Settings.",
+    buttons: ["Check for updates", "Don't check"],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  };
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  await updates.choose(response === 0);
 }
 
 function openTarget({ taskId, runId } = {}) {
@@ -1153,7 +1188,8 @@ function registerIpc() {
   handle("settings:set", async (input = {}) => {
     // Hooks are switched only through hooks:enable / hooks:disable, after the person has seen the plan.
     // Integrations change only through their own calls, which guard their tokens.
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, ...patch } = input;
+    // Updates change only through updates:choose.
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, lastUpdateCheck, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
@@ -1175,6 +1211,10 @@ function registerIpc() {
     await team.join({ code, name });
   });
   handle("team:name", (name) => team.setName(name));
+  // ── Updates ──
+  handle("updates:choose", (on) => updates.choose(on === true).then(() => ({})));
+  handle("updates:check", () => updates.checkNow());
+  handle("updates:restart", () => updates.restart());
   // Linux without a keyring: the person may choose a fixed key, after being told what that means.
   handle("team:usePlainVault", async () => {
     if (process.platform !== "linux") throw new Error("only Linux needs this");
@@ -1465,6 +1505,25 @@ if (!app.requestSingleInstanceLock()) {
     });
     // Teams: secrets in a safeStorage-encrypted file; nothing connects until the person creates or joins one.
     if (process.platform === "linux" && settings.get().teamPlainVault) safeStorage.setUsePlainTextEncryption?.(true);
+    // Updates: nothing loads or connects until the person turns checks on.
+    updates = createUpdates({
+      settings,
+      support: updateSupport({ packaged: app.isPackaged, platform: process.platform, env: process.env, execPath: process.execPath, productName: app.getName() }),
+      load: async () => {
+        guardUpdaterSession(electronSession.fromPartition(UPDATER_PARTITION, { cache: false }), { log });
+        const { default: updater } = await import("electron-updater");
+        return updater.autoUpdater;
+      },
+      onChange: (view) => {
+        // Linux trays keep the menu they were given; give them one with (or without) Restart to update.
+        if (tray && process.platform === "linux" && (view.status === "ready") !== trayHasRestart) {
+          trayHasRestart = view.status === "ready";
+          tray.setContextMenu(trayMenu());
+        }
+        pushState();
+      },
+      log,
+    });
     team = new Team({ vault: createVault({ file: join(app.getPath("userData"), "team.bin"), safe: safeStorage }), log });
     await team.load();
     team.on("change", () => pushState());
@@ -1547,6 +1606,7 @@ if (!app.requestSingleInstanceLock()) {
     createPanel();
     syncPill();
     updateTray();
+    updates.start();
     if (!process.argv.includes("--hidden")) showFull();
     log(`ready · relay ${relay.url} · pages ${pageOrigin()}`);
   });
@@ -1557,6 +1617,7 @@ if (!app.requestSingleInstanceLock()) {
     quitting = true;
     globalShortcut.unregisterAll();
     uiState?.flush();
+    updates?.stop();
     notifier?.close();
     // Runs stop listening before their agents are closed: quitting is not
     // a failure, and the next start finds what was running and resumes it.

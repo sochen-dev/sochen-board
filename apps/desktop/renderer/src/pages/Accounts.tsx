@@ -9,6 +9,7 @@ import { api, isError, type AgentInfo, type AppState, type ContextStatus, type P
 import type { Navigate } from "../Shell";
 import { AgentChip, CopyLine, useAction } from "../ui";
 import { TeamSharing } from "./TeamSharing";
+import { UpdatesRow } from "../Updates";
 
 function AgentCard({ a }: { a: AgentInfo }) {
   const ready = a.available;
@@ -260,6 +261,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               </Row>
               <Row label="Show the pill above the taskbar"><Toggle label="Show the pill" checked={s.pill} onChange={(v) => set({ pill: v })} /></Row>
               <Row label="Start at login"><Toggle label="Start at login" checked={s.openAtLogin} onChange={(v) => set({ openAtLogin: v })} /></Row>
+              <UpdatesRow updates={state.updates} />
               <Row label="Hold workflow runs on battery" hint="No run starts or resumes until the computer is plugged in."><Toggle label="Hold workflow runs on battery" checked={s.pauseRunsOnBattery} onChange={(v) => set({ pauseRunsOnBattery: v })} /></Row>
               <Row label="Use my Claude Code settings and CLAUDE.md" hint="Off starts Claude Code with only the repo's own settings."><Toggle label="Use my Claude Code settings" checked={s.useMySettings} onChange={(v) => set({ useMySettings: v })} /></Row>
               <TerminalSessions hooks={state.hooks} />
@@ -309,7 +311,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
           </div>
           <div className="card card-pad label" style={{ color: "var(--ink)" }}>
             <h2>What leaves this computer</h2>
-            <span>What your agents send to their own providers, exactly as they do in your terminal, and requests to the services you connect in Integrations, with your own token. No analytics, no usage IDs, no update pings. In a team, what you choose to share goes to your team's relay, encrypted on this computer.</span>
+            <span>What your agents send to their own providers, exactly as they do in your terminal, and requests to the services you connect in Integrations, with your own token. No analytics, no usage IDs. If you turn on Check for updates, a daily request to GitHub for the list of releases, with no ID. In a team, what you choose to share goes to your team's relay, encrypted on this computer.</span>
           </div>
           <div className="card card-pad label" style={{ color: "var(--ink)" }}>
             <h2>Integrations</h2>

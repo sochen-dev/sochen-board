@@ -39,7 +39,7 @@ agent. Read them before your first change.
   with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
   `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
   `context-help.mjs`, `integrations.mjs`, `secrets.mjs`, `factories.mjs`,
-  `me.mjs`);
+  `me.mjs`, `updates.mjs`);
   `index.mjs` wires them to Electron, and the pages only render what it
   sends. Teams live in `team.mjs` (membership, the mailbox loop,
   requests), `team-crypto.mjs` (node:crypto only), `team-vault.mjs`
@@ -66,6 +66,7 @@ pnpm --filter sync test
 pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
 pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source
+pnpm --filter desktop dist:linux     # AppImage, .deb, .rpm into apps/desktop/release (dist:win on Windows)
 node apps/desktop/scripts/demo.mjs   # the app on invented repos, with stand-in agents
 ```
 
@@ -74,13 +75,17 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
 
 ## Rules that keep it trustworthy
 
-- **No telemetry.** No analytics, usage IDs, crash reporters or update
-  pings. The app makes no outbound connections of its own; anything that
-  would add one needs an issue and an explicit decision first. The one
-  exception is Integrations: the main process calls the services the
-  person connected, with their token, through `@sochen/integrations`.
-  Integration tokens are kept with `safeStorage` in `secrets.mjs`, never
-  in settings, the store, a window or a log.
+- **No telemetry.** No analytics, usage IDs or crash reporters. The app
+  makes no outbound connections of its own; anything that would add one
+  needs an issue and an explicit decision first. There are two
+  exceptions. Integrations: the main process calls the services the
+  person connected, with their token, through `@sochen/integrations`;
+  integration tokens are kept with `safeStorage` in `secrets.mjs`, never
+  in settings, the store, a window or a log. And the update check
+  (`main/updates.mjs`): only after the person said yes, at most once a
+  day, only to GitHub Releases, with no ID; electron-updater is not even
+  loaded until then, and its session drops every header but a few plain
+  ones and refuses every other host.
 - **Never touch anyone's login.** Agents run as the user's own,
   unmodified CLIs. Never read, store or forward their tokens. Launched
   agents never inherit `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,

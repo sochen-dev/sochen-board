@@ -1,0 +1,20 @@
+# Sochen Board guide
+
+Short pages for using Sochen Board, in the order you will need them.
+
+1. [Install](install.md): Windows, AppImage, .deb, .rpm, updates, checking a download, uninstalling.
+2. [Sign in to your agents](agents.md): Claude Code, Codex and ACP agents, with their own login commands.
+3. [Your first task](first-task.md)
+4. [Approvals and passkeys](approvals.md)
+5. [Workflows](workflows.md)
+6. [Factories](factories.md), with a `factory.yaml` reference.
+7. [Integrations](integrations.md): GitHub, Linear, Sentry, PostHog, HubSpot and Slack tokens, step by step.
+8. [Teams](teams.md): the Linux keyring, and running your own relay.
+9. [Context help](context-help.md)
+10. [Privacy](privacy.md): exactly what leaves your computer.
+11. [Troubleshooting](troubleshooting.md)
+
+The section keys in the app are `Ctrl 1` to `Ctrl 9`: Timeline, Needs you,
+Threads, Workflows, Repos, Team, Agents and settings, Integrations,
+Factory. `Ctrl K` jumps to a task, `Ctrl N` starts one, and
+`Ctrl Shift Space` opens the popup from anywhere.

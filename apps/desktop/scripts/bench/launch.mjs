@@ -84,6 +84,15 @@ export function seedHistory(dbPath, { tasks, project, days = 20 }) {
   store.close();
 }
 
+/** Settings a run asks for on top (bench --settings '{"hardwareAcceleration":false}'). */
+function benchSettings() {
+  try {
+    return JSON.parse(process.env.SOCHEN_BENCH_SETTINGS || "{}");
+  } catch {
+    return {};
+  }
+}
+
 /** A data folder: one repo, settings that skip the first-run setup, and `history` past tasks. */
 export async function prepare(root, { history = 0, pill = true } = {}) {
   rmSync(root, { recursive: true, force: true });
@@ -97,7 +106,7 @@ export async function prepare(root, { history = 0, pill = true } = {}) {
   // ask about updates (a dialog), or show the first-run setup.
   writeFileSync(
     join(userData, "settings.json"),
-    JSON.stringify({ repos: [{ path: repo, name: "web" }], openAtLogin: false, pill, setupDone: true, checkForUpdates: false, displayName: "Bench" }, null, 2),
+    JSON.stringify({ repos: [{ path: repo, name: "web" }], openAtLogin: false, pill, setupDone: true, checkForUpdates: false, displayName: "Bench", ...benchSettings() }, null, 2),
   );
   if (history) seedHistory(join(userData, "board.db"), { tasks: history, project: repo });
   const env = {

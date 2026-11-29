@@ -6,6 +6,7 @@
  * file that will not parse is set aside rather than overwritten, so a
  * hand edit gone wrong is never silently lost.
  */
+import { readFileSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 
@@ -53,10 +54,25 @@ export const DEFAULTS = {
   displayName: null,
   // The first-run setup is done or skipped. A settings file from before the setup counts as done.
   setupDone: true,
+  // Draw with the graphics card. Off: Chromium draws in software, for a graphics
+  // driver that crashes or flickers; read at start, so it applies from the next one.
+  hardwareAcceleration: true,
   // Check GitHub Releases for a new version, at most once a day. null: not asked yet, so never checked.
   checkForUpdates: null,
   lastUpdateCheck: null,
 };
+
+/**
+ * Whether to draw with the graphics card, read before the app is ready
+ * (Electron must be told before then): on unless the file says false.
+ */
+export function hardwareAccelerationOn(file, read = (f) => readFileSync(f, "utf8")) {
+  try {
+    return JSON.parse(read(file))?.hardwareAcceleration !== false;
+  } catch {
+    return true;
+  }
+}
 
 /** Settings older versions kept that are no longer used; dropped on load (the hook token among them). */
 const RETIRED = ["hookPort", "hookToken"];

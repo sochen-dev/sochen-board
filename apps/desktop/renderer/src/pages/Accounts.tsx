@@ -336,6 +336,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               <Row label="Start at login"><Toggle label="Start at login" checked={s.openAtLogin} onChange={(v) => set({ openAtLogin: v })} /></Row>
               <UpdatesRow updates={state.updates} />
               <Row label="Hold workflow runs on battery" hint="No run starts or resumes until the computer is plugged in."><Toggle label="Hold workflow runs on battery" checked={s.pauseRunsOnBattery} onChange={(v) => set({ pauseRunsOnBattery: v })} /></Row>
+              <Row label="Draw with the graphics card" hint="Turn off if the window flickers or goes blank: drawing is then done in software. Applies the next time Sochen Board starts."><Toggle label="Draw with the graphics card" checked={s.hardwareAcceleration !== false} onChange={(v) => set({ hardwareAcceleration: v })} /></Row>
               <Row label="Use my Claude Code settings and CLAUDE.md" hint="Off starts Claude Code with only the repo's own settings."><Toggle label="Use my Claude Code settings" checked={s.useMySettings} onChange={(v) => set({ useMySettings: v })} /></Row>
               <TerminalSessions hooks={state.hooks} />
               <ContextHelp status={state.context} path={s.contextServerPath ?? null} save={(path) => set({ contextServerPath: path })} />

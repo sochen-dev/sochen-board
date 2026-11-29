@@ -261,6 +261,8 @@ export interface Settings {
   pill: boolean;
   shortcut: string;
   pauseRunsOnBattery: boolean;
+  /** Draw with the graphics card; read at start. */
+  hardwareAcceleration?: boolean;
   quietHours: { on: boolean; from: string; to: string };
   mutedProjects: string[];
   defaultPermission: Record<string, Permission>;

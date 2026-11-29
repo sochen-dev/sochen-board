@@ -62,7 +62,7 @@ import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
 import { TOKEN_HEADER, onOrigin, servePages } from "./serve.mjs";
-import { Settings } from "./settings.mjs";
+import { Settings, hardwareAccelerationOn } from "./settings.mjs";
 import { SLICES, SliceHub, viewSlices } from "./slices.mjs";
 import { overlaps } from "./conflicts.mjs";
 import { Team } from "./team.mjs";
@@ -1725,6 +1725,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.setAppUserModelId(APP_ID);
+  // A graphics driver that crashes or flickers: the person can turn drawing with it off (Settings).
+  if (!hardwareAccelerationOn(join(app.getPath("userData"), "settings.json"))) app.disableHardwareAcceleration();
   // No spellchecker. On Windows and Linux, Chromium downloads its
   // dictionaries from Google as soon as a session starts, and this app
   // makes no outbound connections; the download address points at this

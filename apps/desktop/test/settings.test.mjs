@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Settings } from "../main/settings.mjs";
+import { Settings, hardwareAccelerationOn } from "../main/settings.mjs";
 
 test("a first launch has no settings file, so the setup shows; an older settings file counts as set up", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sochen-settings-"));
@@ -20,4 +20,18 @@ test("a first launch has no settings file, so the setup shows; an older settings
   const again = new Settings(file);
   await again.load();
   assert.deepEqual([again.get().displayName, again.get().setupDone], ["Ana", false]);
+});
+
+test("drawing with the graphics card is on unless the settings file says false, read before the app is ready", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-settings-"));
+  assert.equal(hardwareAccelerationOn(join(dir, "missing.json")), true);
+  await writeFile(join(dir, "bad.json"), "{ not json");
+  assert.equal(hardwareAccelerationOn(join(dir, "bad.json")), true);
+  await writeFile(join(dir, "on.json"), JSON.stringify({ hardwareAcceleration: true }));
+  assert.equal(hardwareAccelerationOn(join(dir, "on.json")), true);
+  await writeFile(join(dir, "off.json"), JSON.stringify({ hardwareAcceleration: false }));
+  assert.equal(hardwareAccelerationOn(join(dir, "off.json")), false);
+  const s = new Settings(join(dir, "fresh.json"));
+  await s.load();
+  assert.equal(s.get().hardwareAcceleration, true);
 });

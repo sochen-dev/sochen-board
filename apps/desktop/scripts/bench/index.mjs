@@ -18,6 +18,7 @@
  *   --package        also lay the app out with electron-builder --dir (installed size)
  *   --installers     also build the Linux deb and AppImage (may fetch packaging tools once)
  *   --out DIR        where results go (default: bench-results/<time>)
+ *   --settings JSON  settings for the app on top of the benchmark's own, e.g. '{"hardwareAcceleration":false}'
  *
  * Linux only for now: memory and CPU are read from /proc. Without a display
  * it runs itself under xvfb-run. Results: results.json and results.md.
@@ -51,6 +52,7 @@ if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !process.env.SOCHEN_
   process.exit(r.status ?? 1);
 }
 
+if (option("settings")) process.env.SOCHEN_BENCH_SETTINGS = option("settings");
 const profile = option("profile", "default");
 const oldLaptop = profile === "old-laptop";
 const o = {
@@ -76,7 +78,7 @@ const electronVersion = execFileSync(ELECTRON, ["-p", "process.versions.electron
 const report = {
   profile,
   quick: o.quick,
-  options: { cores: o.cores, throttle: o.throttle },
+  options: { cores: o.cores, throttle: o.throttle, settings: option("settings") },
   startedAt: new Date().toISOString(),
   machine: { cpu: cpus()[0]?.model ?? "?", cpus: cpus().length, memGB: Math.round(totalmem() / 1e8) / 10, os: `${platform()} ${release()}`, electron: electronVersion },
   results: {},

@@ -360,6 +360,7 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
   const [open, setOpen] = useState<string | null>(null); // "path:line" with its comment box open
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
   const [find, setFind] = useState("");
   const [hit, setHit] = useState(0);
   const [commentHeight, setCommentHeight] = useState(140);
@@ -380,6 +381,7 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
     } else {
       setError(null);
       setFiles(r.files);
+      setTruncated(r.truncated);
     }
   }, [id]);
   useEffect(() => {
@@ -623,6 +625,7 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
         <button className="btn small" onClick={load}>Refresh</button>
       </div>
       {error && <span className="error">{error}</span>}
+      {truncated && <span className="hint" role="status">This diff is over 2 MB: only its start is shown. Open the worktree in your editor for the rest.</span>}
       {!error && !files.length && <div className="empty"><span>No changes yet.</span></div>}
       {rows.length > 0 && (
         <div

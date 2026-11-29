@@ -12,12 +12,52 @@
  * lines with their old and new line numbers, so a comment can name
  * `path:line` exactly.
  */
-import { readFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { git, linkedHere } from "./worktree.mjs";
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_UNTRACKED = 40;
+const MAX_UNTRACKED_BYTES = 256 * 1024; // read of a new file in the person's checkout
+
+/**
+ * Git's output up to `max` bytes, then git is stopped: a diff of a
+ * hundred megabytes is neither buffered whole nor an error, it is cut.
+ * Resolves `{ text, truncated }`; rejects with git's message on failure.
+ */
+export function gitCapped(cwd, args, { max = MAX_BYTES, timeout = 60_000 } = {}) {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn("git", ["-C", cwd, ...args], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const chunks = [];
+    let size = 0;
+    let truncated = false;
+    let stderr = "";
+    const timer = setTimeout(() => child.kill(), timeout);
+    child.stdout.on("data", (chunk) => {
+      if (truncated) return;
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size > max) {
+        truncated = true;
+        child.kill();
+      }
+    });
+    child.stderr.on("data", (c) => {
+      if (stderr.length < 4_000) stderr += c;
+    });
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0 && !truncated) return reject(new Error(String(stderr).trim().split(/\r?\n/).slice(-3).join(" ") || `git ${args[0]} failed`));
+      const text = Buffer.concat(chunks).subarray(0, max).toString("utf8");
+      resolvePromise({ text: truncated ? text.slice(0, text.lastIndexOf("\n") + 1) : text.trimEnd(), truncated });
+    });
+  });
+}
 
 /**
  * Parse `git diff` output.
@@ -90,7 +130,14 @@ export function fileDiffText(file) {
 async function untrackedAsDiff(cwd, path) {
   let text;
   try {
-    text = await readFile(join(cwd, path), "utf8");
+    // Only its start: a new file of a gigabyte is not read whole to show 2,000 lines.
+    const file = await open(join(cwd, path), "r");
+    try {
+      const { buffer, bytesRead } = await file.read({ buffer: Buffer.alloc(MAX_UNTRACKED_BYTES), position: 0 });
+      text = buffer.subarray(0, bytesRead).toString("utf8");
+    } finally {
+      await file.close();
+    }
   } catch {
     return null;
   }
@@ -127,9 +174,8 @@ export async function taskDiff({ cwd, worktree = null }) {
     const linked = await linkedHere(dir);
     if (linked.length) await git(dir, ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ...linked]).catch(() => {});
   }
-  const text = await git(dir, ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-M", base]);
-  const truncated = text.length > MAX_BYTES;
-  const files = parseDiff(truncated ? text.slice(0, MAX_BYTES) : text);
+  const { text, truncated } = await gitCapped(dir, ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-M", base]);
+  const files = parseDiff(text);
   if (!worktree) {
     const others = (await git(dir, ["-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard"]).catch(() => ""))
       .split(/\r?\n/)

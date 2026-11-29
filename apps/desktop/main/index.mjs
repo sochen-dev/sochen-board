@@ -186,6 +186,7 @@ function storeRead(fn, fallback) {
 const runIds = storeRead(() => new Set(store.sql("SELECT id FROM runs").all().map((r) => r.id)), new Set());
 const storedNeeds = storeRead(() => store.needsYou(), []);
 const recentTasks = storeRead(() => store.listTasks({ limit: 60 }), []);
+const passkeyCount = storeRead(() => (passkeys ? passkeys.registered().length : 0), 0);
 
 /** Past tasks for the Threads list: the store's, without workflow runs and live ones. */
 function history(live) {
@@ -361,7 +362,7 @@ function sliceValues(names) {
       context: contextHelp?.status() ?? null,
       updates: updates?.view() ?? null,
       me: { name: displayName(), suggested: SUGGESTED_NAME },
-      passkeys: passkeys ? passkeys.registered().length : 0,
+      passkeys: passkeyCount(),
       platform: process.platform,
     }),
     runs: () => ({ runs: runs(), factories: factoryHost?.view() ?? { factories: [], errors: {} } }),
@@ -1021,7 +1022,7 @@ function thread(id) {
 /** A live task's cells as the thread feed reads them (thread-feed.mjs); null when it is not live. */
 function threadSource(id) {
   const s = fleet.get(id);
-  if (s) return { cells: s.builder.cells, plan: s.builder.plan ?? null, model: s.builder.model ?? null, cwd: s.cwd };
+  if (s) return { cells: s.builder.cells, base: s.earlier?.cells ?? 0, plan: s.builder.plan ?? null, model: s.builder.model ?? null, cwd: s.cwd };
   const ext = external.get(id);
   if (ext) {
     const snap = ext.snapshot();

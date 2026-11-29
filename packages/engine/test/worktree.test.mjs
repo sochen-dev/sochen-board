@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileDiffText, taskDiff, parseDiff } from "../src/diff.mjs";
+import { fileDiffText, gitCapped, taskDiff, parseDiff } from "../src/diff.mjs";
 import { checkBranchName, createWorktree, git, mergeWorktree, removeWorktree, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
 
 async function repo() {
@@ -202,4 +202,18 @@ test("fileDiffText prints a parsed file back as unified diff text", () => {
   assert.equal(fileDiffText(file), ["--- a/src/a.mjs", "+++ b/src/a.mjs", "@@ -1,3 +1,3 @@", " keep", "-old line", "+new line", " \tindented", ""].join("\n"));
   const [added] = parseDiff("diff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+hi\n");
   assert.match(fileDiffText(added), /^--- \/dev\/null\n\+\+\+ b\/n.txt\n/);
+});
+
+test("a diff bigger than the cap is cut at a line, not buffered whole or refused", async () => {
+  const { dir } = await repo();
+  await writeFile(join(dir, "big.txt"), Array.from({ length: 50_000 }, (_, i) => `line ${i} of a long new file`).join("\n") + "\n");
+  await git(dir, ["add", "-N", "big.txt"]);
+  const all = await gitCapped(dir, ["diff", "--no-color"], { max: 64 * 1024 * 1024 });
+  assert.equal(all.truncated, false);
+  assert.equal(all.text, await git(dir, ["diff", "--no-color"]));
+  const cut = await gitCapped(dir, ["diff", "--no-color"], { max: 100_000 });
+  assert.equal(cut.truncated, true);
+  assert.ok(cut.text.length <= 100_000 && cut.text.endsWith("\n"));
+  assert.ok(all.text.startsWith(cut.text));
+  await assert.rejects(gitCapped(dir, ["diff", "no-such-revision"]), /no-such-revision|unknown revision|ambiguous/);
 });

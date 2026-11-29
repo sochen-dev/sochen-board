@@ -67,7 +67,7 @@ test("two desktops share tasks and a review through the relay, which only ever h
     assert.equal(alice.view().team.members.find((m) => m.key === bob.me).name, "Bob Example");
 
     // Alice shares one task from a shared repo; Bob sees it, with only the shared fields.
-    alice.publish([shareTask(secretSession(), { owner: "Alice Example", tag: "TAG-API" })]);
+    alice.publish([shareTask(secretSession({ named: true }), { owner: "Alice Example", tag: "TAG-API" })]);
     const seen = await until("bob to see alice's task", () => bob.view().teammates.find((t) => t.key === alice.me)?.tasks[0]);
     assert.equal(seen.title, "Retry with backoff");
     assert.deepEqual(seen.paths, ["src/retry.mjs", "test/retry.test.mjs"]);
@@ -132,7 +132,7 @@ test("removing a member rotates the key: the others read on, the removed one can
     assert.equal(wrappedToGhost, 0, "the new key is never wrapped to it");
 
     // Alice's next update: carol reads it; bob's old keys cannot.
-    alice.publish([shareTask(secretSession({ id: "after", name: "After the rotation" }), { owner: "Alice", tag: "T" })]);
+    alice.publish([shareTask(secretSession({ id: "after", name: "After the rotation", named: true }), { owner: "Alice", tag: "T" })]);
     await until("carol to see the update", () => carol.view().teammates.find((t) => t.key === alice.me)?.tasks.some((x) => x.title === "After the rotation"));
     const latest = relay.sync.db.prepare("SELECT sender, blob FROM messages WHERE sender = ? AND recipient IS NULL ORDER BY seq DESC LIMIT 1").get(alice.me);
     assert.throws(() => open(bobsOldKeys, latest.blob, { team: teamId, from: alice.me }), /does not hold/);

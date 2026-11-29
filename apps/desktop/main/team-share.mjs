@@ -3,7 +3,9 @@
  *
  * Sharing is per repo and off until you turn it on. For a task in a
  * shared repo, exactly these fields leave this computer (sealed, see
- * team-crypto.mjs): its title, agent, status, your name, the paths it
+ * team-crypto.mjs): its title (only a name the person typed; a name
+ * made from the prompt or an issue stays home, and the title is then
+ * "Untitled task"), agent, status, your name, the paths it
  * touched, the test gate's result, its branch, the repo's folder name, a
  * tag that lets teammates' apps match the same repo, and when its status
  * began. Never its prompts, replies, plan, transcript, diff, commands,
@@ -74,6 +76,9 @@ function sinceOf(s) {
   return s.startedAt ?? null;
 }
 
+/** What teammates see as the title of a task nobody named. */
+export const UNTITLED = "Untitled task";
+
 /** One task as a teammate sees it: a new object of the shared fields only. */
 export function shareTask(s, { owner, tag }) {
   const v = s.verified;
@@ -83,7 +88,8 @@ export function shareTask(s, { owner, tag }) {
   const paths = Array.isArray(s.changes?.paths) ? s.changes.paths.filter((p) => typeof p === "string").slice(0, 200).map((p) => clip(p, 300)) : [];
   return {
     id: clip(s.id, 64),
-    title: clip(s.name, 120),
+    // A name made from the prompt (or an issue) is the start of private text.
+    title: s.named === true && clip(s.name, 120) ? clip(s.name, 120) : UNTITLED,
     agent: clip(s.agentLabel ?? s.agent, 40),
     status: STATUS[s.status] ?? "idle",
     owner: clip(owner, 60),

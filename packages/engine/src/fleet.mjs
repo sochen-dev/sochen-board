@@ -238,6 +238,7 @@ export class AgentSession extends EventEmitter {
   constructor({
     id,
     name,
+    named = false,
     agent,
     cwd,
     relay = null,
@@ -260,6 +261,8 @@ export class AgentSession extends EventEmitter {
     super();
     this.id = id;
     this.name = name;
+    // The person typed this name (New task). Only such a name is shared with a team.
+    this.named = Boolean(named);
     // A workflow step's place in its run: { runId, workflow, step, index, total, repo }.
     this.step = step;
     this.agent = agent;
@@ -740,6 +743,7 @@ export class AgentSession extends EventEmitter {
     return {
       id: this.id,
       name: this.name,
+      named: this.named,
       agent: this.agent,
       agentLabel: this.label,
       driver: this.driverKind,
@@ -839,7 +843,7 @@ export class Fleet extends EventEmitter {
   /** Spawn a session; returns at once — the agent boots in the background.
       A `prompt` is sent as soon as it is up; `queue` lines up the ones after.
       `by` says who starts it: "person" for New task, else the automation. */
-  launch({ agent = "claude", cwd = process.cwd(), name, prompt, queue = [], fleetUrl, id: givenId, worktree = null, handoff = null, step = null, by = null, ...options } = {}) {
+  launch({ agent = "claude", cwd = process.cwd(), name, named = false, prompt, queue = [], fleetUrl, id: givenId, worktree = null, handoff = null, step = null, by = null, ...options } = {}) {
     const refusal = this.refusal({ agent, by, queue, handoff });
     if (refusal) throw new AgentUseError(refusal, { agent, by });
     const opts = { ...this.defaults, ...options };
@@ -859,6 +863,7 @@ export class Fleet extends EventEmitter {
     const s = new AgentSession({
       id,
       name: name?.trim() || nameFromPrompt(prompt) || `${basename(worktree?.repo ?? cwd) || "agent"}-${++this.counter}`,
+      named: Boolean(named && name?.trim()),
       agent,
       cwd,
       relay,

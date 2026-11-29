@@ -49,7 +49,7 @@ export function TeamSharing({ state, go }: { state: AppState; go: Navigate }) {
             <pre className="terminal" style={{ maxHeight: 220, overflow: "auto", minHeight: 0 }}>{JSON.stringify(preview, null, 2)}</pre>
           </details>
         )}
-        <span className="hint">Never shared: prompts, replies, transcripts, diffs, commands, test output or folder paths. A diff or a prompt goes to one teammate only when you send it for a review or a run.</span>
+        <span className="hint">A task's title is shared only if you named it in New task; otherwise teammates see "Untitled task", since a name made from the prompt or an issue is the start of private text. Never shared: prompts, replies, transcripts, diffs, commands, test output or folder paths. A diff or a prompt goes to one teammate only when you send it for a review or a run.</span>
       </div>
       {error && <span className="error">{error}</span>}
     </div>

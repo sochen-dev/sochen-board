@@ -1047,10 +1047,10 @@ function applySettings() {
 
 const PERMISSIONS = new Set(["read-only", "ask", "edits"]);
 
-/** A task's name from a longer line: one line, at most 60 characters. */
+/** A task's name from a longer line: one line, at most 120 characters. */
 const clipName = (text) => {
   const line = String(text ?? "").split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
-  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 };
 
 /** Where a task or run came from, as the page sends it: plain short text only. */
@@ -1063,7 +1063,7 @@ function sourceOf(source) {
 
 function registerIpc() {
   ipcMain.handle("state:get", (event) => (String(event.senderFrame?.url ?? "").startsWith(pageOrigin()) ? snapshot() : null));
-  handle("task:start", async ({ agent, cwd, prompt, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
+  handle("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
     if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
     let text = String(prompt ?? "").trim();
     if (!text) throw new Error("say what the agent should do");
@@ -1075,8 +1075,11 @@ function registerIpc() {
     const started = await fleet.launchTask({
       agent,
       cwd,
-      // A task from an issue is named for it here; its prompt opens with the note about the issue's text.
-      name: sourceOf(source)?.title ? clipName(sourceOf(source).title) : undefined,
+      // A name the person typed is the one teammates may see. A task from an
+      // issue is otherwise named for it here (its prompt opens with the note
+      // about the issue's text), but that name stays on this computer.
+      name: clipName(name) || (sourceOf(source)?.title ? clipName(sourceOf(source).title) : undefined),
+      named: Boolean(clipName(name)),
       prompt: text,
       queue,
       worktree,

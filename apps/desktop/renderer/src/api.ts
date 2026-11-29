@@ -31,6 +31,8 @@ export interface PlanItem {
 export interface Session {
   id: string;
   name: string;
+  /** The person typed the name; only then is it shared with a team. */
+  named?: boolean;
   agent: string;
   agentLabel: string;
   cwd: string;
@@ -705,7 +707,7 @@ export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>
 
 export interface Bridge {
   state(): Promise<AppState>;
-  start(spec: { agent: string; cwd: string; prompt: string; queue?: string[]; worktree?: boolean; branch?: string | null; model?: string | null; permission?: Permission; attachments?: string[]; source?: SourceRef | null }): Result<{ session: Session }>;
+  start(spec: { agent: string; cwd: string; prompt: string; name?: string | null; queue?: string[]; worktree?: boolean; branch?: string | null; model?: string | null; permission?: Permission; attachments?: string[]; source?: SourceRef | null }): Result<{ session: Session }>;
   answer(id: string, optionId: string, text?: string): Result;
   prompt(id: string, text: string): Result<{ sent?: boolean; queued?: boolean }>;
   comment(id: string, comment: { path: string; line: number | null; text: string; code?: string }): Result<{ sent?: boolean; queued?: boolean }>;

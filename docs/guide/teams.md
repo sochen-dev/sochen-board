@@ -87,7 +87,8 @@ Check it: `curl https://relay.example.org/v1/health` answers `{"ok":true}`.
    turn on each repo to share. Every repo is off until you do, and
    the preview shows exactly what goes out.
 
-Shared, per task: title, agent, status, your name, the files it touched,
+Shared, per task: its title (only a name you typed in New task, else
+"Untitled task"), agent, status, your name, the files it touched,
 the test gate's result, its branch and repo. Never prompts, replies,
 transcripts or code, unless you send one diff for a review or one prompt
 for a teammate to run, and nothing a teammate asks runs until its person

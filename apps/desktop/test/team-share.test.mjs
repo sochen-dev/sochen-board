@@ -5,13 +5,14 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SHARED_FIELDS, cleanShared, fitTasks, isShared, normalizeRemote, repoTag, shareList, shareTask } from "../main/team-share.mjs";
+import { SHARED_FIELDS, UNTITLED, cleanShared, fitTasks, isShared, normalizeRemote, repoTag, shareList, shareTask } from "../main/team-share.mjs";
+import { AgentSession, nameFromPrompt } from "@sochen/engine/fleet.mjs";
 import { overlaps } from "../main/conflicts.mjs";
 
 import { SECRET, secretSession } from "./team-fixtures.mjs";
 
 test("a shared task carries exactly the shared fields, and nothing private", () => {
-  const shared = shareTask(secretSession(), { owner: "Alice", tag: "TAG" });
+  const shared = shareTask(secretSession({ named: true }), { owner: "Alice", tag: "TAG" });
   assert.deepEqual(Object.keys(shared).sort(), [...SHARED_FIELDS].sort());
   assert.ok(!JSON.stringify(shared).includes(SECRET), JSON.stringify(shared));
   assert.deepEqual(shared, {
@@ -27,6 +28,23 @@ test("a shared task carries exactly the shared fields, and nothing private", () 
     repoTag: "TAG",
     since: "2026-11-27T09:30:00.000Z",
   });
+});
+
+test("a name made from the prompt is never shared: the title is \"Untitled task\" unless the person named it", () => {
+  // The fleet names an unnamed task from its prompt's first sentence; that is private text.
+  const prompt = `Fix the ${SECRET} login bug. Then tidy up.`;
+  const session = new AgentSession({ id: "t-1", name: nameFromPrompt(prompt), agent: "claude", cwd: "/work/api", record: false });
+  const snap = session.snapshot();
+  assert.match(snap.name, new RegExp(SECRET), "the local name does come from the prompt");
+  assert.equal(snap.named, false);
+  const shared = shareTask({ ...secretSession(), ...snap }, { owner: "Alice", tag: "T" });
+  assert.equal(shared.title, UNTITLED);
+  assert.ok(!JSON.stringify(shared).includes(SECRET), JSON.stringify(shared));
+  // A task from an issue is named for the issue on this computer, and that stays home too.
+  assert.equal(shareTask(secretSession({ name: `Issue: ${SECRET}` }), { owner: "A", tag: "T" }).title, UNTITLED);
+  // A name the person typed is shared.
+  const typed = new AgentSession({ id: "t-2", name: "Retry with backoff", named: true, agent: "claude", cwd: "/work/api", record: false }).snapshot();
+  assert.equal(shareTask({ ...secretSession(), ...typed }, { owner: "Alice", tag: "T" }).title, "Retry with backoff");
 });
 
 test("sharing is per repo and off by default", () => {
@@ -52,7 +70,7 @@ test("a big tasks message is trimmed by paths, never by fields", () => {
   const fit = fitTasks(many, 100_000);
   assert.ok(JSON.stringify(fit).length <= 100_000);
   assert.equal(fit.length, 50);
-  assert.ok(fit.every((t) => t.title === "Retry with backoff"));
+  assert.ok(fit.every((t) => t.title === UNTITLED));
 });
 
 test("the same remote gives the same tag, per team", () => {

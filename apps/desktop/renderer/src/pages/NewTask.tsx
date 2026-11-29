@@ -18,6 +18,7 @@ export function NewTask({ state, go, prefill, agent: preferred, from: openFrom =
   const ready = state.agents.filter((a) => a.available);
   const [mode, setMode] = useState<"task" | "workflow">("task");
   const [prompt, setPrompt] = useState("");
+  const [name, setName] = useState("");
   const [repo, setRepo] = useState(prefill ?? repos[0]?.path ?? "");
   const [agent, setAgent] = useState(ready.find((a) => a.id === preferred)?.id ?? ready.find((a) => a.id === state.settings.defaultAgent)?.id ?? ready[0]?.id ?? "claude");
   const [model, setModel] = useState("");
@@ -82,7 +83,7 @@ export function NewTask({ state, go, prefill, agent: preferred, from: openFrom =
       return;
     }
     const r = await run(
-      api().start({ agent, cwd: repo, prompt, queue: onlyYou ? [] : then, worktree: worktree && isRepo, branch: worktree && branch.trim() ? branch.trim() : null, model: model.trim() || null, permission, attachments: files, source: from?.source ?? null }),
+      api().start({ agent, cwd: repo, prompt, name: name.trim() || null, queue: onlyYou ? [] : then, worktree: worktree && isRepo, branch: worktree && branch.trim() ? branch.trim() : null, model: model.trim() || null, permission, attachments: files, source: from?.source ?? null }),
     );
     if (!isError(r)) go({ route: "task", taskId: r.session.id });
   };
@@ -176,6 +177,11 @@ export function NewTask({ state, go, prefill, agent: preferred, from: openFrom =
 
         {mode === "task" ? (
           <>
+            <label className="label">
+              <span>Name (optional)</span>
+              <input className="field" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder={from?.source?.title ?? "Named from the prompt if empty"} aria-describedby="name-hint" />
+              <span id="name-hint" className="hint">If the repo is shared with your team, they see this name; without one they see "Untitled task".</span>
+            </label>
             <label className="label">
               <span>What should it do?</span>
               <div className="card" style={{ display: "flex", flexDirection: "column" }}>

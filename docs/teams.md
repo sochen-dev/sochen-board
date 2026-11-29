@@ -32,7 +32,7 @@ For each task in a repo you chose to share, teammates see:
 
 | Field | Example |
 | --- | --- |
-| title | Retry with backoff |
+| title | the name you typed in New task, such as Retry with backoff; "Untitled task" if you named it nothing |
 | agent | Claude Code |
 | status | working, waiting, done… |
 | owner | your name in the team |
@@ -43,7 +43,11 @@ For each task in a repo you chose to share, teammates see:
 | since | when the status began |
 
 Never: prompts, replies, plans, transcripts, diffs, commands, test output,
-folder paths, or anything else about the session. The list is built field
+folder paths, or anything else about the session. A task you did not name
+is named on this computer from its prompt's first sentence (or its issue's
+title), and that name is private text too: teammates see "Untitled task"
+instead (`test/team-share.test.mjs` derives a name from a marked prompt
+and checks it stays home). A review request carries the task the same way. The list is built field
 by field in `apps/desktop/main/team-share.mjs`, so a new session field stays
 home unless someone adds it there on purpose; `test/team-share.test.mjs`
 plants a marker in every private field and checks none of them comes out.

@@ -8,6 +8,10 @@
    - *Edits in its worktree* (Claude Code) or *Edits in its sandbox*
      (Codex): file edits go ahead; anything else still asks.
    - *Read-only*: it reads and answers, and edits nothing.
+
+   **Name** is optional. Without one, the task is named from your
+   prompt's first sentence on this computer; if you share the repo with a
+   team, they see only a name you typed, else "Untitled task".
 3. Optionally add steps under **Then…**. Each is sent only after the
    repo's tests pass (see below).
 4. Start it with `Ctrl Enter`.

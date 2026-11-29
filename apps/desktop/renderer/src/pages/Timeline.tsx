@@ -366,6 +366,15 @@ function QuietToday({ state, go, empty }: { state: AppState; go: Navigate; empty
   );
 }
 
+/** What the timeline is built from, as one string: it is asked for again only when this changes. */
+function timelineStamp(state: AppState) {
+  const rows = state.sessions.map((s) => [
+    s.id, s.name, s.status, s.turns, s.turnStartedAt, s.blockedSince, s.attention.tier, s.attention.reason, s.queue.length,
+    Boolean(s.held), s.verified?.verdict ?? null, s.evidence?.testsFailed ?? 0, s.plan?.length ?? -1, s.plan?.filter((p) => p.status === "completed").length ?? -1,
+  ]);
+  return JSON.stringify([rows, state.team?.teammates ?? null, state.conflicts, state.sinceLeft]);
+}
+
 export function TimelinePage({ state, go }: { state: AppState; go: Navigate }) {
   const [tl, setTl] = useState<Timeline | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -373,6 +382,9 @@ export function TimelinePage({ state, go }: { state: AppState; go: Navigate }) {
   const zoom = state.settings.zoom ?? "today";
   const pending = useRef(0);
 
+  // Only what the lanes are drawn from: a state that changed elsewhere (a reply's
+  // text, a setting) asks for nothing.
+  const stamp = useMemo(() => timelineStamp(state), [state.sessions, state.team?.teammates, state.conflicts, state.sinceLeft]);
   useEffect(() => {
     const ticket = ++pending.current;
     const t = window.setTimeout(async () => {
@@ -380,7 +392,7 @@ export function TimelinePage({ state, go }: { state: AppState; go: Navigate }) {
       if (!isError(r) && ticket === pending.current) setTl(r.timeline);
     }, 60);
     return () => window.clearTimeout(t);
-  }, [state, zoom, now]);
+  }, [stamp, zoom, now]);
 
   const selected = useMemo(
     () => state.sessions.find((s) => s.id === picked) ?? state.sessions.find((s) => s.attention.tier === 2) ?? state.sessions[0] ?? null,

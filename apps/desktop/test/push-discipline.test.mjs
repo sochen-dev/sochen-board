@@ -1,0 +1,41 @@
+/**
+ * A read never sends the windows their state. A page that asks for the
+ * timeline (or anything else) each time it is sent state would otherwise
+ * keep the app busy forever: send, ask, send again. index.mjs registers
+ * reads with handle() and changes with mutation(); this checks the split
+ * from the source, since index.mjs needs Electron to load.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const source = readFileSync(new URL("../main/index.mjs", import.meta.url), "utf8");
+
+/** The body of `function name(` up to the next function at the top level. */
+function body(name) {
+  const start = source.indexOf(`function ${name}(`);
+  assert.ok(start >= 0, `no function ${name}`);
+  const end = source.indexOf("\n}\n", start);
+  return source.slice(start, end);
+}
+
+// Channels that only read: none of them may change what a window shows.
+const READS = new Set([
+  "task:openFolder", "task:openIn", "task:openPreview", "task:thread", "task:diff", "confirm:begin", "passkey:addBegin",
+  "timeline", "switcher", "switcher:leftOff", "ui:enter", "ui:set", "ui:last", "workflows:list", "integrations:list",
+  "integrations:sendTest", "integrations:browse", "integrations:item", "run:checkpoints", "repo:inspect", "files:pick",
+  "team:savePatch", "team:copyResult", "agents:describe", "agents:openDocs", "copy", "hooks:plan",
+]);
+
+test("handle() itself never pushes state; mutation() does, after the change", () => {
+  assert.doesNotMatch(body("handle"), /pushState\(/);
+  assert.match(body("mutation"), /await fn\(\.\.\.args\);\s*pushState\(\);/);
+});
+
+test("every channel registered with handle() is a read, and every read is registered with handle()", () => {
+  const handled = [...source.matchAll(/\bhandle\("([^"]+)"/g)].map((m) => m[1]);
+  const mutations = [...source.matchAll(/\bmutation\("([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(handled.length > 10 && mutations.length > 10);
+  for (const channel of handled) assert.ok(READS.has(channel), `${channel} is registered as a read; if it changes state, use mutation()`);
+  for (const channel of mutations) assert.ok(!READS.has(channel), `${channel} is a read but pushes state`);
+});

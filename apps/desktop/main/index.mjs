@@ -49,6 +49,7 @@ import { startHookServer } from "./hook-server.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
 import { createContextHelp } from "./context-help.mjs";
 import { createEffects } from "./effects.mjs";
+import { throttle } from "./throttle.mjs";
 import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations } from "./integrations.mjs";
 import { leftOff } from "./left-off.mjs";
@@ -362,16 +363,30 @@ function snapshot() {
 }
 
 let effects = null; // Slack, the tray and the team list, on their own signal (effects.mjs)
-let pushTimer = null;
+
+/** A window that can be seen now: hidden and minimized ones are sent nothing until they show. */
+const onScreen = (win) => Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+
+/** Send the state to the windows on screen. */
+function sendState() {
+  const targets = [panel, full, pill].filter(onScreen);
+  if (!targets.length) return;
+  const state = snapshot();
+  for (const win of targets) win.webContents.send("state", state);
+}
+
+/** Bring one window up to date at once, as it shows. */
+function syncWindow(win) {
+  if (win && !win.isDestroyed()) win.webContents.send("state", snapshot());
+}
+
+// At most ten sends a second while the work streams, the first at once and the last never lost.
+const pusher = throttle(sendState, { wait: 100 });
+
+/** Something the windows show changed. Called by each change, never by a read. */
 function pushState() {
   effects?.changed();
-  clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => {
-    const state = snapshot();
-    for (const win of [panel, full, pill]) {
-      if (win && !win.isDestroyed()) win.webContents.send("state", state);
-    }
-  }, 40);
+  pusher.call();
 }
 
 function startEffects() {
@@ -578,9 +593,10 @@ function showPanel({ fromPill = false } = {}) {
   if (!panel || panel.isDestroyed()) createPanel();
   if (fromPill && pill && !pill.isDestroyed() && pill.isVisible()) placeAbovePill();
   else placePanel();
+  // A hidden popup is sent nothing: bring it up to date before it shows.
+  syncWindow(panel);
   panel.show();
   panel.focus();
-  pushState();
 }
 
 // ── The pill ─────────────────────────────────────────────────────────
@@ -629,6 +645,7 @@ function createPill() {
     }, 400);
   });
   pill.once("ready-to-show", () => pill.showInactive());
+  pill.on("show", () => syncWindow(pill));
   loadView(pill, "pill");
 }
 
@@ -668,6 +685,8 @@ function showFull(go = null) {
       if (!full.isDestroyed()) full.webContents.send("window", { maximized: full.isMaximized(), focused: full.isFocused() });
     };
     for (const event of ["maximize", "unmaximize", "focus", "blur"]) full.on(event, sendWindow);
+    // Hidden or minimized, it is sent nothing: catch up as it comes back.
+    for (const event of ["show", "restore"]) full.on(event, () => syncWindow(full));
     full.on("blur", markAway);
     full.on("focus", () => {
       noteReturn();
@@ -1060,18 +1079,30 @@ async function inspectRepo(path) {
 
 // ── IPC ──────────────────────────────────────────────────────────────
 
-/** Each handler answers { ok, ...result } or { error } so the page can say why. */
+/**
+ * Each handler answers { ok, ...result } or { error } so the page can say why.
+ * A read pushes nothing: a page that asks for the timeline on each state it
+ * is sent would otherwise keep the app busy forever.
+ */
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     // Only the app's own pages may call in.
     if (!onOrigin(event.senderFrame?.url, pageOrigin())) return { error: "refused" };
     try {
       const result = await fn(...args);
-      pushState();
       return { ok: true, ...(result ?? {}) };
     } catch (err) {
       return { error: String(err?.message ?? err) };
     }
+  });
+}
+
+/** A handler that changes what the windows show: they are sent the state after it succeeds. */
+function mutation(channel, fn) {
+  handle(channel, async (...args) => {
+    const result = await fn(...args);
+    pushState();
+    return result;
   });
 }
 
@@ -1108,8 +1139,8 @@ function sourceOf(source) {
 }
 
 function registerIpc() {
-  ipcMain.handle("state:get", (event) => (onOrigin(event.senderFrame?.url, pageOrigin()) ? snapshot() : null));
-  handle("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
+  ipcMain.mutation("state:get", (event) => (onOrigin(event.senderFrame?.url, pageOrigin()) ? snapshot() : null));
+  mutation("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
     if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
     let text = String(prompt ?? "").trim();
     if (!text) throw new Error("say what the agent should do");
@@ -1138,33 +1169,33 @@ function registerIpc() {
     journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: text, ...(sourceOf(source) ? { source: sourceOf(source) } : {}) });
     return { session: started };
   });
-  handle("task:answer", (id, optionId, text) => {
+  mutation("task:answer", (id, optionId, text) => {
     session(id).answerPermission(optionId, text);
     journal.add({ type: "answered", from: "app", id });
   });
-  handle("digest:dismiss", () => {
+  mutation("digest:dismiss", () => {
     away = null;
   });
-  handle("digest:clear", () => gate.clear());
-  handle("task:prompt", (id, text) => promptOrQueue(id, text));
-  handle("task:comment", (id, { path, line, text, code = "" } = {}) => {
+  mutation("digest:clear", () => gate.clear());
+  mutation("task:prompt", (id, text) => promptOrQueue(id, text));
+  mutation("task:comment", (id, { path, line, text, code = "" } = {}) => {
     const words = String(text ?? "").trim();
     if (!words) throw new Error("write the comment first");
     const where = `${path}${line ? `:${line}` : ""}`;
     const quoted = code ? `\n\n\`\`\`\n${String(code).slice(0, 2000)}\n\`\`\`` : "";
     return promptOrQueue(id, `A comment on ${where}:${quoted}\n\n${words}`, { comment: { path, line, text: words } });
   });
-  handle("task:enqueue", (id, text) => session(id).enqueue(text));
-  handle("task:dequeue", (id, index) => session(id).dequeue(index));
-  handle("task:editQueued", (id, index, text) => ownTask(id).editQueued(index, text));
-  handle("task:moveQueued", (id, from, to) => ownTask(id).moveQueued(from, to));
-  handle("task:sendNext", (id) => session(id).sendNext());
-  handle("task:cancel", (id) => session(id).cancel());
-  handle("task:close", (id) => {
+  mutation("task:enqueue", (id, text) => session(id).enqueue(text));
+  mutation("task:dequeue", (id, index) => session(id).dequeue(index));
+  mutation("task:editQueued", (id, index, text) => ownTask(id).editQueued(index, text));
+  mutation("task:moveQueued", (id, from, to) => ownTask(id).moveQueued(from, to));
+  mutation("task:sendNext", (id) => session(id).sendNext());
+  mutation("task:cancel", (id) => session(id).cancel());
+  mutation("task:close", (id) => {
     closeTask(id);
     journal.add({ type: "closed", id });
   });
-  handle("task:seen", (id, turns) => {
+  mutation("task:seen", (id, turns) => {
     const key = `${id}:${turns}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -1176,16 +1207,16 @@ function registerIpc() {
     if (editor === "folder") return void (await shell.openPath(cwd));
     await openInEditor(editor, cwd);
   });
-  handle("task:run", (id) => ownTask(id).startRun());
-  handle("task:stopRun", (id) => ownTask(id).stopRun());
+  mutation("task:run", (id) => ownTask(id).startRun());
+  mutation("task:stopRun", (id) => ownTask(id).stopRun());
   // Only the task's own local server opens, and only over http to this machine.
   handle("task:openPreview", (id) => {
     const url = ownTask(id).devRun?.url;
     if (!url || !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(url)) throw new Error("this task's server is not running");
     return shell.openExternal(url);
   });
-  handle("task:merge", (id, proof) => merge(id, proof));
-  handle("task:discard", async (id) => {
+  mutation("task:merge", (id, proof) => merge(id, proof));
+  mutation("task:discard", async (id) => {
     await ownTask(id).discard();
     fleet.close(id);
     journal.add({ type: "discarded", id });
@@ -1198,12 +1229,12 @@ function registerIpc() {
   });
   // Adding another passkey (Settings): an assertion from a registered key first.
   handle("passkey:addBegin", () => ({ ...passkeys.beginAdd(), expected: "", describe: "Add a passkey or security key on this computer." }));
-  handle("passkey:add", async (proof) => {
+  mutation("passkey:add", async (proof) => {
     const result = await passkeys.add(proof);
     if (result.next) return { next: { ...result.next, expected: "", describe: "Now use the new passkey or security key to add it." } };
     return result;
   });
-  handle("needs:act", (key, actionId, payload) => act(key, actionId, payload ?? {}));
+  mutation("needs:act", (key, actionId, payload) => act(key, actionId, payload ?? {}));
   handle("timeline", (zoom) => ({ timeline: timelineFor(["1h", "today", "since"].includes(zoom) ? zoom : "today") }));
   handle("switcher", (request) => switcher(request ?? {}));
   handle("switcher:leftOff", (id) => ({ card: leftOffFor(id) }));
@@ -1222,7 +1253,7 @@ function registerIpc() {
       errors: errors.map(formatError),
     };
   });
-  handle("run:start", ({ repo, workflow, inputs = {}, source = null } = {}) => {
+  mutation("run:start", ({ repo, workflow, inputs = {}, source = null } = {}) => {
     if (!orchestrator) throw new Error("workflows need the local store, which could not open");
     return { runId: orchestrator.startRun({ repo, workflow, inputs, source: sourceOf(source) }) };
   });
@@ -1232,23 +1263,23 @@ function registerIpc() {
     return integrations;
   };
   handle("integrations:list", () => ({ integrations: needIntegrations().list(), keyring: needIntegrations().keyring(), fields: needIntegrations().fields }));
-  handle("integrations:connect", async (id, { token, values } = {}) => ({ integration: await needIntegrations().connect(String(id), { token, values }) }));
-  handle("integrations:test", async (id) => ({ integration: await needIntegrations().test(String(id)) }));
-  handle("integrations:disconnect", async (id) => ({ integration: await needIntegrations().disconnect(String(id)) }));
-  handle("integrations:configure", async (id, patch) => ({ integration: await needIntegrations().configure(String(id), patch ?? {}) }));
+  mutation("integrations:connect", async (id, { token, values } = {}) => ({ integration: await needIntegrations().connect(String(id), { token, values }) }));
+  mutation("integrations:test", async (id) => ({ integration: await needIntegrations().test(String(id)) }));
+  mutation("integrations:disconnect", async (id) => ({ integration: await needIntegrations().disconnect(String(id)) }));
+  mutation("integrations:configure", async (id, patch) => ({ integration: await needIntegrations().configure(String(id), patch ?? {}) }));
   handle("integrations:sendTest", (id) => needIntegrations().sendTest(String(id)));
   handle("integrations:browse", async (id, source, params) => ({ items: await needIntegrations().browse(String(id), String(source), params ?? {}) }));
   handle("integrations:item", (id, source, ref) => needIntegrations().item(String(id), String(source), String(ref)));
-  handle("run:answer", (runId, step, approve, text, proof) => answerRun(runId, step, approve, text, proof));
-  handle("run:cancel", (runId) => orchestrator?.cancel(runId));
-  handle("run:retry", (runId) => orchestrator?.retry(runId));
+  mutation("run:answer", (runId, step, approve, text, proof) => answerRun(runId, step, approve, text, proof));
+  mutation("run:cancel", (runId) => orchestrator?.cancel(runId));
+  mutation("run:retry", (runId) => orchestrator?.retry(runId));
   handle("run:checkpoints", (runId) => ({ checkpoints: orchestrator?.checkpoints(runId) ?? [] }));
-  handle("run:rollback", async (runId, step, seq) => {
+  mutation("run:rollback", async (runId, step, seq) => {
     if (!orchestrator) throw new Error("workflows need the local store, which could not open");
     const { restored } = await orchestrator.rollback(runId, step, { seq: Number.isInteger(seq) ? seq : null });
     return { restored };
   });
-  handle("repo:pick", async () => {
+  mutation("repo:pick", async () => {
     const pick = await dialog.showOpenDialog(full?.isVisible() ? full : panel, { title: "Add a repo", properties: ["openDirectory"] });
     if (pick.canceled || !pick.filePaths[0]) return { picked: null };
     // Tasks get their own git worktrees, so only a git repo is added; a folder inside one adds the repo.
@@ -1264,20 +1295,20 @@ function registerIpc() {
     if (!factoryHost) throw new Error("factories need the local store, which could not open");
     return factoryHost;
   };
-  handle("factory:pause", (id) => needFactories().factories.pause(Number(id)));
-  handle("factory:resume", (id) => needFactories().factories.resume(Number(id)));
-  handle("factory:add", (id, work = {}) => needFactories().factories.add(Number(id), { title: String(work.title ?? ""), task: String(work.task ?? "") }));
-  handle("factory:dismiss", (itemId) => needFactories().factories.dismiss(Number(itemId)));
-  handle("factory:requeue", (itemId) => needFactories().factories.requeue(Number(itemId)));
-  handle("factory:check", () => needFactories().check());
-  handle("factory:reload", () => needFactories().reload());
-  handle("factory:create", (repo, spec) => needFactories().create(String(repo ?? ""), spec ?? {}));
+  mutation("factory:pause", (id) => needFactories().factories.pause(Number(id)));
+  mutation("factory:resume", (id) => needFactories().factories.resume(Number(id)));
+  mutation("factory:add", (id, work = {}) => needFactories().factories.add(Number(id), { title: String(work.title ?? ""), task: String(work.task ?? "") }));
+  mutation("factory:dismiss", (itemId) => needFactories().factories.dismiss(Number(itemId)));
+  mutation("factory:requeue", (itemId) => needFactories().factories.requeue(Number(itemId)));
+  mutation("factory:check", () => needFactories().check());
+  mutation("factory:reload", () => needFactories().reload());
+  mutation("factory:create", (repo, spec) => needFactories().create(String(repo ?? ""), spec ?? {}));
   handle("repo:inspect", (path) => inspectRepo(path));
   handle("files:pick", async () => {
     const pick = await dialog.showOpenDialog(full ?? panel, { properties: ["openFile", "multiSelections"] });
     return { files: pick.canceled ? [] : pick.filePaths };
   });
-  handle("settings:set", async (input = {}) => {
+  mutation("settings:set", async (input = {}) => {
     // Hooks are switched only through hooks:enable / hooks:disable, after the person has seen the plan.
     // Integrations change only through their own calls, which guard their tokens.
     // Updates change only through updates:choose.
@@ -1298,34 +1329,34 @@ function registerIpc() {
     if (!team?.data.team) throw new Error("you are not in a team");
     return team;
   };
-  handle("team:create", async ({ server, teamName, name } = {}) => {
+  mutation("team:create", async ({ server, teamName, name } = {}) => {
     await team.create({ server, teamName, name });
   });
-  handle("team:join", async ({ code, name } = {}) => {
+  mutation("team:join", async ({ code, name } = {}) => {
     await team.join({ code, name });
   });
-  handle("team:name", (name) => team.setName(name));
+  mutation("team:name", (name) => team.setName(name));
   // ── Updates ──
-  handle("updates:choose", (on) => updates.choose(on === true).then(() => ({})));
-  handle("updates:check", () => updates.checkNow());
-  handle("updates:restart", () => updates.restart());
+  mutation("updates:choose", (on) => updates.choose(on === true).then(() => ({})));
+  mutation("updates:check", () => updates.checkNow());
+  mutation("updates:restart", () => updates.restart());
   // Linux without a keyring: the person may choose a fixed key, after being told what that means.
-  handle("team:usePlainVault", async () => {
+  mutation("team:usePlainVault", async () => {
     if (process.platform !== "linux") throw new Error("only Linux needs this");
     await settings.set({ teamPlainVault: true });
     safeStorage.setUsePlainTextEncryption?.(true);
   });
-  handle("team:invite", () => inTeam().invite());
-  handle("team:revokeInvite", (id) => inTeam().revokeInvite(String(id)));
-  handle("team:leave", () => inTeam().leave());
-  handle("team:remove", (key) => inTeam().remove(String(key)));
-  handle("team:dismiss", (id) => inTeam().dismiss(String(id)));
-  handle("team:clearNotice", () => {
+  mutation("team:invite", () => inTeam().invite());
+  mutation("team:revokeInvite", (id) => inTeam().revokeInvite(String(id)));
+  mutation("team:leave", () => inTeam().leave());
+  mutation("team:remove", (key) => inTeam().remove(String(key)));
+  mutation("team:dismiss", (id) => inTeam().dismiss(String(id)));
+  mutation("team:clearNotice", () => {
     team.data.notice = null;
     team.persist();
   });
   // Sharing is per repo; a repo is shared only after the person turns it on here.
-  handle("team:share", async (repo, on) => {
+  mutation("team:share", async (repo, on) => {
     const list = (settings.get().teamSharedRepos ?? []).filter((p) => p.toLowerCase() !== String(repo).toLowerCase());
     if (on) {
       if (!settings.get().repos.some((r) => r.path === repo)) throw new Error("add the repo first");
@@ -1334,7 +1365,7 @@ function registerIpc() {
     await settings.set({ teamSharedRepos: list });
   });
   // A review by a teammate: the task's diff is the one item sent, and only to them.
-  handle("team:requestReview", async (taskId, { to, note = "" } = {}) => {
+  mutation("team:requestReview", async (taskId, { to, note = "" } = {}) => {
     const s = ownTask(taskId);
     if (!s.worktree) throw new Error("a review needs a task with its own worktree");
     const patch = await worktreePatch(s.worktree);
@@ -1344,7 +1375,7 @@ function registerIpc() {
     await inTeam().requestReview({ to: String(to), task, patch, note });
   });
   // Borrow an agent: a prompt the person writes for one teammate, who decides whether to run it.
-  handle("team:requestRun", async ({ to, repo, prompt, title = "", note = "" } = {}) => {
+  mutation("team:requestRun", async ({ to, repo, prompt, title = "", note = "" } = {}) => {
     if (!repo || !settings.get().repos.some((r) => r.path === repo)) throw new Error("pick one of your repos");
     let tag = tagFor(repo);
     if (!tag) {
@@ -1368,7 +1399,7 @@ function registerIpc() {
     clipboard.writeText(r.result.patch || r.result.text || "");
   });
   // A second agent on this computer reviews a finished task, read-only, in the task's own worktree.
-  handle("task:review", async (taskId, agent) => {
+  mutation("task:review", async (taskId, agent) => {
     const s = ownTask(taskId);
     if (!s.worktree) throw new Error("a review needs a task with its own worktree");
     const refusal = reviewRefusal(catalog(), agent, s.agent);
@@ -1380,7 +1411,7 @@ function registerIpc() {
     journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: s.worktree.repo, prompt });
     return { taskId: started.id };
   });
-  handle("agents:refresh", () => {
+  mutation("agents:refresh", () => {
     agents = catalog();
     editors = installedEditors();
   });
@@ -1394,12 +1425,12 @@ function registerIpc() {
   });
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
   handle("hooks:plan", () => ({ plan: claudeHooks.plan(claudeHooks.hookLaunch()) }));
-  handle("hooks:enable", async () => {
+  mutation("hooks:enable", async () => {
     await claudeHooks.install(await hookLaunchNow());
     await settings.set({ terminalSessions: true });
     await syncHookServer();
   });
-  handle("hooks:disable", async () => {
+  mutation("hooks:disable", async () => {
     await claudeHooks.uninstall();
     await settings.set({ terminalSessions: false });
     await syncHookServer();

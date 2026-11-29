@@ -44,7 +44,10 @@ services, exactly as they do in your terminal, on your own login.
 Sochen Board never reads, stores or forwards those logins, and removes
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and
 `CODEX_API_KEY` from their environment so a stray key cannot move you to
-pay-per-token billing.
+pay-per-token billing. `GEMINI_API_KEY` is passed only to Antigravity,
+only in API-key mode. To tell that mode apart, the app reads
+`~/.gemini/antigravity-cli/settings.json` (never writes it) and checks
+only whether `GEMINI_API_KEY` is set, never its value.
 
 ## What listens on your computer
 

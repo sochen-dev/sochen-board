@@ -3,7 +3,8 @@
 Short pages for using Sochen Board, in the order you will need them.
 
 1. [Install](install.md): Windows, AppImage, .deb, .rpm, updates, checking a download, uninstalling.
-2. [Sign in to your agents](agents.md): Claude Code, Codex and ACP agents, with their own login commands.
+2. [Sign in to your agents](agents.md): Claude Code, Codex, Antigravity and ACP agents, with their own login commands.
+   [Which agents can run on their own](agent-use.md): personal plan or API key, per agent.
 3. [Your first task](first-task.md)
 4. [Approvals and passkeys](approvals.md)
 5. [Workflows](workflows.md)

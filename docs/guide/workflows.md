@@ -42,6 +42,11 @@ you), `fanout` and `join` (parallel agents), `merge`, and `wait`. The full
 reference, with placeholders and notifications, is in
 [packages/orchestrator](../../packages/orchestrator/README.md).
 
+A step may name only an agent that may run on its own. One that runs only
+when you drive it (Antigravity on a personal Google plan, say) is listed
+as an error with the step, the agent and why; see
+[Which agents can run on their own](agent-use.md).
+
 ## Run one
 
 1. Open **Workflows** (`Ctrl 4`), or `Ctrl N` and choose **A workflow**.

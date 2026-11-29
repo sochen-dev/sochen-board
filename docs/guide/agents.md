@@ -7,8 +7,14 @@ CLI with its own instructions, sign in once in a terminal, then open
 its path, version and, where the CLI can say, whether it is signed in.
 
 API key variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-`OPENAI_API_KEY`, `CODEX_API_KEY`) are removed before an agent starts, so
-it uses your subscription and not pay-per-token billing.
+`OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`) are removed before
+Claude Code or Codex starts, so it uses your subscription and not
+pay-per-token billing. `GEMINI_API_KEY` reaches only Antigravity, and only
+in API-key mode.
+
+Some agents may only be used by you, not by workflows, queues or other
+agents. Each card says how it is billed and, for those, **Only when you
+drive it**. See [Which agents can run on their own](agent-use.md).
 
 ## Claude Code
 
@@ -46,17 +52,36 @@ are found on `PATH` by name; sign in with their own commands:
 
 | Agent | Command found | Sign in |
 |---|---|---|
-| Gemini CLI | `gemini` | run `gemini` and choose **Login with Google** |
-| OpenCode | `opencode` | `opencode auth login` |
-| Goose | `goose` | `goose configure` |
+| OpenCode | `opencode` | `opencode auth login`, with your own API keys |
+| Goose | `goose` | `goose configure`, with your own API keys |
 | Qwen Code | `qwen` | run `qwen`, then `/auth` |
 | Kimi CLI | `kimi` | run `kimi`, then `/login` |
 | GitHub Copilot CLI | `copilot` | run `copilot`, then `/login` |
+| Cursor CLI | `agent` | run `agent`, then `/login` |
+| Cline | `cline` | run `cline` and pick a provider |
+| Mistral Vibe | `vibe-acp` | run `vibe` and sign in, or set an API key |
 
 An ACP agent asks before every edit or command, and you answer in Sochen
 Board. If a CLI is installed somewhere unusual, set its launch command in
 an environment variable before starting the app, such as
 `SOCHEN_ACP_OPENCODE="/opt/opencode/bin/opencode acp"`.
+
+## Antigravity
+
+Install the Antigravity CLI from [antigravity.google](https://antigravity.google/docs/getting-started)
+(1.5.0 or later), then sign in once:
+
+```sh
+agy                 # opens Google sign-in in your browser
+agy acp --login     # the same, on a computer without a browser
+```
+
+Sochen Board starts Google's own ACP server, `agy acp`, and nothing else.
+On a personal Google plan it runs only when you drive it; with a Gemini
+API key or an enterprise account it may run in workflows too. See
+[Which agents can run on their own](agent-use.md#antigravity).
+
+## API-key adapters
 
 The **Claude Code (API key)** and **Codex (API key)** entries are the
 ACP adapters, fetched with `npx` the first time you pick them. They are

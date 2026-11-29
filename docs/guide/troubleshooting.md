@@ -97,3 +97,13 @@ never installed.
 
 Another app may own `Ctrl Shift Space`; the log says
 `shortcut … not available`. The popup is also on the tray icon.
+
+## The window flickers, goes blank or draws garbage
+
+Some graphics drivers, often on older laptops, do not get on with
+Chromium's use of the graphics card. In **Agents and settings**, turn off
+**Draw with the graphics card** and start Sochen Board again: it then
+draws in software. If the window will not open far enough to reach the
+setting, add `"hardwareAcceleration": false` to `settings.json` in the
+app's data folder (`%APPDATA%\Sochen Board` on Windows,
+`~/.config/Sochen Board` on Linux).

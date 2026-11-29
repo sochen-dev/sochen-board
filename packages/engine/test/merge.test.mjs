@@ -79,7 +79,7 @@ test("what a task is doing names files from its folder", () => {
   const b = new ClaudeStreamBuilder({ cwd });
   b.feed("c2a", { type: "user", message: { role: "user", content: [{ type: "text", text: "go" }] } });
   b.feed("a2c", { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Edit", input: { file_path: file, old_string: "a", new_string: "b" } }] } });
-  assert.equal(b.activity.text, "Edit src/q.ts");
+  assert.equal(b.activity.text, "editing src/q.ts");
 });
 
 test("Merge stops the task's running dev server first, so its worktree can go", async () => {

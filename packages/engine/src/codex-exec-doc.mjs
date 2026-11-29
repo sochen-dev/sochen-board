@@ -1,3 +1,5 @@
+import { doing } from "./activity.mjs";
+
 /**
  * From `codex exec --json` events to a document.
  *
@@ -91,7 +93,7 @@ export class CodexExecBuilder {
       if (typeof item.exit_code === "number") tool.exitCode = item.exit_code;
       tool.status = item.status ?? (done ? "completed" : "in_progress");
       tool.isError = done && (item.status === "failed" || (item.exit_code ?? 0) !== 0);
-      this.activity = done ? null : { kind: "tool", text: `running ${shortCommand(item.command)}` };
+      this.activity = done ? null : { kind: "tool", text: doing("execute", { command: item.command }) };
     } else if (item.type === "file_change" && done) {
       for (const change of item.changes ?? []) {
         this.tool(cell, `${item.id}:${change.path}`, at, {
@@ -100,7 +102,8 @@ export class CodexExecBuilder {
           status: "completed",
         });
       }
-      this.activity = { kind: "tool", text: `edited ${item.changes?.length ?? 0} file(s)` };
+      const changes = item.changes ?? [];
+      this.activity = { kind: "tool", text: doing("Edit", changes.length === 1 ? { file_path: changes[0]?.path } : { files: changes.length }) };
     } else if (item.type === "todo_list") {
       this.plan = (item.items ?? []).map((t) => ({ content: t.text, status: t.completed ? "completed" : "pending" }));
     } else if (item.type === "mcp_tool_call" || item.type === "web_search") {
@@ -110,13 +113,7 @@ export class CodexExecBuilder {
       });
       tool.status = item.status ?? (done ? "completed" : "in_progress");
       tool.isError = item.status === "failed";
+      this.activity = done ? null : { kind: "tool", text: doing(tool.name, tool.input) };
     }
   }
-}
-
-/** The command itself, without the shell Codex wraps it in. */
-function shortCommand(command) {
-  const text = String(command ?? "");
-  const inner = text.match(/-Command\s+'(.*)'$|-l?c\s+'(.*)'$/s);
-  return (inner?.[1] ?? inner?.[2] ?? text).slice(0, 60);
 }

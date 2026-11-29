@@ -27,29 +27,29 @@ export const acpArchiveDir = () => join(homedir(), ".sochen", "acp");
  */
 export const AGENTS = {
   claude: {
-    label: "claude code (API key)",
+    label: "Claude Code (API key)",
     command: "npx",
     args: ["-y", "@agentclientprotocol/claude-agent-acp@0.90.0"],
   },
   codex: {
-    label: "codex (API key)",
+    label: "Codex (API key)",
     command: "npx",
     args: ["-y", "@agentclientprotocol/codex-acp@2.2.2"],
   },
-  gemini: { label: "gemini cli", command: "gemini", args: ["--acp"] },
-  opencode: { label: "opencode", command: "opencode", args: ["acp"] },
-  goose: { label: "goose", command: "goose", args: ["acp"] },
-  qwen: { label: "qwen code", command: "qwen", args: ["--acp"] },
-  kimi: { label: "kimi cli", command: "kimi", args: ["acp"] },
-  copilot: { label: "github copilot cli", command: "copilot", args: ["--acp"] },
-  kiro: { label: "kiro", command: "kiro-cli", args: ["acp"] },
+  gemini: { label: "Gemini CLI", command: "gemini", args: ["--acp"] },
+  opencode: { label: "OpenCode", command: "opencode", args: ["acp"] },
+  goose: { label: "Goose", command: "goose", args: ["acp"] },
+  qwen: { label: "Qwen Code", command: "qwen", args: ["--acp"] },
+  kimi: { label: "Kimi CLI", command: "kimi", args: ["acp"] },
+  copilot: { label: "GitHub Copilot CLI", command: "copilot", args: ["--acp"] },
+  kiro: { label: "Kiro", command: "kiro-cli", args: ["acp"] },
   // Personal assistants: their ACP side relays approvals to the client.
-  hermes: { label: "hermes agent", command: "hermes", args: ["acp"] },
-  openclaw: { label: "openclaw", command: "openclaw", args: ["acp"] },
+  hermes: { label: "Hermes Agent", command: "hermes", args: ["acp"] },
+  openclaw: { label: "OpenClaw", command: "openclaw", args: ["acp"] },
   // Antigravity CLI (`agy`) has no ACP mode of its own; this is the
   // community adapter. Its README notes Google's FAQ treats third-party
   // access as a terms-of-service violation — the user's call.
-  antigravity: { label: "antigravity cli", command: "npx", args: ["-y", "agy-acp"] },
+  antigravity: { label: "Antigravity CLI", command: "npx", args: ["-y", "agy-acp"] },
 };
 
 /**

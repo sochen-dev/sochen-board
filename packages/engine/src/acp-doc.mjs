@@ -1,3 +1,5 @@
+import { doing } from "./activity.mjs";
+
 /**
  * From ACP frames to a document.
  *
@@ -114,7 +116,7 @@ export class TranscriptBuilder {
       const tool = this.toolFor(tc.toolCallId, tc, at);
       tool.input.permission = (msg.params?.options ?? []).map((o) => o.name ?? o.optionId);
       this.pendingPermissions.set(msg.id, tool);
-      this.activity = { kind: "blocked", text: tc.title ?? "asking permission" };
+      this.activity = { kind: "blocked", text: "waiting for you" };
       return;
     }
     if (msg.id !== undefined && this.pendingPrompts.has(msg.id)) {
@@ -216,7 +218,7 @@ export class TranscriptBuilder {
         this.applyToolFields(tool, u);
         const running = tool.status === "pending" || tool.status === "in_progress";
         if (running || kind === "tool_call") {
-          this.activity = { kind: "tool", text: tool.input.title ?? tool.name };
+          this.activity = { kind: "tool", text: doing(tool.name, tool.input) };
         }
         return;
       }

@@ -1,4 +1,4 @@
-import { isAbsolute, relative, sep } from "node:path";
+import { doing, relativeIn, toolAction } from "./activity.mjs";
 /**
  * From Claude Code's stream-json to a document.
  *
@@ -26,16 +26,9 @@ const textOf = (content) => {
     .join("\n");
 };
 
-/** A one-line human title for a tool call, the way ACP would phrase it. */
-/** A file inside the task's folder, named from that folder with forward
-    slashes; anything outside it keeps its full path. */
-export function relativeIn(cwd, file) {
-  if (!cwd || !file) return file;
-  const rel = relative(cwd, file);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return file;
-  return rel.split(sep).join("/");
-}
+export { relativeIn };
 
+/** A one-line title for a tool call, the way ACP would phrase it. */
 export function titleOf(name, input, cwd = null) {
   const i = input ?? {};
   const first = (...keys) => {
@@ -55,9 +48,12 @@ export function titleOf(name, input, cwd = null) {
     case "Grep":
       return `${name} ${first("pattern")}`;
     case "Agent":
-      return first("description");
-    default:
-      return name;
+      return first("description") || "Working with a helper agent";
+    default: {
+      // Never a tool's own name: what it does, in plain words.
+      const now = toolAction(name, i, { cwd }).now;
+      return now[0].toUpperCase() + now.slice(1);
+    }
   }
 }
 
@@ -140,7 +136,7 @@ export class ClaudeStreamBuilder {
                 .filter((t) => t && typeof t.content === "string")
                 .map((t) => ({ content: t.content, status: typeof t.status === "string" ? t.status : "pending" }));
             }
-            this.activity = { kind: "tool", text: tool.input.title || tool.name };
+            this.activity = { kind: "tool", text: doing(tool.name, input, { cwd: this.cwd }) };
           }
         }
         return;

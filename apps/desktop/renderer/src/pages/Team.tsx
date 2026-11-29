@@ -41,6 +41,17 @@ function RelaySees() {
   );
 }
 
+/** Something the app has to tell you about the team: you were removed, or this computer missed a key change. */
+function Notice({ view }: { view: TeamView }) {
+  if (!view.notice) return null;
+  return (
+    <div className="box" role="status" style={{ marginBottom: 12 }}>
+      <span>{view.notice}</span>
+      <span><button className="btn small" onClick={() => api().teamClearNotice()}>OK</button></span>
+    </div>
+  );
+}
+
 function NoTeam({ view, user }: { view: TeamView; user: string }) {
   const [name, setName] = useState(view.name ?? user);
   const [teamName, setTeamName] = useState("");
@@ -56,12 +67,7 @@ function NoTeam({ view, user }: { view: TeamView; user: string }) {
         <h1>Team</h1>
         <span className="sub">See teammates' tasks next to yours, and ask each other for reviews. Each of you runs your own agents, on your own plan.</span>
       </div>
-      {view.notice && (
-        <div className="box" style={{ marginBottom: 12 }}>
-          <span>{view.notice}</span>
-          <span><button className="btn small" onClick={() => api().teamClearNotice()}>OK</button></span>
-        </div>
-      )}
+      <Notice view={view} />
       {blocked && <p className="error" role="alert">{view.available.reason}</p>}
       {blocked && view.available.fallback && (
         <div className="box" style={{ marginBottom: 12 }}>
@@ -316,6 +322,7 @@ function InTeam({ state, view, go }: { state: AppState; view: TeamView; go: Navi
         <h1>{t.name}</h1>
         <span className="sub">{t.members.length} member{t.members.length === 1 ? "" : "s"} · {CONNECTION[view.connection.state]}</span>
       </div>
+      <Notice view={view} />
       <div style={{ display: "flex", gap: 24, alignItems: "flex-start" }}>
         <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <Members view={view} />

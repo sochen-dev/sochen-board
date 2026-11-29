@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { startSync } from "@sochen/sync";
 import { b64u } from "@sochen/sync/protocol.mjs";
-import { Team } from "../main/team.mjs";
+import { MISSED_KEY, Team } from "../main/team.mjs";
 import { currentKey, decodeInvite, newTeamKey, open, openFrom, openInvite, seal, wrapFor } from "../main/team-crypto.mjs";
 import { shareTask } from "../main/team-share.mjs";
 import { SECRET, secretSession } from "./team-fixtures.mjs";
@@ -301,6 +301,77 @@ test("a same-generation key a removed member planted earlier is dropped before a
     assert.equal(since.filter((r) => r.blob.startsWith(`m1.${planted.id}.`)).length, 0, "something was sealed under the planted key");
   } finally {
     for (const t of [alice, victim, mallory]) t.stop();
+    await relay.close();
+  }
+});
+
+test("a teammate's key more than one generation ahead is refused with a notice on the Team page", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const bob = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await until("trust", () => trusted(alice, bob.me) && trusted(bob, alice.me) && currentKey(bob.data.team.keys));
+    const teamId = alice.view().team.id;
+    const base = currentKey(bob.data.team.keys).n;
+    const wrap = async (key) => {
+      const blob = wrapFor(bob.keys.box, { kind: "key", key }, { team: teamId, from: alice.me, signPrivate: alice.keys.signPrivate });
+      await alice.relay().call("POST", `/v1/teams/${teamId}/messages`, { to: bob.me, blob });
+    };
+    assert.equal(bob.view().notice, null);
+
+    // Bob missed generation base+1: base+2 is refused, and he is told why.
+    const skipped = newTeamKey(base + 1);
+    await wrap(skipped);
+    await until("bob to see the notice", () => bob.view().notice === MISSED_KEY);
+    assert.ok(!bob.data.team.keys.some((k) => k.id === skipped.id));
+    assert.match(bob.view().notice, /missed a key change.*new invite code/);
+
+    // A key he can follow clears it.
+    const next = newTeamKey(base);
+    await wrap(next);
+    await until("bob to take the next key", () => bob.data.team.keys.some((k) => k.id === next.id));
+    assert.equal(bob.view().notice, null);
+  } finally {
+    alice.stop();
+    bob.stop();
+    await relay.close();
+  }
+});
+
+test("a joiner whose inviter inflated the key generation follows the next rotation from someone else", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const mallory = member();
+  const joiner = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await mallory.join({ code: (await alice.invite()).code, name: "Mallory" });
+    await until("trust", () => trusted(alice, mallory.me) && trusted(mallory, alice.me) && currentKey(mallory.data.team.keys));
+    const real = currentKey(alice.data.team.keys);
+
+    // Mallory hands her invitee the real key under a made-up generation.
+    mallory.data.team.keys = mallory.data.team.keys.map((k) => (k.id === real.id ? { ...k, n: real.n + 1000 } : k));
+    await joiner.join({ code: (await mallory.invite()).code, name: "Jo" });
+    await until("the joiner to hold the inflated key and be trusted", () =>
+      currentKey(joiner.data.team.keys)?.n === real.n + 1000 && trusted(alice, joiner.me) && trusted(joiner, alice.me));
+
+    // Mallory is removed; alice's honest rotation is far below what the joiner was told.
+    await alice.remove(mallory.me);
+    await until("the joiner to hold alice's new key", () => currentKey(joiner.data.team.keys)?.id === currentKey(alice.data.team.keys).id);
+    assert.equal(currentKey(joiner.data.team.keys).n, real.n + 1);
+    assert.ok((joiner.data.team.keyFloor ?? 0) <= real.n + 1, "the inflated generation became the floor");
+    assert.notEqual(joiner.view().notice, MISSED_KEY);
+
+    // And the rotation after that is followed as usual.
+    await alice.rotate();
+    await until("the joiner to follow the next rotation", () => currentKey(joiner.data.team.keys)?.id === currentKey(alice.data.team.keys).id);
+    assert.equal(currentKey(joiner.data.team.keys).n, real.n + 2);
+  } finally {
+    for (const t of [alice, mallory, joiner]) t.stop();
     await relay.close();
   }
 });

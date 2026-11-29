@@ -153,6 +153,19 @@ looks at the member list before it sends anything under it, so a key a
 removed member planted at the same generation is gone before it could
 win the tie.
 
+**Missing a key change.** A computer that was offline through one
+rotation and then gets a key two generations ahead refuses it, as it
+would any key planted further ahead, and cannot catch up on its own. The
+Team page then says "You missed a key change; ask a teammate for a new
+invite code"; leave the team and join again with a new code. A joiner
+takes the generation of their first team key on the inviter's word, so
+it is provisional: the first rotation from any other teammate sets it,
+even if it is lower (an inviter could have made the number up), and
+until then the inviter's number is not used as a floor if the inviter is
+removed. A teammate who sends a joiner a false key in that window can
+still keep the joiner from following the team; the notice says so, and
+a new invite fixes it.
+
 **Your computer** keeps its private keys, the team keys and what teammates
 shared in one file encrypted with the operating system's protection for app
 secrets (Electron's safeStorage: DPAPI on Windows, the desktop keyring on

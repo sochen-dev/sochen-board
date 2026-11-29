@@ -45,6 +45,8 @@ const SEEN_IDS = 2_000;
 const MAX_AGE_MS = 30 * 24 * 3_600_000;
 // How long after an invite expires its one-time key is kept, for a hello still on its way.
 const PENDING_GRACE_MS = 7 * 24 * 3_600_000;
+// Shown on the Team page when a teammate's new key is more than one generation ahead.
+export const MISSED_KEY = "You missed a key change; ask a teammate for a new invite code.";
 
 const text = (v, max) => {
   const s = typeof v === "string" ? v : "";
@@ -331,7 +333,8 @@ export class Team extends EventEmitter {
     t.removed = [...new Set([...(t.removed ?? []), key])].slice(-200);
     const theirs = t.keys.filter((k) => k.by === key);
     if (theirs.length) {
-      t.keyFloor = keyBase(theirs, t.keyFloor);
+      // An inviter's generation nobody else has confirmed is no floor: it may be inflated.
+      if (t.provisional !== key) t.keyFloor = keyBase(theirs, t.keyFloor);
       t.keys = t.keys.filter((k) => k.by !== key);
     }
   }
@@ -613,6 +616,14 @@ export class Team extends EventEmitter {
     return true;
   }
 
+  /** A teammate's key was too far ahead to take: this computer cannot follow the team without a new invite. */
+  missedKey() {
+    if (this.data.notice === MISSED_KEY) return;
+    this.data.notice = MISSED_KEY;
+    this.persist();
+    this.emit("change");
+  }
+
   /** Messages under a key that was not here yet, once one arrives. */
   async retryUnopened() {
     const later = this.unopened;
@@ -657,16 +668,31 @@ export class Team extends EventEmitter {
       const k = payload?.key;
       if (payload?.kind !== "key" || typeof k?.id !== "string" || !Number.isInteger(k.n) || typeof k.key !== "string") return;
       if (k.n < 1) return;
+      const base = keyBase(t.keys, t.keyFloor);
       if (t.joining) {
         // The first team key comes from the inviter, whatever its generation.
+        // That generation is the inviter's word alone (they could inflate it),
+        // so it stays provisional until a rotation from someone else.
         if (m.from !== t.joining.inviter) return;
         delete t.joining;
+        t.provisional = m.from;
+      } else if (t.provisional && m.from !== t.provisional) {
+        // The first rotation from another teammate sets the generation: it
+        // may be below what the inviter claimed, never more than one ahead.
+        if (t.keys.some((x) => x.id === k.id)) return;
+        if (t.keys.length && k.n > base + 1) return this.missedKey();
+        t.keys = t.keys.filter((x) => !(x.by === t.provisional && x.n > k.n));
+        t.keyFloor = Math.min(t.keyFloor ?? 0, k.n);
+        delete t.provisional;
       } else if (!acceptableKey(t.keys, k, t.keyFloor)) {
-        // One generation ahead at most.
+        // One generation ahead at most. Further ahead from a trusted teammate
+        // means this computer missed a rotation: say so, since it cannot catch up.
+        if (k.n > base + 1) this.missedKey();
         return;
       }
       // Who wrapped it is recorded here, never taken from the payload.
       t.keys = [...t.keys, { id: k.id, n: k.n, key: k.key, by: m.from }].sort((a, b) => a.n - b.n).slice(-8);
+      if (this.data.notice === MISSED_KEY) this.data.notice = null;
       this.persist();
       // Look at the members before sealing anything with the new key: a
       // rotation usually means someone was removed, and a key they planted

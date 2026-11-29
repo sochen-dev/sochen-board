@@ -93,3 +93,7 @@ the test gate's result, its branch and repo. Never prompts, replies,
 transcripts or code, unless you send one diff for a review or one prompt
 for a teammate to run, and nothing a teammate asks runs until its person
 accepts it in Needs you.
+
+If the Team page says **You missed a key change**, this computer was
+away while the team key changed more than once and cannot follow on its
+own: ask a teammate for a new code, leave the team, and join again.

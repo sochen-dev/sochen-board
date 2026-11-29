@@ -7,6 +7,10 @@ It lives in your tray.
 
 > Early days: this is the first public cut. Expect rough edges.
 
+**[The guide](docs/guide/README.md)** covers installing, signing in to
+your agents, a first task, approvals, workflows, factories,
+integrations, teams, privacy and troubleshooting.
+
 ## What it does
 
 - **A timeline of your agents.** The window opens on today: one row per
@@ -180,6 +184,14 @@ off until you turn it on; the preview shows exactly what is sent).
 [docs/teams.md](docs/teams.md) has the details and the threat model: the
 relay sees the team id, members' public keys, message sizes and timing;
 it never sees a team key, a name, a task or a file.
+
+## Install
+
+Installers for Windows (setup or portable zip) and Linux (AppImage, .deb,
+.rpm; x64 and arm64) are on the
+[releases page](https://github.com/sochen-dev/sochen-board/releases),
+with a `SHA256SUMS` file. See [Install](docs/guide/install.md) for each
+format, unsigned-build warnings, updates and uninstalling.
 
 ## Install from source
 

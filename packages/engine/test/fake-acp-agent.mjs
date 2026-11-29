@@ -11,6 +11,7 @@
  *       "fail"  the test run comes back red
  *       "slow"  the turn takes a while (for cancel tests)
  *       "port"  the reply says which PORT and SOCHEN_PORTS it was given
+ *       "held"  the reply says whether GEMINI_API_KEY reached it (never its value)
  *   session/cancel  → the in-flight prompt ends with "cancelled"
  *
  * It also emits a line of noise on stderr and a non-JSON line on stdout,
@@ -36,7 +37,7 @@ async function runTurn(req) {
 
   update(sessionId, {
     sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text: text.includes("port") ? `PORT=${process.env.PORT} SOCHEN_PORTS=${process.env.SOCHEN_PORTS} ` : "working on it" },
+    content: { type: "text", text: text.includes("port") ? `PORT=${process.env.PORT} SOCHEN_PORTS=${process.env.SOCHEN_PORTS} ` : text.includes("held") ? `held key ${process.env.GEMINI_API_KEY ? "present" : "absent"} ` : "working on it" },
   });
   await sleep(text.includes("slow") ? 1500 : 30);
   if (inflight?.cancelled) return;

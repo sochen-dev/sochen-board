@@ -25,6 +25,10 @@
  * After a turn, the repo's own tests are run by Sochen Board (verify.mjs).
  * A session can hold a queue of next prompts: the next one goes out only
  * when that check is green, and is held, with the reason, when it isn't.
+ *
+ * Some agents may only be driven by the person (agent-policy.mjs). For
+ * those, every launch must say it is the person's, and nothing here
+ * sends them a prompt the person did not type: no queue, no handoff.
  */
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
@@ -35,6 +39,7 @@ import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { AGENTS, Recorder, acpArchiveDir, resolveAgent } from "./acp.mjs";
 import { TranscriptBuilder } from "./acp-doc.mjs";
 import { resolveAgentBinary } from "./agent-bin.mjs";
+import { AgentUseError, INTERACTIVE, policyFor, useRefusal } from "./agent-policy.mjs";
 import { ClaudeStreamBuilder } from "./claude-stream.mjs";
 import { ContextLink, handoffPrompt } from "./context-link.mjs";
 import { CodexExecBuilder } from "./codex-exec-doc.mjs";
@@ -102,36 +107,40 @@ function commandExists(command, env = process.env) {
 }
 
 /** Honest local readiness; no child process is started by this check. */
-export function fleetAgentCatalog(env = process.env) {
+export function fleetAgentCatalog(env = process.env, policy = policyFor) {
   const overrideCommand = (name) => String(env[name] ?? "").trim().split(/\s+/)[0] || null;
   const found = (command) => commandExists(command, env) || resolveAgentBinary(command, { env }) !== null;
   const requirementsFor = (id, entry) => {
     if (id === "claude") return [overrideCommand("SOCHEN_CLAUDE") ?? "claude"];
     if (id === "codex") return [overrideCommand("SOCHEN_CODEX") ?? "codex"];
     const spec = AGENTS[entry.acp];
-    const command = overrideCommand(`SOCHEN_ACP_${entry.acp.toUpperCase()}`) ?? spec.command;
+    const command = (spec.fixed ? null : overrideCommand(`SOCHEN_ACP_${entry.acp.toUpperCase()}`)) ?? spec.command;
     // An adapter fetched by npx also needs the CLI it wraps.
     if (entry.acp === "claude" || entry.acp === "codex") return [command, entry.acp];
-    if (entry.acp === "antigravity") return [command, "agy"];
     return [command];
   };
   return Object.entries(FLEET_AGENTS).map(([id, entry]) => {
+    const p = policy(id);
+    const base = {
+      id, label: entry.label, driver: entry.driver, assistant: Boolean(entry.assistant),
+      use: p.use, why: p.why, billing: p.billing, note: p.note ?? null, auth: p.signIn ?? "plan", keyChoice: Boolean(p.keyChoice), detected: Boolean(p.detected),
+    };
     const missing = requirementsFor(id, entry).filter((command) => !found(command));
     const available = missing.length === 0;
-    const unverified = id === "antigravity";
-    return {
-      id,
-      label: entry.label,
-      driver: entry.driver,
-      assistant: Boolean(entry.assistant),
-      available,
-      status: available ? (unverified ? "unverified" : "ready") : "setup",
-      reason: available ? (unverified ? "launch path has not been verified on this machine" : null) : `missing command: ${missing.join(", ")}`,
-    };
+    return { ...base, available, status: available ? "ready" : "setup", reason: available ? null : `missing command: ${missing.join(", ")}` };
   });
 }
 
 const now = () => new Date().toISOString();
+
+/** What a raw command is called on screen. */
+function labelOf(agent) {
+  try {
+    return resolveAgent(agent).label;
+  } catch {
+    return String(agent);
+  }
+}
 
 const freshEvidence = () => ({
   testsPassed: 0,
@@ -244,6 +253,7 @@ export class AgentSession extends EventEmitter {
     context = null,
     handoffFrom = null,
     step = null,
+    policy = policyFor(agent),
     log = () => {},
   }) {
     super();
@@ -297,12 +307,17 @@ export class AgentSession extends EventEmitter {
       if (resume) throw new Error(`${entry?.label ?? agent} cannot resume a session here`);
       const spec = resolveAgent(entry?.acp ?? agent);
       this.label = entry?.label ?? spec.label;
-      this.driver = createAcpDriver({ spec, cwd, ...hooks });
+      this.driver = createAcpDriver({ spec, cwd, passEnv: policy.passEnv ?? [], ...hooks });
       this.builder = new TranscriptBuilder();
     }
 
     this.requestedModel = model ?? (this.driverKind === "codex-exec" ? codexModel : null);
     this.assistant = Boolean(entry?.assistant);
+    // "interactive": every prompt is one the person typed. The test gate
+    // still runs and shows its verdict; it just never sends anything.
+    this.policy = policy;
+    this.use = policy.use;
+    this.interactive = policy.use === INTERACTIVE;
     this.verifyEnabled = verify && !this.assistant;
     this.queue = []; // next prompts, sent one per green turn
     this.held = null; // { reason } when the queue is waiting on you
@@ -431,7 +446,15 @@ export class AgentSession extends EventEmitter {
     this.changed();
   }
 
-  prompt(text) {
+  /** Refuse `by` when this agent is driven only by the person. */
+  checkUse(by) {
+    const refusal = this.interactive ? useRefusal(this.agent, by, { label: this.label, policy: this.policy }) : null;
+    if (refusal) throw new AgentUseError(refusal, { agent: this.agent, by });
+  }
+
+  /** Send a prompt now. `by` is who it comes from; the app's own calls are the person's. */
+  prompt(text, { by = "person" } = {}) {
+    this.checkUse(by);
     if (this.cancelled) throw new Error("session was stopped");
     if (this.status !== "idle" && this.status !== "done") {
       throw new Error(`session is ${this.status}`);
@@ -504,7 +527,7 @@ export class AgentSession extends EventEmitter {
         const next = this.queue.shift();
         this.log(`queue: sending the next prompt (${gate.reason})`);
         this.emit("event", { type: "queue-sent", reason: gate.reason });
-        this.prompt(next);
+        this.prompt(next, { by: "queue" });
         return;
       }
       this.held = { reason: gate.reason };
@@ -515,6 +538,7 @@ export class AgentSession extends EventEmitter {
 
   /** May the next queued prompt go out on its own? */
   gate() {
+    if (this.interactive) return { open: false, reason: "you drive this agent, so nothing is sent on its own" };
     if (this.stopReason === "error") return { open: false, reason: "the turn ended with an error" };
     if (this.stopReason === "cancelled") return { open: false, reason: "the turn was stopped" };
     if (this.assistant) return { open: false, reason: "waiting for you to read the reply" };
@@ -533,6 +557,8 @@ export class AgentSession extends EventEmitter {
 
   /** Line up a prompt for after the next green turn. */
   enqueue(text) {
+    // A queued step goes out later without the person: that is automation.
+    if (this.interactive) throw new AgentUseError(`${this.label} takes only prompts you send yourself, when it is free: wait for this turn to end, then send it.`, { agent: this.agent, by: "queue" });
     const prompt = String(text ?? "").trim();
     if (!prompt) throw new Error("a prompt is required");
     this.queue.push(prompt);
@@ -627,7 +653,7 @@ export class AgentSession extends EventEmitter {
   /** The person overrides a hold: send the next queued prompt now. */
   sendNext() {
     if (!this.queue.length) throw new Error("nothing is queued");
-    this.prompt(this.queue.shift());
+    this.prompt(this.queue.shift(), { by: this.interactive ? "queue" : "person" });
   }
 
   /** Answer the pending request: an option id, or free text when the
@@ -729,6 +755,7 @@ export class AgentSession extends EventEmitter {
       queue: [...this.queue],
       held: this.held,
       assistant: this.assistant,
+      use: this.use,
       worktree: this.worktree ? { branch: this.worktree.branch, repo: this.worktree.repo } : null,
       // The repo the work is for, even when it runs in a workflow's own worktree.
       repo: this.step?.repo ?? this.worktree?.repo ?? this.cwd,
@@ -773,8 +800,10 @@ export class AgentSession extends EventEmitter {
 }
 
 export class Fleet extends EventEmitter {
-  constructor({ record = true, recordDir, log = () => {}, defaults = {} } = {}) {
+  constructor({ record = true, recordDir, log = () => {}, defaults = {}, policy = policyFor } = {}) {
     super();
+    // Which agents may run on their own; a parameter only so tests can name one.
+    this.policy = policy;
     this.record = record;
     this.recordDir = recordDir;
     this.log = log;
@@ -788,9 +817,27 @@ export class Fleet extends EventEmitter {
     this.parked = new Map();
   }
 
+  /**
+   * Why this launch may not happen under the agent's policy, or null.
+   * `by` is who starts it (agent-policy STARTED_BY); only "person" may
+   * start an interactive agent, and even then not with queued steps or
+   * another agent's handoff, since neither is the person typing.
+   */
+  refusal({ agent = "claude", by = null, queue = [], handoff = null } = {}) {
+    const policy = this.policy(agent);
+    const label = FLEET_AGENTS[agent]?.label ?? labelOf(agent);
+    const refuse = (who) => useRefusal(agent, who, { label, policy });
+    return refuse(by ?? "unnamed")
+      ?? (queue.some((q) => String(q).trim()) ? refuse("queue") : null)
+      ?? (handoff ? refuse("handoff") : null);
+  }
+
   /** Spawn a session; returns at once — the agent boots in the background.
-      A `prompt` is sent as soon as it is up; `queue` lines up the ones after. */
-  launch({ agent = "claude", cwd = process.cwd(), name, prompt, queue = [], fleetUrl, id: givenId, worktree = null, handoff = null, step = null, ...options } = {}) {
+      A `prompt` is sent as soon as it is up; `queue` lines up the ones after.
+      `by` says who starts it: "person" for New task, else the automation. */
+  launch({ agent = "claude", cwd = process.cwd(), name, prompt, queue = [], fleetUrl, id: givenId, worktree = null, handoff = null, step = null, by = null, ...options } = {}) {
+    const refusal = this.refusal({ agent, by, queue, handoff });
+    if (refusal) throw new AgentUseError(refusal, { agent, by });
     const opts = { ...this.defaults, ...options };
     const relay = opts.relay ?? (fleetUrl ? { url: fleetUrl } : null);
     const capability = this.agents().find((entry) => entry.id === agent);
@@ -824,6 +871,7 @@ export class Fleet extends EventEmitter {
       context: client ? (resumes && parked ? parked : client) : null,
       handoffFrom: client && parked && !resumes ? parked : null,
       step,
+      policy: this.policy(agent),
       log: this.log,
     });
     if (parked) {
@@ -838,7 +886,7 @@ export class Fleet extends EventEmitter {
     this.emit("change", s);
     s.start()
       .then(() => {
-        if (prompt && s.status === "idle") s.prompt(prompt);
+        if (prompt && s.status === "idle") s.prompt(prompt, { by: by ?? "unnamed" });
       })
       .catch((err) => s.fail(err.message));
     return s.snapshot();
@@ -847,6 +895,9 @@ export class Fleet extends EventEmitter {
   /** Launch, in the task's own git worktree when asked and the folder is a
       repo, so several agents can work on one repo at once. */
   async launchTask({ worktree = false, branch = null, cwd = process.cwd(), ...rest } = {}) {
+    // Refused before a worktree is made for it.
+    const refusal = this.refusal(rest);
+    if (refusal) throw new AgentUseError(refusal, { agent: rest.agent, by: rest.by ?? null });
     if (!worktree || !(await repoRoot(cwd))) return this.launch({ cwd, ...rest });
     const id = randomBytes(6).toString("hex");
     const wt = await createWorktree({ cwd, id, branch });
@@ -867,7 +918,7 @@ export class Fleet extends EventEmitter {
   }
 
   agents() {
-    return fleetAgentCatalog();
+    return fleetAgentCatalog(process.env, this.policy);
   }
 
   close(id) {

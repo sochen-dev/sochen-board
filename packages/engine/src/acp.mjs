@@ -36,20 +36,22 @@ export const AGENTS = {
     command: "npx",
     args: ["-y", "@agentclientprotocol/codex-acp@2.2.2"],
   },
-  gemini: { label: "Gemini CLI", command: "gemini", args: ["--acp"] },
   opencode: { label: "OpenCode", command: "opencode", args: ["acp"] },
   goose: { label: "Goose", command: "goose", args: ["acp"] },
   qwen: { label: "Qwen Code", command: "qwen", args: ["--acp"] },
   kimi: { label: "Kimi CLI", command: "kimi", args: ["acp"] },
   copilot: { label: "GitHub Copilot CLI", command: "copilot", args: ["--acp"] },
   kiro: { label: "Kiro", command: "kiro-cli", args: ["acp"] },
+  // Each from its maker's own ACP docs: the Cursor CLI's binary is `agent`.
+  cursor: { label: "Cursor CLI", command: "agent", args: ["acp"] },
+  cline: { label: "Cline", command: "cline", args: ["--acp"] },
+  vibe: { label: "Mistral Vibe", command: "vibe-acp", args: [] },
   // Personal assistants: their ACP side relays approvals to the client.
   hermes: { label: "Hermes Agent", command: "hermes", args: ["acp"] },
   openclaw: { label: "OpenClaw", command: "openclaw", args: ["acp"] },
-  // Antigravity CLI (`agy`) has no ACP mode of its own; this is the
-  // community adapter. Its README notes Google's FAQ treats third-party
-  // access as a terms-of-service violation — the user's call.
-  antigravity: { label: "Antigravity CLI", command: "npx", args: ["-y", "agy-acp"] },
+  // Google's own ACP server in the Antigravity CLI (1.5.0 and later).
+  // Fixed: no override swaps it for an unofficial adapter.
+  antigravity: { label: "Antigravity", command: "agy", args: ["acp"], fixed: true },
 };
 
 /**
@@ -62,7 +64,7 @@ export function resolveAgent(agent) {
     // SOCHEN_ACP_HERMES="…" swaps the launch command for a known
     // agent — a custom install, a wrapper, a pinned version — while it
     // keeps its name everywhere it's shown.
-    const override = process.env[`SOCHEN_ACP_${agent.toUpperCase()}`];
+    const override = AGENTS[agent].fixed ? null : process.env[`SOCHEN_ACP_${agent.toUpperCase()}`];
     if (override) {
       const parts = override.trim().split(/\s+/);
       return { label: AGENTS[agent].label, command: parts[0], args: parts.slice(1) };

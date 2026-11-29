@@ -106,9 +106,29 @@ export const STRIPPED_ENV = [
   "ANTHROPIC_AUTH_TOKEN",
   "OPENAI_API_KEY",
   "CODEX_API_KEY",
+  "GEMINI_API_KEY",
   "CLAUDECODE",
   "CLAUDE_CODE_ENTRYPOINT",
 ];
+
+/**
+ * Keys ACP agents never get unless their sign-in mode is exactly that key
+ * (agent-policy.mjs `passEnv`): Antigravity in API-key mode gets
+ * GEMINI_API_KEY, and no other agent ever does. ACP adapters for Claude
+ * Code and Codex are for API keys, so theirs are not held back here.
+ */
+export const HELD_ENV = ["GEMINI_API_KEY"];
+
+/** The environment for an ACP agent: `base` and `extra`, minus held keys it was not given. */
+export function acpEnv(base = process.env, extra = {}, pass = []) {
+  const allowed = new Set(pass.map((k) => k.toUpperCase()));
+  const drop = new Set(HELD_ENV.filter((k) => !allowed.has(k)));
+  const env = {};
+  for (const [key, value] of Object.entries({ ...base, ...extra })) {
+    if (!drop.has(key.toUpperCase())) env[key] = value;
+  }
+  return env;
+}
 
 /** A copy of `base` that is safe to hand to an agent. */
 export function agentEnv(base = process.env, extra = {}) {

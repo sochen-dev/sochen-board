@@ -8,11 +8,12 @@
  * session core never sees JSON-RPC.
  */
 import { spawnAgent } from "../acp.mjs";
+import { acpEnv } from "../agent-bin.mjs";
 import { terminateProcessTree } from "./process.mjs";
 
 const CLIENT_INFO = { name: "sochen-board", title: "Sochen Board", version: "0.4.0" };
 
-export function createAcpDriver({ spec, cwd, env: extraEnv = {}, log, onFrame, onPermission }) {
+export function createAcpDriver({ spec, cwd, env: extraEnv = {}, passEnv = [], log, onFrame, onPermission }) {
   let child = null;
   let buffered = "";
   let rpcId = 0;
@@ -80,7 +81,7 @@ export function createAcpDriver({ spec, cwd, env: extraEnv = {}, log, onFrame, o
   }
 
   driver.start = async ({ onExit }) => {
-    child = spawnAgent(spec, cwd, { ...process.env, ...extraEnv });
+    child = spawnAgent(spec, cwd, acpEnv(process.env, extraEnv, passEnv));
     child.stdout.on("data", (chunk) => {
       buffered += chunk.toString("utf8");
       let nl;

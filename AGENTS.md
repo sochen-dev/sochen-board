@@ -89,9 +89,15 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
 - **Never touch anyone's login.** Agents run as the user's own,
   unmodified CLIs. Never read, store or forward their tokens. Launched
   agents never inherit `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-  `OPENAI_API_KEY` or `CODEX_API_KEY` (`agentEnv` in
+  `OPENAI_API_KEY`, `CODEX_API_KEY` or `GEMINI_API_KEY` (`agentEnv` in
   `packages/engine/src/agent-bin.mjs`); every new spawn of an agent goes
-  through it.
+  through it. ACP agents go through `acpEnv`, which gives
+  `GEMINI_API_KEY` only to Antigravity in API-key mode.
+- **Respect each agent's rules on automation.** `agent-policy.mjs` in the
+  engine says which agents may run on their own and which only when the
+  person drives them; every launch says who starts it (`by`), and the
+  fleet, the orchestrator and the workflow and factory readers refuse an
+  interactive agent for anything but the person.
 - **Local by default.** Pages talk to the main process over IPC. Any
   listener binds to `127.0.0.1` and refuses requests without its token.
 - **Green means green.** The queue moves only on a test run with exit code

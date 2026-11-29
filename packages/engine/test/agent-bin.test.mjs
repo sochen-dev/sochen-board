@@ -72,8 +72,8 @@ test("an exe on PATH wins over a shim later on PATH", () => {
 });
 
 test("a shim we cannot read through falls back to cmd.exe", () => {
-  const shim = join("C:\\npm", "gemini.cmd");
-  const found = resolveAgentBinary("gemini", { env: { PATH: "C:\\npm" }, platform: "win32", ...fakeFs({ [shim]: "@echo off\r\nweird" }) });
+  const shim = join("C:\\npm", "some-agent.cmd");
+  const found = resolveAgentBinary("some-agent", { env: { PATH: "C:\\npm" }, platform: "win32", ...fakeFs({ [shim]: "@echo off\r\nweird" }) });
   assert.deepEqual(found, { command: "cmd.exe", args: ["/d", "/s", "/c", shim], via: "cmd" });
 });
 

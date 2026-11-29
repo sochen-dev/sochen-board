@@ -12,6 +12,8 @@ import { Chip } from "./ui";
 
 type Group = { id: string; label: string; items: SwitchItem[] };
 
+const sentence = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
+
 function Snippet({ text }: { text: string }) {
   const parts = text.split(/(\u0001[^\u0002]*\u0002)/);
   return <>{parts.map((p, i) => (p.startsWith("\u0001") ? <mark key={i}>{p.slice(1, -1)}</mark> : <span key={i}>{p}</span>))}</>;
@@ -32,6 +34,7 @@ function restoreChips(card: LeftOff) {
 export function Switcher({ state, current, go, onClose }: { state: AppState; current: string | null; go: Navigate; onClose: () => void }) {
   const [text, setText] = useState("");
   const [groups, setGroups] = useState<Group[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [index, setIndex] = useState(0);
   const [card, setCard] = useState<LeftOff | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -53,6 +56,7 @@ export function Switcher({ state, current, go, onClose }: { state: AppState; cur
         setGroups(r.groups);
         setIndex(0);
       }
+      if (live) setLoaded(true);
     }, text ? 120 : 0);
     return () => {
       live = false;
@@ -143,7 +147,7 @@ export function Switcher({ state, current, go, onClose }: { state: AppState; cur
                       <span className="grow" style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
                         <span className="t ellipsis">{item.title}</span>
                         <span className="m ellipsis">
-                          {item.snippet ? <Snippet text={item.snippet} /> : `${item.state}${item.agent ? ` · ${item.agent}` : ""}${item.visitedAt ? ` · ${ago(item.visitedAt)} ago` : ""}`}
+                          {item.snippet ? <Snippet text={item.snippet} /> : `${sentence(item.state)}${item.step ? ` · ${item.step}` : item.agent ? ` · ${item.agent}` : ""}${item.visitedAt ? ` · ${ago(item.visitedAt)} ago` : ""}`}
                         </span>
                       </span>
                       {at === index && <kbd>Enter</kbd>}
@@ -152,7 +156,7 @@ export function Switcher({ state, current, go, onClose }: { state: AppState; cur
                 })}
               </div>
             ))}
-            {!items.length && <div className="empty"><span>{text ? "Nothing matches." : "No tasks yet."}</span></div>}
+            {!items.length && loaded && <div className="empty"><span>{text ? "Nothing matches." : "No tasks yet."}</span></div>}
             <button className="s-item" style={{ marginTop: "auto", border: "1px dashed var(--control)" }} onClick={newTask}>
               <span aria-hidden="true">+</span>
               <span className="grow">New task{text ? ` "${text}"` : ""}…</span>
@@ -217,8 +221,13 @@ export function Switcher({ state, current, go, onClose }: { state: AppState; cur
               </>
             ) : picked?.run ? (
               <>
-                <h2>{picked.title}</h2>
-                <span>{picked.state}</span>
+                <div className="row" style={{ alignItems: "baseline" }}>
+                  <h2 style={{ fontSize: 18 }}>Asks you</h2>
+                  <span className="muted ellipsis">{picked.title}{picked.project ? ` · ${folderName(picked.project)}` : ""}</span>
+                </div>
+                {picked.step && <span className="hint">{picked.step}</span>}
+                <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{picked.state}</p>
+                <span className="hint">Enter opens the run.</span>
               </>
             ) : (
               <span className="muted">Pick a task to see where you left off.</span>

@@ -5,7 +5,7 @@
  * Ctrl 1 to 9 the sections.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, duration, folderName, isError, type AppState, type Go, type Route } from "./api";
+import { api, duration, folderName, isError, monogram, repoOf, stepLine, type AppState, type Go, type Route } from "./api";
 import { ConfirmHost } from "./Confirm";
 import {
   AgentsIcon, Close, FactoryIcon, Mark, Maximize, Minimize, NeedsIcon, PlugIcon, Plus, RepoIcon, Restore, Search, TeamIcon, ThreadsIcon, TimelineIcon, WorkflowIcon,
@@ -21,10 +21,11 @@ import { Threads } from "./pages/Threads";
 import { TimelinePage } from "./pages/Timeline";
 import { Workflows } from "./pages/Workflows";
 import { Workspace } from "./pages/Workspace";
+import { Setup } from "./Setup";
 import { Switcher } from "./Switcher";
 import { StateMark } from "./ui";
 
-export type Nav = { route: Route; taskId?: string | null; runId?: string | null; prefill?: string };
+export type Nav = { route: Route; taskId?: string | null; runId?: string | null; prefill?: string; from?: boolean; start?: boolean };
 export type Navigate = (to: Nav) => void;
 
 const SECTIONS: { route: Route; label: string; icon: () => React.ReactElement; key: string }[] = [
@@ -49,7 +50,7 @@ function TitleBar({ state, nav, onJump }: { state: AppState; nav: Nav; onJump: (
       : nav.route === "timeline"
         ? []
         : [SECTIONS.find((s) => s.route === nav.route)?.label ?? (nav.route === "new" ? "New task" : "Settings")];
-  const repo = nav.route === "task" && task ? folderName("worktree" in task ? (task.worktree?.repo ?? task.cwd) : task.project) : null;
+  const repo = nav.route === "task" && task ? folderName("cwd" in task ? repoOf(task) : task.project) : null;
   return (
     <header className="titlebar">
       <div className="brand">
@@ -57,7 +58,9 @@ function TitleBar({ state, nav, onJump }: { state: AppState; nav: Nav; onJump: (
         <span>Sochen Board</span>
       </div>
       <nav className="crumbs" aria-label="Breadcrumb">
-        {here.length ? (
+        {state.settings.setupDone === false ? (
+          <span className="here">Setup</span>
+        ) : here.length ? (
           <>
             <button onClick={() => window.dispatchEvent(new CustomEvent("sochen:go", { detail: { route: "timeline" } }))}>Timeline</button>
             {repo && (
@@ -78,7 +81,7 @@ function TitleBar({ state, nav, onJump }: { state: AppState; nav: Nav; onJump: (
         <span className="grow">Jump to a task, or start one</span>
         <kbd>Ctrl K</kbd>
       </button>
-      <span className="user" title="The account on this computer">{state.user}</span>
+      {state.me.name && <span className="user ellipsis" title="Your name, as teammates see it. Change it in Settings.">{state.me.name}</span>}
       <div className="winctl">
         <button aria-label="Minimize" title="Minimize" onClick={() => api().minimize()}><Minimize /></button>
         <button aria-label={maximized ? "Restore" : "Maximize"} title={maximized ? "Restore" : "Maximize"} onClick={() => api().maximize()}>
@@ -105,7 +108,7 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
   const byRepo = useMemo(() => {
     const groups = new Map<string, AppState["sessions"]>();
     for (const s of state.sessions) {
-      const repo = folderName(s.worktree?.repo ?? s.cwd);
+      const repo = folderName(repoOf(s));
       groups.set(repo, [...(groups.get(repo) ?? []), s]);
     }
     return [...groups];
@@ -133,10 +136,10 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
           <div key={repo} className="side-list" aria-label={`Tasks in ${repo}`}>
             <span className="nav-head mono">{repo}</span>
             {sessions.map((s) => (
-              <button key={s.id} aria-current={nav.taskId === s.id ? "true" : undefined} onClick={() => go({ route: "task", taskId: s.id })}>
+              <button key={s.id} aria-current={nav.taskId === s.id ? "true" : undefined} title={[s.name, stepLine(s.step)].filter(Boolean).join("\n")} onClick={() => go({ route: "task", taskId: s.id })}>
                 <StateMark s={s} />
                 <span className="grow ellipsis">{s.name}</span>
-                {s.verified?.verdict === "red" ? <span className="error" style={{ whiteSpace: "nowrap" }}>red</span> : <span className="count mono">{s.agent === "codex" ? "CX" : s.agent === "claude" ? "CC" : ""}</span>}
+                {s.verified?.verdict === "red" ? <span className="error" style={{ whiteSpace: "nowrap" }}>red</span> : <span className="count mono">{monogram(s.agentLabel)}</span>}
               </button>
             ))}
           </div>
@@ -232,23 +235,29 @@ export function Shell({ state }: { state: AppState }) {
       page = <Integrations go={go} />;
       break;
     case "factory":
-      page = <FactoryPage state={state} go={go} />;
+      page = <FactoryPage key={nav.start ? "start" : "list"} state={state} go={go} start={nav.start} />;
       break;
     case "new":
-      page = <NewTask state={state} go={go} prefill={nav.prefill} />;
+      page = <NewTask key={nav.from ? "from" : "new"} state={state} go={go} prefill={nav.prefill} from={nav.from} />;
       break;
     default:
       page = <TimelinePage state={state} go={go} />;
   }
 
   return (
-    <ConfirmHost user={state.user} platform={state.platform}>
+    <ConfirmHost user={state.me.name} platform={state.platform}>
       <div className="app">
         <TitleBar state={state} nav={nav} onJump={() => setSwitching(true)} />
-        <div className="body">
-          <Sidebar state={state} nav={nav} go={go} />
-          <main className="content" id="main">{page}</main>
-        </div>
+        {state.settings.setupDone === false ? (
+          <div className="body">
+            <main className="content" id="main"><Setup state={state} go={go} /></main>
+          </div>
+        ) : (
+          <div className="body">
+            <Sidebar state={state} nav={nav} go={go} />
+            <main className="content" id="main">{page}</main>
+          </div>
+        )}
         {switching && <Switcher state={state} current={nav.route === "task" ? (nav.taskId ?? null) : null} go={go} onClose={() => setSwitching(false)} />}
       </div>
     </ConfirmHost>

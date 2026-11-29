@@ -168,7 +168,7 @@ export function buildTimeline({ sessions, events, done = [], zoom = "today", now
       agent: s.agent,
       agentLabel: s.agentLabel,
       owner: "you", // teammates come later; every row says whose it is
-      project: s.worktree?.repo ?? s.cwd,
+      project: s.repo ?? s.worktree?.repo ?? s.cwd,
       external: Boolean(s.external),
       status: s.status,
       mark: MARK(s),

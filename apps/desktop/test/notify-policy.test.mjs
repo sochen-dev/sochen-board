@@ -48,8 +48,9 @@ test("each kind of change becomes the right item, and only your move interrupts"
   assert.equal(ready.yourMove, false, "a green turn waits in the digest");
   assert.equal(itemOf(session()).kind, "finished");
   assert.equal(itemOf(session({ status: "working" })), null);
-  const person = runItemOf({ id: "run1", workflow: "ship", repo: "/work/web" }, { step: "approve", ask: "Merge it?", attempt: 4 });
+  const person = runItemOf({ id: "run1", title: "Cart total ignores quantity", workflow: "ship", repo: "/work/web" }, { step: "approve", ask: "Merge it?", attempt: 4 });
   assert.equal(person.key, "person:run1:approve:4");
+  assert.equal(person.title, "Workflow · Cart total ignores quantity asks you", "named for the work, not the workflow or its id");
   assert.equal(person.yourMove, true);
 });
 

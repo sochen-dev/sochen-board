@@ -1,5 +1,5 @@
 /** Threads: every live task, then the ones the store remembers. */
-import { ago, folderName, type AppState } from "../api";
+import { ago, folderName, repoOf, stepLine, type AppState } from "../api";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip, StateMark } from "../ui";
 
@@ -10,9 +10,17 @@ export function Threads({ state, go }: { state: AppState; go: Navigate }) {
         <h1>Threads</h1>
         <span className="sub">{state.sessions.length} running · {state.history.length} earlier</span>
         <span className="grow" />
-        <button className="btn primary" onClick={() => go({ route: "new" })}>New task <kbd>Ctrl N</kbd></button>
+        {(state.sessions.length > 0 || state.history.length > 0) && <button className="btn primary" onClick={() => go({ route: "new" })}>New task <kbd>Ctrl N</kbd></button>}
       </div>
-      <div className="card" role="list" aria-label="Running">
+      {!state.sessions.length && !state.history.length && (
+        <div className="empty">
+          <span className="big">No threads yet</span>
+          <span>Every task you start keeps its thread here: what you asked, what the agent said, and what it changed.</span>
+          <button className="btn primary" style={{ marginTop: 8 }} onClick={() => go({ route: "new" })}>New task <kbd>Ctrl N</kbd></button>
+        </div>
+      )}
+      {!state.sessions.length && state.history.length > 0 && <p className="muted" style={{ margin: "0 0 4px" }}>Nothing is running now.</p>}
+      {state.sessions.length > 0 && <div className="card" role="list" aria-label="Running">
         {state.sessions.map((s) => (
           <button key={s.id} role="listitem" className="run-row" onClick={() => go({ route: "task", taskId: s.id })}>
             <StateMark s={s} />
@@ -21,19 +29,18 @@ export function Threads({ state, go }: { state: AppState; go: Navigate }) {
               <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
                 <b className="ellipsis">{s.name}</b>
                 <span className="muted ellipsis" style={{ fontSize: 12 }}>
-                  {s.agentLabel} · {folderName(s.worktree?.repo ?? s.cwd)}{s.worktree ? ` · ${s.worktree.branch}` : ""}{s.external ? " · from your terminal" : ""}
+                  {stepLine(s.step) ?? s.agentLabel} · {folderName(repoOf(s))}{s.worktree ? ` · ${s.worktree.branch}` : ""}{s.external ? " · from your terminal" : ""}
                 </span>
               </span>
             </span>
-            <span className="muted">{s.attention.reason}</span>
+            <span className="muted ellipsis reason" title={s.attention.reason}>{s.attention.reason}</span>
             <span className="count mono">{ago(s.attention.since ?? s.startedAt)}</span>
           </button>
         ))}
-        {!state.sessions.length && <div className="empty"><span>No task is running.</span></div>}
-      </div>
+      </div>}
       {state.history.length > 0 && (
         <>
-          <h2 style={{ margin: "20px 0 8px" }}>Earlier</h2>
+          <h2 style={{ margin: state.sessions.length ? "20px 0 8px" : "8px 0" }}>Earlier</h2>
           <div className="card" role="list" aria-label="Earlier">
             {state.history.map((t) => (
               <button key={t.id} role="listitem" className="run-row" onClick={() => go({ route: "task", taskId: t.id })}>

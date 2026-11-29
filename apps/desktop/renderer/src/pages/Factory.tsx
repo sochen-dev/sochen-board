@@ -289,9 +289,9 @@ function AddWork({ f, onDone }: { f: FactoryView; onDone: () => void }) {
       <h2>Add work</h2>
       <input className="field" aria-label="Title" placeholder="A short title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} />
       <textarea className="field" rows={3} aria-label="What to do" placeholder="What to do" value={task} onChange={(e) => setTask(e.target.value)} />
-      <div className="row" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="btn quiet" onClick={onDone}>Cancel</button>
+      <div className="row">
         <button type="submit" className="btn primary" disabled={!task.trim() || busy}>Add to the queue</button>
+        <button type="button" className="btn" onClick={onDone}>Cancel</button>
       </div>
       {error && <span className="error">{error}</span>}
     </form>
@@ -369,7 +369,7 @@ function L({ label, value, onChange, width = 90, mono = false }: { label: string
 function StartFactory({ state, onDone }: { state: AppState; onDone: () => void }) {
   const repos = state.settings.repos;
   const [repo, setRepo] = useState(repos[0]?.path ?? "");
-  const [workflows, setWorkflows] = useState<WorkflowInfo[]>([]);
+  const [workflows, setWorkflows] = useState<WorkflowInfo[] | null>(null);
   const [name, setName] = useState("");
   const [gh, setGh] = useState({ on: false, repo: "", label: "agent" });
   const [sentry, setSentry] = useState({ on: false, project: "" });
@@ -382,6 +382,7 @@ function StartFactory({ state, onDone }: { state: AppState; onDone: () => void }
   useEffect(() => {
     if (!repo) return;
     let live = true;
+    setWorkflows(null);
     api().workflows(repo).then((r) => {
       if (!live) return;
       const list = isError(r) ? [] : r.workflows;
@@ -405,8 +406,17 @@ function StartFactory({ state, onDone }: { state: AppState; onDone: () => void }
     routing: { ...(bugs.workflow ? { bugs } : {}), rest },
     limits: { concurrent: num(limits.concurrent), attempts: num(limits.attempts), quiet: limits.quiet, retries: num(limits.retries), reverts: num(limits.reverts), red: num(limits.red) },
   };
-  const names = [...new Set(workflows.map((w) => w.name))];
-  if (!repos.length) return <p className="muted">Add a repo first; a factory lives in its .sochen/factory.yaml.</p>;
+  const names = [...new Set((workflows ?? []).map((w) => w.name))];
+  if (!repos.length) {
+    return (
+      <div className="page">
+        <div className="empty">
+          <span className="big">Add a repo first</span>
+          <span>A factory lives in a repo's .sochen/factory.yaml.</span>
+        </div>
+      </div>
+    );
+  }
   return (
     <form
       className="page label"
@@ -455,7 +465,8 @@ function StartFactory({ state, onDone }: { state: AppState; onDone: () => void }
           <label className="label" style={{ gap: 4 }}>
             <span>Everything else goes to</span>
             <select className="field" value={rest} onChange={(e) => setRest(e.target.value)} disabled={!names.length}>
-              {!names.length && <option value="">No workflows in .sochen/workflows</option>}
+              {!workflows && <option value="">Reading .sochen/workflows…</option>}
+              {workflows && !names.length && <option value="">No workflows in .sochen/workflows</option>}
               {names.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
@@ -476,27 +487,27 @@ function StartFactory({ state, onDone }: { state: AppState; onDone: () => void }
         </div>
       </fieldset>
       {error && <pre className="error mono" role="alert" style={{ whiteSpace: "pre-wrap", margin: 0 }}>{error}</pre>}
-      <div className="row" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="btn quiet" onClick={onDone}>Cancel</button>
+      <div className="row">
         <button type="submit" className="btn primary" disabled={!spec.name || !rest || busy}>{busy ? "Writing…" : "Write factory.yaml"}</button>
+        <button type="button" className="btn" onClick={onDone}>Cancel</button>
       </div>
     </form>
   );
 }
 
-export function FactoryPage({ state, go }: { state: AppState; go: Navigate }) {
+export function FactoryPage({ state, go, start = false }: { state: AppState; go: Navigate; start?: boolean }) {
   const list = state.factories?.factories ?? [];
   const errors = Object.entries(state.factories?.errors ?? {});
   const [picked, setPicked] = useState<number | null>(null);
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState(start);
   const current = useMemo(() => list.find((f) => f.id === picked) ?? list[0] ?? null, [list, picked]);
   return (
     <div style={{ display: "flex", flex: "1 1 auto", minHeight: 0 }}>
-      <section style={{ width: 280, flex: "0 0 280px", borderRight: "1px solid var(--line)", display: "flex", flexDirection: "column", minHeight: 0 }} aria-label="Factories">
+      <section className="list-col narrow" aria-label="Factories">
         <div className="page-head" style={{ padding: "20px 16px 8px", margin: 0 }}>
           <h1>Factory</h1>
           <span className="grow" />
-          <button className="btn" aria-pressed={starting} onClick={() => setStarting(!starting)}>{starting ? "Close" : "Start a factory"}</button>
+          <button className="btn" aria-pressed={starting} onClick={() => setStarting(!starting)}>{starting ? "Close" : "Start a factory…"}</button>
         </div>
         <div style={{ overflowY: "auto", padding: "4px 10px", display: "flex", flexDirection: "column", gap: 8 }}>
           {errors.map(([repo, lines]) => (
@@ -521,16 +532,23 @@ export function FactoryPage({ state, go }: { state: AppState; go: Navigate }) {
                 </button>
               );
             })}
-            {!list.length && !starting && (
-              <div className="empty">
-                <span className="big">No factories yet</span>
-                <span>A factory takes issues, errors or scheduled jobs, runs each through a workflow, asks you before it merges, and measures what came of it.</span>
-              </div>
-            )}
+            {!list.length && <p className="muted" style={{ margin: "4px 2px" }}>No factories yet.</p>}
           </div>
         </div>
       </section>
-      {starting ? <StartFactory state={state} onDone={() => setStarting(false)} /> : current ? <Detail key={current.id} f={current} go={go} /> : <div className="page" />}
+      {starting ? (
+        <StartFactory state={state} onDone={() => setStarting(false)} />
+      ) : current ? (
+        <Detail key={current.id} f={current} go={go} />
+      ) : (
+        <div className="page">
+          <div className="empty">
+            <span className="big">No factories yet</span>
+            <span style={{ maxWidth: 520 }}>A factory takes issues, errors or scheduled jobs, runs each through a workflow, asks you before it merges, and measures what came of it.</span>
+            <button className="btn primary" style={{ marginTop: 8 }} onClick={() => setStarting(true)}>Start a factory…</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

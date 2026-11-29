@@ -25,11 +25,12 @@
 import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell } from "electron";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { toolAction } from "@sochen/engine/activity.mjs";
 import { rank } from "@sochen/engine/attention.mjs";
 import { taskDiff } from "@sochen/engine/diff.mjs";
 import { ExternalSessions } from "@sochen/engine/external.mjs";
@@ -48,7 +49,8 @@ import { createContextHelp } from "./context-help.mjs";
 import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations } from "./integrations.mjs";
 import { leftOff } from "./left-off.mjs";
-import { leadsToMerge, needsQueue } from "./needs.mjs";
+import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
+import { leadsToMerge, needsQueue, repoOf, stepLine } from "./needs.mjs";
 import { createNotifier } from "./notify.mjs";
 import { NotificationGate } from "./notify-policy.mjs";
 import { Passkeys } from "./passkey.mjs";
@@ -84,6 +86,17 @@ const USER = (() => {
   } catch {
     return "you";
   }
+})();
+
+/** What the first-run setup suggests for the person's name; they choose what is shown. */
+const SUGGESTED_NAME = (() => {
+  let passwd = "";
+  try {
+    if (process.platform !== "win32") passwd = readFileSync("/etc/passwd", "utf8");
+  } catch {
+    // no passwd file to read: the login is the suggestion
+  }
+  return suggestName({ login: USER, fullName: fullNameFrom(passwd, USER) });
 })();
 
 let settings;
@@ -176,7 +189,7 @@ function usage() {
 function repoList(live) {
   const known = settings.get().repos;
   return known.map((r) => {
-    const here = live.filter((s) => (s.worktree?.repo ?? s.cwd ?? "").toLowerCase().startsWith(r.path.toLowerCase()));
+    const here = live.filter((s) => (repoOf(s) ?? "").toLowerCase().startsWith(r.path.toLowerCase()));
     return { ...r, tasks: here.length, worktrees: here.filter((s) => s.worktree).length, needs: here.filter((s) => s.attention.tier <= 1).length };
   });
 }
@@ -203,7 +216,9 @@ function tagFor(repo) {
   return null;
 }
 
-const repoOf = (s) => s.worktree?.repo ?? s.cwd;
+
+/** The name the person chose, else the one they gave their team; never the OS login. */
+const displayName = () => nameOf(settings?.get(), team?.data?.name ?? null);
 
 function teammates() {
   return team?.view().teammates ?? [];
@@ -219,7 +234,7 @@ function radar(sessions, mates) {
 
 /** Exactly what teammates get of this computer's work: the shared repos' tasks, as team-share.mjs builds them. */
 function sharedNow(sessions) {
-  const owner = team?.data.name ?? USER;
+  const owner = team?.data.name ?? displayName() ?? "a teammate";
   return shareList(sessions, { owner, sharedRepos: settings.get().teamSharedRepos ?? [], tagOf: tagFor }).filter((x) => x.repoTag);
 }
 
@@ -313,7 +328,7 @@ function snapshot() {
       repos: settings.get().repos.map((r) => ({ ...r, shared: isShared(settings.get().teamSharedRepos ?? [], r.path) })),
       preview: sharedNow(sessions),
     },
-    user: USER,
+    me: { name: displayName(), suggested: SUGGESTED_NAME },
     passkeys: passkeys ? passkeys.registered().length : 0,
     platform: process.platform,
     window: { maximized: Boolean(full && !full.isDestroyed() && full.isMaximized()) },
@@ -707,12 +722,12 @@ function promptOrQueue(id, text, extra = {}) {
 function riskyPurpose({ action, id, step }) {
   if (action === "merge") {
     const s = ownTask(id);
-    return { purpose: `merge:${id}`, expected: s.name, describe: `Merge "${s.name}" into ${basename(s.worktree?.repo ?? s.cwd)} as one commit, as ${USER}.` };
+    return { purpose: `merge:${id}`, expected: s.name, describe: `Merge "${s.name}" into ${basename(repoOf(s))} as one commit, as ${displayName() ?? "you"}.` };
   }
   if (action === "runApprove") {
     const run = orchestrator?.get(id);
     if (!run) throw new Error("that run is gone");
-    return { purpose: `run:${id}:${step}`, expected: run.workflow ?? "approve", describe: `Approve "${step}" in ${run.workflow ?? "the workflow"}; it then merges into ${basename(run.repo)}, as ${USER}.` };
+    return { purpose: `run:${id}:${step}`, expected: run.workflow ?? "approve", describe: `Approve "${step}" for "${run.title ?? run.workflow ?? "the run"}"; it then merges into ${basename(run.repo)}, as ${displayName() ?? "you"}.` };
   }
   throw new Error("that action needs no confirmation");
 }
@@ -806,7 +821,14 @@ function thread(id) {
   const s = fleet.get(id);
   if (s) {
     const doc = s.doc();
-    return { cells: doc.cells.slice(-40), plan: s.builder.plan ?? null, model: s.builder.model ?? null, total: doc.cells.length };
+    // Each tool call in plain words ("read src/total.mjs"), never its name.
+    const plain = (part) => {
+      if (part.kind !== "tool" || !part.tool) return part;
+      const { group, past } = toolAction(part.tool.name, part.tool.input, { cwd: s.cwd });
+      return { ...part, tool: { ...part.tool, label: past[0].toUpperCase() + past.slice(1), group } };
+    };
+    const cells = doc.cells.slice(-40).map((cell) => ({ ...cell, parts: cell.parts.map(plain) }));
+    return { cells, plan: s.builder.plan ?? null, model: s.builder.model ?? null, total: doc.cells.length };
   }
   const ext = external.get(id);
   if (ext) {
@@ -853,7 +875,7 @@ function switcher({ text = "", current = null } = {}) {
   const sessions = liveSessions();
   const runs = runList();
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  const task = (s) => ({ id: s.id, title: s.name, agent: s.agentLabel, project: s.worktree?.repo ?? s.cwd, state: s.attention.reason, tier: s.attention.tier, live: true });
+  const task = (s) => ({ id: s.id, title: s.name, agent: s.agentLabel, project: repoOf(s), state: s.attention.reason, tier: s.attention.tier, live: true, ...(s.step ? { step: stepLine(s.step) } : {}) });
   const stored = (t) => ({ id: t.id, title: t.title, agent: t.agent, project: t.project, state: t.status, tier: 3, live: false });
   const query = String(text).trim();
   if (query) {
@@ -866,14 +888,14 @@ function switcher({ text = "", current = null } = {}) {
   }
   const yours = [
     ...sessions.filter((s) => s.attention.tier <= 1).map(task),
-    ...runs.filter((r) => r.waiting.length).map((r) => ({ id: r.id, run: true, title: r.workflow ?? "workflow", agent: "Workflow", project: r.repo, state: r.waiting[0].ask, tier: 0, live: true })),
+    ...runs.filter((r) => r.waiting.length).map((r) => ({ id: r.id, run: true, title: r.title ?? r.workflow ?? "workflow", agent: "Workflow", project: r.repo, state: r.waiting[0].ask, step: `${r.waiting[0].step} in ${r.workflow ?? "a workflow"}`, tier: 0, live: true })),
   ];
   const recent = uiState.recent(current, 6).map((r) => byId.get(r.taskId) ? { ...task(byId.get(r.taskId)), visitedAt: r.visitedAt } : null).filter(Boolean);
   const cur = byId.get(current);
-  const project = cur?.worktree?.repo ?? cur?.cwd ?? null;
+  const project = cur ? repoOf(cur) : null;
   let same = [];
   if (project) {
-    same = sessions.filter((s) => s.id !== current && (s.worktree?.repo ?? s.cwd) === project).map(task);
+    same = sessions.filter((s) => s.id !== current && repoOf(s) === project).map(task);
     try {
       same.push(...store.listTasks({ project, limit: 8 }).filter((t) => !byId.has(t.id)).map(stored));
     } catch {
@@ -1100,11 +1122,14 @@ function registerIpc() {
     return { restored };
   });
   handle("repo:pick", async () => {
-    const pick = await dialog.showOpenDialog(full?.isVisible() ? full : panel, { properties: ["openDirectory"] });
+    const pick = await dialog.showOpenDialog(full?.isVisible() ? full : panel, { title: "Add a repo", properties: ["openDirectory"] });
     if (pick.canceled || !pick.filePaths[0]) return { picked: null };
-    await settings.addRepo(pick.filePaths[0]);
+    // Tasks get their own git worktrees, so only a git repo is added; a folder inside one adds the repo.
+    const root = await repoRoot(pick.filePaths[0]).catch(() => null);
+    if (!root) throw new Error(`${basename(pick.filePaths[0])} is not a git repository. Pick a folder with a .git in it, or run git init there first.`);
+    await settings.addRepo(root);
     factoryHost?.reload();
-    return { picked: pick.filePaths[0] };
+    return { picked: root };
   });
   // Factories: pausing, resuming and taking work in and out of the queue change only the
   // factory's own records; a factory's merges still wait for a person in Needs you.
@@ -1129,6 +1154,8 @@ function registerIpc() {
     // Hooks are switched only through hooks:enable / hooks:disable, after the person has seen the plan.
     // Integrations change only through their own calls, which guard their tokens.
     const { hookToken, hookPort, terminalSessions, integrations: _ignored, ...patch } = input;
+    if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
+    if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
     const contextPath = settings.get().contextServerPath;
     await settings.set(patch);
@@ -1179,7 +1206,7 @@ function registerIpc() {
     const patch = await worktreePatch(s.worktree);
     if (!patch) throw new Error("this task has changed nothing yet");
     const tag = tagFor(s.worktree.repo);
-    const task = shareTask(s.snapshot(), { owner: team.data.name ?? USER, tag });
+    const task = shareTask(s.snapshot(), { owner: team.data.name ?? displayName() ?? "a teammate", tag });
     await inTeam().requestReview({ to: String(to), task, patch, note });
   });
   // Borrow an agent: a prompt the person writes for one teammate, who decides whether to run it.

@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CODEX_NOTE, failingLines, leadsToMerge, needsQueue, taskItem } from "../main/needs.mjs";
+import { CODEX_NOTE, failingLines, leadsToMerge, needsQueue, stepLine, taskItem } from "../main/needs.mjs";
 
 const live = (over = {}) => ({
   id: "t1",
@@ -73,6 +73,31 @@ test("approving a workflow step that leads to a merge is risky; one that does no
   assert.deepEqual(items.map((i) => [i.step, i.actions[0].id, Boolean(i.actions[0].risky)]), [["approve", "runApprove", true], ["ask", "runAnswer", false]]);
   assert.equal(items[0].actions[0].label, "Approve and merge");
   assert.equal(items[0].title, "Merge it?");
+});
+
+test("workflow work is named for the work, with the workflow and step as small text, and never a run id", () => {
+  const run = {
+    id: "run-2c5977711d74",
+    title: "Show skeleton rows while prices load",
+    workflow: "implement-review-merge",
+    repo: "/work/web",
+    status: "running",
+    createdAt: "2026-11-26T08:00:00Z",
+    steps: ["implement", "test", "review", "approve", "merge"].map((name, i, all) => ({ name, kind: name === "approve" ? "person" : name === "merge" ? "merge" : "agent", needs: i ? [all[i - 1]] : [], status: name === "approve" ? "waiting" : "pending", parent: null })),
+    waiting: [{ step: "approve", ask: "Merge it?", answer: "approve" }],
+  };
+  const [item] = needsQueue({ runs: [run] });
+  assert.equal(item.name, "Show skeleton rows while prices load");
+  assert.equal(item.meta, "approve · step 4 of 5 in implement-review-merge · web");
+  assert.equal(item.agentLabel, "Workflow");
+  assert.doesNotMatch(`${item.name} ${item.meta} ${item.title}`, /run-[0-9a-f]/);
+
+  const step = { runId: run.id, workflow: "implement-review-merge", step: "implement", index: 1, total: 5, repo: "/work/web" };
+  assert.equal(stepLine(step), "implement · step 1 of 5 in implement-review-merge");
+  const agent = taskItem(live({ name: "Show skeleton rows while prices load", cwd: "/data/wt/run-2c5977711d74", repo: "/work/web", step }));
+  assert.equal(agent.name, "Show skeleton rows while prices load");
+  assert.equal(agent.meta, "implement · step 1 of 5 in implement-review-merge · web");
+  assert.equal(agent.project, "/work/web");
 });
 
 test("one queue: blocked first, then the longest waiting; stored rows only for tasks not running", () => {

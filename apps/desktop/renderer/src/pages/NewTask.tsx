@@ -13,7 +13,7 @@ import { useAction } from "../ui";
 
 type Inspect = { repo: string | null; branch: string | null; test: { line: string; source: string } | null; workflows: WorkflowInfo[]; errors: string[] };
 
-export function NewTask({ state, go, prefill }: { state: AppState; go: Navigate; prefill?: string }) {
+export function NewTask({ state, go, prefill, from: openFrom = false }: { state: AppState; go: Navigate; prefill?: string; from?: boolean }) {
   const repos = state.settings.repos;
   const ready = state.agents.filter((a) => a.available);
   const [mode, setMode] = useState<"task" | "workflow">("task");
@@ -27,10 +27,11 @@ export function NewTask({ state, go, prefill }: { state: AppState; go: Navigate;
   const [then, setThen] = useState<string[]>([]);
   const [thenText, setThenText] = useState("");
   const [info, setInfo] = useState<Inspect | null>(null);
+  const [inspecting, setInspecting] = useState(false);
   const [workflow, setWorkflow] = useState<number | null>(null);
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [from, setFrom] = useState<Picked | null>(null);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState(openFrom);
   const { error, run, busy } = useAction();
 
   const entry = state.agents.find((a) => a.id === agent);
@@ -46,8 +47,10 @@ export function NewTask({ state, go, prefill }: { state: AppState; go: Navigate;
   useEffect(() => {
     if (!repo) return setInfo(null);
     let current = true;
+    setInspecting(true);
     api().inspectRepo(repo).then((r) => {
       if (!current) return;
+      setInspecting(false);
       setInfo(isError(r) ? null : r);
       if (!isError(r)) setWorkflow(r.workflows[0]?.id ?? null);
     });
@@ -128,19 +131,19 @@ export function NewTask({ state, go, prefill }: { state: AppState; go: Navigate;
               value={repo}
               onChange={async (e) => {
                 if (e.target.value === "__pick") {
-                  const r = await api().pickRepo();
+                  const r = await run(api().pickRepo());
                   if (!isError(r) && r.picked) setRepo(r.picked);
                 } else setRepo(e.target.value);
               }}
             >
-              {!repos.length && <option value="">Pick a folder…</option>}
+              {!repos.length && <option value="">Pick a repo…</option>}
               {repos.map((r) => <option key={r.path} value={r.path} title={r.path}>{r.name}</option>)}
-              <option value="__pick">Another folder…</option>
+              <option value="__pick">Another repo…</option>
             </select>
           </label>
           <label className="label">
             <span>Base branch</span>
-            <input className="field mono" readOnly value={info?.branch ?? (repo && !isRepo ? "not a git repo" : "")} aria-describedby="base-hint" />
+            <input className="field mono" readOnly value={inspecting ? "…" : (info?.branch ?? (repo && !isRepo ? "not a git repo" : ""))} aria-describedby="base-hint" />
             <span id="base-hint" className="hint">The worktree starts from what is checked out.</span>
           </label>
           <label className="label">
@@ -298,7 +301,9 @@ export function NewTask({ state, go, prefill }: { state: AppState; go: Navigate;
           <div><div className="k">Login</div><div>Your {entry?.label ?? "agent"} login, in its own CLI</div></div>
           <div>
             <div className="k">Test gate</div>
-            {info?.test ? (
+            {inspecting ? (
+              <div className="muted">Looking for the repo's tests…</div>
+            ) : info?.test ? (
               <div><code className="mono">{info.test.line}</code>, found in {info.test.source}. Sochen Board runs it after every turn; red holds the next step.</div>
             ) : (
               <div>{repo ? "No test command found, so the next step waits for you after every turn." : "Pick a repo."}</div>

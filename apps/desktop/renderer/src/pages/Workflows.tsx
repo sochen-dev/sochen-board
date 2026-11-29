@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ago, api, clock, folderName, isError, type AppState, type Checkpoint, type Run, type WorkflowInfo } from "../api";
 import { useAct } from "../act";
 import type { Navigate } from "../Shell";
-import { Chip, useAction } from "../ui";
+import { Chip, CopyLine, useAction } from "../ui";
 
 const STATUS: Record<Run["status"], { label: string; tone: "pass" | "failed" | "plain" }> = {
   queued: { label: "queued", tone: "plain" },
@@ -58,6 +58,7 @@ function StartRun({ state, onStarted }: { state: AppState; onStarted: (id: strin
   useEffect(() => {
     if (!repo) return;
     let current = true;
+    setFound(null);
     api().workflows(repo).then((r) => {
       if (!current) return;
       if (isError(r)) return setFound({ workflows: [], errors: [r.error] });
@@ -71,7 +72,7 @@ function StartRun({ state, onStarted }: { state: AppState; onStarted: (id: strin
   }, [repo]);
   const wf = found?.workflows.find((w) => w.id === picked) ?? null;
   const missing = wf ? Object.entries(wf.inputs).some(([k, i]) => i.required && !(inputs[k] ?? i.default ?? "").trim()) : true;
-  if (!repos.length) return <p className="muted">Add a repo first; its workflows live in .sochen/workflows.</p>;
+  if (!repos.length) return <p className="muted" style={{ margin: "4px 2px" }}>Add a repo in Repos first; its workflows live in .sochen/workflows.</p>;
   return (
     <form
       className="card card-pad label"
@@ -89,7 +90,8 @@ function StartRun({ state, onStarted }: { state: AppState; onStarted: (id: strin
           {repos.map((r) => <option key={r.path} value={r.path}>{r.name}</option>)}
         </select>
         <select className="field grow" aria-label="Workflow" value={picked ?? ""} onChange={(e) => setPicked(Number(e.target.value))} disabled={!found?.workflows.length}>
-          {!found?.workflows.length && <option value="">No workflows in .sochen/workflows</option>}
+          {!found && <option value="">Reading .sochen/workflows…</option>}
+          {found && !found.workflows.length && <option value="">No workflows in .sochen/workflows</option>}
           {found?.workflows.map((w) => <option key={w.id} value={w.id}>{w.name} · v{w.version}</option>)}
         </select>
       </div>
@@ -101,7 +103,7 @@ function StartRun({ state, onStarted }: { state: AppState; onStarted: (id: strin
         </label>
       ))}
       {found?.errors.slice(0, 3).map((line) => <span key={line} className="error mono">{line}</span>)}
-      <div className="row" style={{ justifyContent: "flex-end" }}>
+      <div className="row">
         <button type="submit" className="btn primary" disabled={!wf || missing || busy}>{busy ? "Starting…" : "Start run"}</button>
       </div>
       {error && <span className="error">{error}</span>}
@@ -109,9 +111,43 @@ function StartRun({ state, onStarted }: { state: AppState; onStarted: (id: strin
   );
 }
 
+/** The run's own ids and folders, for copying: kept out of the headings. */
+function RunDetails({ run }: { run: Run }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const rows: [string, string | null][] = [["Run", run.id], ["Branch", run.branch], ["Worktree", run.worktree], ["Repo", run.repo]];
+  useEffect(() => {
+    if (!open) return;
+    box.current?.focus();
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener("mousedown", away);
+    return () => window.removeEventListener("mousedown", away);
+  }, [open]);
+  const close = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+  return (
+    <div style={{ position: "relative" }}>
+      <button ref={button} className="btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>Details</button>
+      {open && (
+        <div ref={box} tabIndex={-1} role="dialog" aria-label="Run details" className="card popover" onKeyDown={(e) => e.key === "Escape" && close()}>
+          <dl className="details-dl">
+            {rows.filter(([, v]) => v).map(([k, v]) => (
+              <div key={k}><dt>{k}</dt><dd><CopyLine text={v!} /></dd></div>
+            ))}
+            <div><dt>Started</dt><dd className="mono">{new Date(run.createdAt).toLocaleString()}</dd></div>
+          </dl>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RunDetail({ run, state }: { run: Run; state: AppState }) {
   const [step, setStep] = useState<string | null>(null);
-  const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
+  const [checkpoints, setCheckpoints] = useState<Checkpoint[] | null>(null);
   const [text, setText] = useState("");
   const { error, run: call, busy } = useAction();
   const { act, error: actError } = useAct();
@@ -133,20 +169,23 @@ function RunDetail({ run, state }: { run: Run; state: AppState }) {
   const stamp = run.steps.map((s) => `${s.name}:${s.status}:${s.attempts}`).join("|");
 
   useEffect(() => {
-    api().checkpoints(run.id).then((r) => !isError(r) && setCheckpoints(r.checkpoints));
+    api().checkpoints(run.id).then((r) => setCheckpoints(isError(r) ? [] : r.checkpoints));
   }, [run.id, stamp]);
 
-  const mine = checkpoints.filter((c) => c.step === selected?.name);
+  const mine = (checkpoints ?? []).filter((c) => c.step === selected?.name);
   const s = STATUS[run.status];
   return (
-    <section className="page" aria-label={`Run ${run.workflow}`}>
-      <div className="page-head" style={{ flexWrap: "wrap" }}>
-        <h1>{run.workflow ?? "workflow"}</h1>
+    <section className="page" aria-label={`Run: ${run.title}`}>
+      <div className="page-head run-head">
+        <span className="run-title">
+          <h1 className="ellipsis" title={run.title}>{run.title}</h1>
+          <span className="sub">{run.workflow ?? "workflow"} · {folderName(run.repo)} · {run.attemptsUsed} of {run.maxAttempts} tries used</span>
+        </span>
         <Chip tone={s.tone}>{s.label}</Chip>
-        <span className="sub mono">{folderName(run.repo)}{run.branch ? ` · ${run.branch}` : ""} · tries {run.attemptsUsed}/{run.maxAttempts}</span>
         <span className="grow" />
-        {(run.status === "running" || run.status === "queued") && <button className="btn" onClick={() => call(api().cancelRun(run.id))}>Cancel run</button>}
-        {(run.status === "failed" || run.status === "canceled") && <button className="btn primary" onClick={() => call(api().retryRun(run.id))}>Retry</button>}
+        <RunDetails run={run} />
+        {(run.status === "running" || run.status === "queued") && <button className="btn" disabled={busy} onClick={() => call(api().cancelRun(run.id))}>Cancel run</button>}
+        {(run.status === "failed" || run.status === "canceled") && <button className="btn primary" disabled={busy} onClick={() => call(api().retryRun(run.id))}>Retry</button>}
       </div>
       {run.reason && <p className={run.status === "failed" ? "error" : "muted"} style={{ marginTop: 0 }}>{run.reason}</p>}
       {(run.source || run.notifications?.length) ? (
@@ -228,14 +267,16 @@ function RunDetail({ run, state }: { run: Run; state: AppState }) {
                 {need.actions.map((a) => (
                   <button key={a.id} className={`btn ${a.primary ? "primary" : ""}`} disabled={a.needsText && !text.trim()} onClick={() => act(need, a, a.needsText ? text : undefined)}>{a.label}</button>
                 ))}
-                {need.actions.some((a) => a.risky) && <span className="acting">Approving as {state.user} · passkey or security key</span>}
+                {need.actions.some((a) => a.risky) && <span className="acting">{state.me.name ? `Approving as ${state.me.name} · ` : ""}passkey or security key</span>}
               </div>
               {actError && <span className="error">{actError}</span>}
             </div>
           )}
           <div className="label">
             <span className="hint">Checkpoints · a hidden git ref after every agent turn; rolling back saves what it replaces first</span>
-            {mine.length ? (
+            {!checkpoints ? (
+              <span className="muted">Reading checkpoints…</span>
+            ) : mine.length ? (
               <ul className="plan">
                 {mine.map((c) => (
                   <li key={c.seq} style={{ alignItems: "center" }}>
@@ -262,11 +303,11 @@ export function Workflows({ state, runId, go }: { state: AppState; runId: string
   const current = state.runs.find((r) => r.id === runId) ?? state.runs[0] ?? null;
   return (
     <div style={{ display: "flex", flex: "1 1 auto", minHeight: 0 }}>
-      <section style={{ width: 360, flex: "0 0 360px", borderRight: "1px solid var(--line)", display: "flex", flexDirection: "column", minHeight: 0 }} aria-label="Runs">
+      <section className="list-col" aria-label="Runs">
         <div className="page-head" style={{ padding: "20px 16px 8px", margin: 0 }}>
           <h1>Workflows</h1>
           <span className="grow" />
-          <button className="btn" aria-expanded={starting} onClick={() => setStarting(!starting)}>{starting ? "Close" : "Start…"}</button>
+          <button className="btn" aria-expanded={starting} onClick={() => setStarting(!starting)}>{starting ? "Close" : "Start a run…"}</button>
         </div>
         <div style={{ overflowY: "auto", padding: "4px 10px", display: "flex", flexDirection: "column", gap: 10 }}>
           {starting && <StartRun state={state} onStarted={(id) => { setStarting(false); go({ route: "workflows", runId: id }); }} />}
@@ -275,23 +316,28 @@ export function Workflows({ state, runId, go }: { state: AppState; runId: string
               <button key={r.id} role="listitem" className="run-row" aria-current={current?.id === r.id ? "true" : undefined} onClick={() => go({ route: "workflows", runId: r.id })}>
                 <span className={`mark ${r.waiting.length ? "needs" : r.status === "failed" ? "failed" : r.status === "running" ? "working live" : r.status === "succeeded" ? "done" : "idle"}`} aria-hidden="true" />
                 <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                  <b className="ellipsis">{r.workflow ?? "workflow"}</b>
-                  <span className="muted ellipsis" style={{ fontSize: 12 }}>{folderName(r.repo)} · {r.waiting.length ? "asks you" : r.steps.find((s) => s.status === "running")?.name ?? STATUS[r.status].label}</span>
+                  <b className="ellipsis" title={r.title}>{r.title}</b>
+                  <span className="muted ellipsis" style={{ fontSize: 12 }}>{r.workflow ?? "workflow"} · {folderName(r.repo)} · {r.waiting.length ? "asks you" : r.steps.find((s) => s.status === "running")?.name ?? STATUS[r.status].label}</span>
                 </span>
                 <Chip tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Chip>
                 <span className="count mono">{ago(r.createdAt)}</span>
               </button>
             ))}
-            {!state.runs.length && (
-              <div className="empty">
-                <span className="big">No runs yet</span>
-                <span>Put a workflow in a repo's .sochen/workflows and start it here. A run survives the app closing and carries on when Sochen Board next starts.</span>
-              </div>
-            )}
+            {!state.runs.length && !starting && <p className="muted" style={{ margin: "4px 2px" }}>No runs yet.</p>}
           </div>
         </div>
       </section>
-      {current ? <RunDetail key={current.id} run={current} state={state} /> : <div className="page" />}
+      {current ? (
+        <RunDetail key={current.id} run={current} state={state} />
+      ) : (
+        <div className="page">
+          <div className="empty">
+            <span className="big">No workflow runs yet</span>
+            <span style={{ maxWidth: 520 }}>A workflow is a repo's own recipe in .sochen/workflows: build, test, review, ask you, merge. Each run keeps going if the app closes, and picks up when Sochen Board starts again.</span>
+            {!starting && <button className="btn primary" style={{ marginTop: 8 }} onClick={() => setStarting(true)}>Start a run…</button>}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

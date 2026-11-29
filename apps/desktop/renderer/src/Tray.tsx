@@ -21,7 +21,7 @@ function PopupItem({ item }: { item: NeedItem }) {
   // A teammate's request is read in full in Needs you before anything runs or is sent.
   const quick = item.actions.some((a) => a.risky) || item.source === "team" ? [] : item.actions.filter((a) => !a.needsText && a.id !== "close" && a.id !== "seen").slice(0, 2);
   const open = () => api().openFull(item.source === "run" ? { runId: item.id } : item.source === "task" ? { taskId: item.id } : { route: "needs" });
-  const agent = item.meta.split(" · ")[0];
+  const agent = item.agentLabel ?? item.meta.split(" · ")[0];
   const why =
     item.kind === "permission" ? <>{agent} wants to run <span className="mono">{item.command}</span></> :
     failedKind(item) ? <>{agent} · <span className="red">{item.chips.find((c) => c.tone === "failed")?.text ?? item.title.toLowerCase()}</span></> :
@@ -81,7 +81,7 @@ export function TrayPopup({ state }: { state: AppState }) {
         <h1>Needs you</h1>
         {state.needs.length > 0 && <span className="badge">{state.needs.length}</span>}
         <span className="grow" />
-        <span className="muted" style={{ fontSize: 12 }}>{state.user}</span>
+        {state.me.name && <span className="muted" style={{ fontSize: 12 }}>{state.me.name}</span>}
       </div>
       <div className="p-items" role="list">
         {state.needs.slice(0, 5).map((i) => <PopupItem key={i.key} item={i} />)}

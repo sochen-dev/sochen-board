@@ -48,6 +48,10 @@ export const DEFAULTS = {
   teamSharedRepos: [],
   // Linux without a keyring: keep team secrets with a fixed key, only once the person chose that.
   teamPlainVault: false,
+  // The name the person chose: the title bar, the tray, what teammates see. Null until they choose.
+  displayName: null,
+  // The first-run setup is done or skipped. A settings file from before the setup counts as done.
+  setupDone: true,
 };
 
 export class Settings {
@@ -62,7 +66,9 @@ export class Settings {
     try {
       text = await readFile(this.file, "utf8");
     } catch {
-      return this.value; // first run
+      // First run: the setup shows until it is finished or skipped.
+      this.value.setupDone = false;
+      return this.value;
     }
     try {
       this.value = { ...DEFAULTS, ...JSON.parse(text) };

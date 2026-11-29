@@ -38,10 +38,27 @@ function chipsOf(s) {
   return chips;
 }
 
+/** The repo a task's work is for (a workflow step runs in its run's own worktree). */
+export const repoOf = (s) => s.repo ?? s.worktree?.repo ?? s.cwd;
+
+/** Where a workflow step sits, as small secondary text: "implement · step 1 of 5 in implement-review-merge". */
+export function stepLine(step) {
+  if (!step?.step) return null;
+  const where = step.index && step.total ? ` · step ${step.index} of ${step.total}` : "";
+  return `${step.step}${where}${step.workflow ? ` in ${step.workflow}` : ""}`;
+}
+
+/** A run's step by name, and its place among the run's top-level steps. */
+function placeOf(run, name) {
+  const top = run.steps.filter((s) => !s.parent);
+  const index = top.findIndex((s) => s.name === name);
+  return { runId: run.id, workflow: run.workflow, step: name, index: index + 1, total: top.length, repo: run.repo };
+}
+
 /** One live task as a queue item, or null when it does not wait on the person. */
 export function taskItem(s) {
   if (s.attention.tier > 1) return null;
-  const meta = `${s.agentLabel} · ${base(s.worktree?.repo ?? s.cwd)}${s.external ? " · from your terminal" : ""}`;
+  const meta = [stepLine(s.step) ?? s.agentLabel, base(repoOf(s)), s.external ? "from your terminal" : null].filter(Boolean).join(" · ");
   const item = {
     key: `task:${s.id}`,
     source: "task",
@@ -51,7 +68,8 @@ export function taskItem(s) {
     since: s.attention.since,
     meta,
     agent: s.agent,
-    project: s.worktree?.repo ?? s.cwd,
+    agentLabel: s.agentLabel,
+    project: repoOf(s),
     chips: chipsOf(s),
     detail: null,
     actions: [],
@@ -71,7 +89,7 @@ export function taskItem(s) {
       kind: "permission",
       title: `${s.agentLabel} wants to ${verb}`,
       command: p.toolCall?.title ?? "Permission requested",
-      detail: `In ${s.worktree ? `its own worktree, on ${s.worktree.branch}` : base(s.cwd)}.${s.worktree ? " Your checkout is not touched." : ""}`,
+      detail: `In ${s.worktree ? `its own worktree, on ${s.worktree.branch}` : s.step ? `the workflow's own worktree for ${base(repoOf(s))}` : base(s.cwd)}.${s.worktree || s.step ? " Your checkout is not touched." : ""}`,
       state: "asks",
       reply: false,
       actions: [
@@ -162,18 +180,20 @@ export function runItems(run) {
   return run.waiting.map((w) => {
     const step = run.steps.find((s) => s.name === w.step);
     const risky = leadsToMerge(run, w.step);
+    const name = run.title ?? run.workflow ?? "workflow";
     return {
       key: `run:${run.id}:${w.step}`,
       source: "run",
       id: run.id,
-      name: run.workflow ?? "workflow",
+      name,
+      agentLabel: "Workflow",
       step: w.step,
       attempt: step?.attempt?.id ?? 0,
       tier: 0,
       since: run.startedAt ?? run.createdAt,
       kind: "person",
-      title: firstLine(w.ask) || `${run.workflow ?? "A workflow"} asks you`,
-      meta: `Workflow · ${base(run.repo)}`,
+      title: firstLine(w.ask) || `${name}: asks you`,
+      meta: `${stepLine(placeOf(run, w.step))} · ${base(run.repo)}`,
       project: run.repo,
       detail: w.ask,
       state: "asks",
@@ -202,6 +222,7 @@ export function storedItem(row) {
     kind: "stored",
     title: row.title,
     meta: `${row.agent ?? "Agent"} · ${base(row.project)} · not running now`,
+    agentLabel: row.agent ?? "Agent",
     project: row.project,
     detail: row.reason,
     state: row.tier === 0 ? "needs" : "review",

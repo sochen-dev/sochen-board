@@ -10,11 +10,11 @@ import { useAct } from "../act";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip } from "../ui";
 
-function Decision({ item, user, go, replyRef }: { item: NeedItem; user: string; go: Navigate; replyRef: React.RefObject<HTMLInputElement | null> }) {
+function Decision({ item, user, go, replyRef }: { item: NeedItem; user: string | null; go: Navigate; replyRef: React.RefObject<HTMLInputElement | null> }) {
   const { act, error, busy } = useAct();
   const [text, setText] = useState("");
   useEffect(() => setText(""), [item.key]);
-  const agent = item.meta.split(" · ")[0];
+  const agent = item.agentLabel ?? item.meta.split(" · ")[0];
   const risky = item.actions.some((a) => a.risky);
   const needsText = item.actions.some((a) => a.needsText);
   const open = () => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : item.source === "team" ? go({ route: "team" }) : go({ route: "task", taskId: item.id }));
@@ -75,7 +75,7 @@ function Decision({ item, user, go, replyRef }: { item: NeedItem; user: string; 
           </button>
         ))}
         <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : "the thread"}</button>
-        <span className="acting">{risky ? `Approving as ${user} · passkey or security key, checked by Sochen Board` : item.source === "team" ? `Answering as ${user} · nothing runs or is sent without you` : `Answering as ${user} · one click, your own agent`}</span>
+        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </section>
@@ -123,12 +123,28 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [items, index, current, act, go]);
 
+  if (!items.length) {
+    return (
+      <div className="page">
+        <div className="page-head">
+          <h1>Needs you</h1>
+          <span className="sub">Agents never approve. You do{state.me.name ? `, as ${state.me.name},` : ""} on this computer.</span>
+        </div>
+        <div className="empty">
+          <span className="big">Nothing needs you.</span>
+          <span>{state.counts.working ? `${state.counts.working} agent${state.counts.working === 1 ? " is" : "s are"} working.` : "Your agents are idle."} When one asks, it shows here, in the tray and on the pill.</span>
+          <span style={{ maxWidth: 560 }}>Only your move interrupts you: a permission, a question, a held step, red tests, a stopped agent, or a workflow asking. Finished work waits in the tray's digest.</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="needs-page">
       <section className="queue-col" aria-label="Queue">
         <div className="page-head">
           <h1>Needs you</h1>
-          <span className="sub">Agents never approve. You do, as {state.user} on this computer.</span>
+          <span className="sub">Agents never approve. You do{state.me.name ? `, as ${state.me.name},` : ""} on this computer.</span>
         </div>
         <div className="q-list" role="listbox" aria-label="Waiting on you" ref={listRef}>
           {items.map((item) => (
@@ -149,23 +165,10 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
               <span className={`st ${item.state}`}>{item.state}</span>
             </button>
           ))}
-          {!items.length && (
-            <div className="empty">
-              <span className="big">Nothing needs you</span>
-              <span>{state.counts.working ? `${state.counts.working} agent${state.counts.working === 1 ? " is" : "s are"} working.` : "Your agents are idle."} New asks show up here, in the tray and on the pill.</span>
-            </div>
-          )}
         </div>
         <div className="keys" aria-label="Keys"><span>J K move</span><span>A approve</span><span>D deny</span><span>R reply</span><span>Enter open</span></div>
       </section>
-      {current ? (
-        <Decision item={current} user={state.user} go={go} replyRef={replyRef} />
-      ) : (
-        <section className="decision">
-          <h2>All clear</h2>
-          <p className="muted" style={{ margin: 0 }}>Only "your move" interrupts you: a permission, a question, a held step, red tests, a stopped agent, or a workflow asking. Finished work waits in the tray's digest.</p>
-        </section>
-      )}
+      {current && <Decision item={current} user={state.me.name} go={go} replyRef={replyRef} />}
     </div>
   );
 }

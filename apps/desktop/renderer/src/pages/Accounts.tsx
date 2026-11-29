@@ -90,6 +90,33 @@ function TerminalSessions({ hooks }: { hooks: AppState["hooks"] }) {
   );
 }
 
+/** The name in the title bar and what teammates see; saved when the field is left. */
+function YourName({ name, suggested, save }: { name: string | null; suggested: string; save: (name: string | null) => void }) {
+  const [draft, setDraft] = useState(name ?? "");
+  useEffect(() => setDraft(name ?? ""), [name]);
+  const commit = () => {
+    const next = draft.trim() || null;
+    if (next !== (name ?? null)) save(next);
+  };
+  return (
+    <Row label="Your name" hint="In the title bar, and what teammates see unless you give a team another name.">
+      <input
+        className="field"
+        style={{ width: 240 }}
+        aria-label="Your name"
+        maxLength={60}
+        placeholder={suggested || "Your name"}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+        }}
+      />
+    </Row>
+  );
+}
+
 const CONTEXT_STATE: Record<ContextStatus["state"], string> = {
   idle: "Off until a task needs it",
   missing: "Not found",
@@ -185,6 +212,13 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
 
           <section ref={settingsRef} aria-label="Settings" style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 12 }}>
             <h1>Settings</h1>
+            <div className="card card-pad">
+              <h2>You</h2>
+              <YourName name={s.displayName} suggested={state.me.suggested} save={(displayName) => set({ displayName })} />
+              <Row label="Setup" hint="The four first-run steps: your agents, a repo, your name and a first task.">
+                <button className="btn" onClick={() => set({ setupDone: false })}>Run setup again</button>
+              </Row>
+            </div>
             <div className="card card-pad">
               <h2>Notifications</h2>
               <Row label="Notifications" hint="Only your move interrupts: a permission, a question, a held step, red tests, a stopped agent, a workflow asking. The rest waits in the tray's digest.">

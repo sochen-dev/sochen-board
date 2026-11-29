@@ -74,7 +74,7 @@ function NoTeam({ view, user }: { view: TeamView; user: string }) {
       )}
       {view.available.weak && <p className="hint">{view.available.reason}</p>}
       <div style={{ display: "flex", gap: 24, alignItems: "flex-start" }}>
-        <div className="grow" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+        <div className="grow" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 16 }}>
           <form
             className="card card-pad"
             style={{ display: "flex", flexDirection: "column", gap: 12 }}
@@ -368,5 +368,5 @@ function InTeam({ state, view, go }: { state: AppState; view: TeamView; go: Navi
 export function TeamPage({ state, go }: { state: AppState; go: Navigate }) {
   const view = state.team;
   if (!view) return <div className="page"><p className="muted">Teams are not available.</p></div>;
-  return view.team ? <InTeam state={state} view={view} go={go} /> : <NoTeam view={view} user={state.user} />;
+  return view.team ? <InTeam state={state} view={view} go={go} /> : <NoTeam view={view} user={state.me.name ?? state.me.suggested} />;
 }

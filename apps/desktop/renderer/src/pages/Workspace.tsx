@@ -5,7 +5,7 @@
  * unsent comments) is kept in the store and put back when you return.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, clock, folderName, isError, type AppState, type DiffFile, type Session, type TaskUi, type Thread, type ThreadPart } from "../api";
+import { api, clock, folderName, isError, stepLine, type AppState, type DiffFile, type Session, type TaskUi, type Thread, type ThreadPart } from "../api";
 import { useConfirm } from "../Confirm";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
@@ -17,21 +17,21 @@ type Tab = "diff" | "terminal" | "preview";
 /** Save a patch of this task's UI state (the main process coalesces writes). */
 const save = (id: string, patch: Partial<Record<keyof TaskUi, unknown>>) => api().uiSet(id, patch);
 
+/** One line for a run of tool calls: "Read 2 files, edited 1 file, ran 1 command". */
 function toolsSummary(tools: NonNullable<ThreadPart["tool"]>[]) {
-  const n = (re: RegExp) => tools.filter((t) => re.test(t.name)).length;
+  const n = (group: string) => tools.filter((t) => (t.group ?? "other") === group).length;
+  const count = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
   const parts: string[] = [];
-  const read = n(/^(Read|read)$/);
-  const edit = n(/^(Edit|Write|MultiEdit|NotebookEdit|edit)$/);
-  const run = n(/^(Bash|PowerShell|execute|command)$/i);
-  const search = n(/^(Grep|Glob|search)$/i);
-  const other = tools.length - read - edit - run - search;
-  if (read) parts.push(`read ${read} file${read === 1 ? "" : "s"}`);
-  if (edit) parts.push(`edited ${edit} file${edit === 1 ? "" : "s"}`);
-  if (run) parts.push(`ran ${run} command${run === 1 ? "" : "s"}`);
-  if (search) parts.push(`searched ${search} time${search === 1 ? "" : "s"}`);
-  if (other) parts.push(`${other} other tool${other === 1 ? "" : "s"}`);
+  if (n("read")) parts.push(`read ${count(n("read"), "file")}`);
+  if (n("edit")) parts.push(`edited ${count(n("edit"), "file")}`);
+  if (n("run")) parts.push(`ran ${count(n("run"), "command")}`);
+  if (n("search")) parts.push(`searched ${count(n("search"), "time")}`);
+  if (n("web")) parts.push(`looked up ${count(n("web"), "page")}`);
+  if (n("helper")) parts.push(`asked ${count(n("helper"), "helper agent")}`);
+  const other = n("other") + n("plan");
+  if (other) parts.push(`${count(other, "other step")}`);
   const text = parts.join(", ");
-  return text ? text[0].toUpperCase() + text.slice(1) : "Tools";
+  return text ? text[0].toUpperCase() + text.slice(1) : "Worked";
 }
 
 function Cell({ cell, agent, model, last, s }: { cell: Thread["cells"][number]; agent: string; model: string | null; last: boolean; s: Session | null }) {
@@ -69,7 +69,7 @@ function Cell({ cell, agent, model, last, s }: { cell: Thread["cells"][number]; 
               {b.tools.map((t) => (
                 <li key={t.id} className={t.isError ? "err" : undefined}>
                   <span>{t.isError ? "✗" : t.status === "in_progress" ? "…" : "✓"}</span>
-                  <span className="t" title={String(t.input.title ?? t.name)}>{String(t.input.title ?? t.name)}</span>
+                  <span className="t" title={t.label ?? "Used a tool"}>{t.label ?? "Used a tool"}</span>
                 </li>
               ))}
             </ul>
@@ -101,6 +101,7 @@ function Cell({ cell, agent, model, last, s }: { cell: Thread["cells"][number]; 
 
 function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: TaskUi | null; live: boolean }) {
   const [thread, setThread] = useState<Thread | null>(null);
+  const [threadError, setThreadError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const { error, run, busy } = useAction();
   const scroller = useRef<HTMLDivElement>(null);
@@ -109,7 +110,14 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
 
   useEffect(() => {
     let current = true;
-    api().thread(id).then((r) => current && !isError(r) && setThread(r));
+    api().thread(id).then((r) => {
+      if (!current) return;
+      if (isError(r)) setThreadError(r.error);
+      else {
+        setThreadError(null);
+        setThread(r);
+      }
+    });
     return () => {
       current = false;
     };
@@ -155,6 +163,8 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
   return (
     <section className="thread-col" aria-label="Thread">
       <div className="thread" ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Messages">
+        {!thread && !threadError && <p className="muted" role="status">Reading the thread…</p>}
+        {threadError && <p className="error" role="alert">Could not read the thread: {threadError}</p>}
         {thread?.stored && <p className="hint">This task is not running now. Its prompts and the agent's replies are kept in the local store.</p>}
         {thread && thread.total > thread.cells.length && <p className="hint">{thread.total - thread.cells.length} earlier turns are not shown.</p>}
         {thread?.cells.map((c, i) => <Cell key={i} cell={c} agent={agent} model={thread.model} last={i === thread.cells.length - 1} s={s} />)}
@@ -286,7 +296,7 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
   return (
     <div className="tab-body" ref={scroller} onScroll={onScroll}>
       <div className="row">
-        <span className="muted">{s.worktree ? `Against the commit ${s.name} started from, in its own worktree.` : "Against HEAD, in your checkout."}</span>
+        <span className="muted">{s.worktree ? "Against the commit it started from, in its own worktree." : s.step ? "Against the commit the run started from, in its own worktree." : "Against HEAD, in your checkout."}</span>
         <span className="grow" />
         <button className="btn small" onClick={load}>Refresh</button>
       </div>
@@ -521,8 +531,11 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
     <header className="ws-head">
       <div className="ws-title">
         <AgentChip label={s.agentLabel} />
-        <h1 className="ellipsis">{s.name}</h1>
-        {s.worktree && <span className="mono muted ellipsis">{s.worktree.branch}</span>}
+        <h1 className="ellipsis" title={s.name}>{s.name}</h1>
+        {s.worktree && <span className="mono muted ellipsis" style={{ flex: "0 1 auto" }}>{s.worktree.branch}</span>}
+        {s.step && (
+          <button className="link step-link ellipsis" onClick={() => go({ route: "workflows", runId: s.step!.runId })} title="Open the run">{stepLine(s.step)}</button>
+        )}
         {s.external && <Chip>from your terminal</Chip>}
         <div className="ws-actions">
           <div style={{ position: "relative" }}>

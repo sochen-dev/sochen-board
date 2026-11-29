@@ -38,7 +38,8 @@ agent. Read them before your first change.
   (`renderer/`, built with Vite). Logic lives in `main/` as small modules
   with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
   `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
-  `context-help.mjs`, `integrations.mjs`, `secrets.mjs`, `factories.mjs`);
+  `context-help.mjs`, `integrations.mjs`, `secrets.mjs`, `factories.mjs`,
+  `me.mjs`);
   `index.mjs` wires them to Electron, and the pages only render what it
   sends. Teams live in `team.mjs` (membership, the mailbox loop,
   requests), `team-crypto.mjs` (node:crypto only), `team-vault.mjs`

@@ -68,6 +68,10 @@ export interface Session {
   error: string | null;
   /** A Claude Code session the person started in their own terminal. */
   external?: boolean;
+  /** The repo the work is for, even when it runs in a workflow's own worktree. */
+  repo?: string;
+  /** A workflow step's place in its run. */
+  step?: StepPlace | null;
   attention: { tier: 0 | 1 | 2 | 3; reason: string; since: string | null };
 }
 
@@ -81,6 +85,16 @@ export interface Agent {
   reason: string | null;
   permissions: { id: Permission; label: string; hint: string }[];
   permissionNote: string | null;
+}
+
+/** Where a workflow step's agent sits in its run. */
+export interface StepPlace {
+  runId: string;
+  workflow: string;
+  step: string;
+  index: number;
+  total: number;
+  repo: string;
 }
 
 export interface AgentInfo extends Agent {
@@ -104,6 +118,8 @@ export interface SourceRef {
 
 export interface Run {
   id: string;
+  /** What the run works on, in the person's words. */
+  title: string;
   workflow: string | null;
   version: number | null;
   repo: string;
@@ -216,6 +232,8 @@ export interface Settings {
   contextServerPath: string | null;
   teamSharedRepos: string[];
   teamPlainVault: boolean;
+  displayName: string | null;
+  setupDone: boolean;
 }
 
 /** The local context server, as the main process sees it. */
@@ -264,6 +282,8 @@ export interface NeedItem {
   detail: string | null;
   state: string;
   agent?: string;
+  /** The agent's name for its chip, or "Workflow". */
+  agentLabel?: string;
   project: string | null;
   chips: { text: string; tone: Tone }[];
   actions: { id: string; label: string; primary?: boolean; risky?: boolean; option?: string; needsText?: boolean }[];
@@ -475,7 +495,8 @@ export interface AppState {
   team: TeamView | null;
   conflicts: Record<string, Overlap[]>;
   teamShare: { repos: { path: string; name: string; shared: boolean }[]; preview: SharedTask[] };
-  user: string;
+  /** The name the person chose (null until they do), and what setup suggests. */
+  me: { name: string | null; suggested: string };
   passkeys: number;
   platform: string;
   window: { maximized: boolean };
@@ -525,7 +546,17 @@ export interface ThreadPart {
   kind: "text" | "thinking" | "tool";
   text?: string;
   at?: string;
-  tool?: { id: string; name: string; input: Record<string, unknown>; result?: string; isError: boolean; status?: string };
+  tool?: {
+    id: string;
+    name: string;
+    input: Record<string, unknown>;
+    result?: string;
+    isError: boolean;
+    status?: string;
+    /** What it did, in plain words: "Read src/total.mjs". */
+    label?: string;
+    group?: "read" | "edit" | "run" | "search" | "web" | "plan" | "helper" | "other";
+  };
 }
 
 export interface Thread {
@@ -573,6 +604,8 @@ export interface SwitchItem {
   tier: number;
   live: boolean;
   run?: boolean;
+  /** A workflow step's place, as small text. */
+  step?: string;
   visitedAt?: string;
   field?: string;
   snippet?: string;
@@ -751,6 +784,16 @@ export function monogram(label: string | null | undefined): string {
   const words = l.split(/\s+/).filter(Boolean);
   if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
   return l.slice(0, 2).toUpperCase() || "AG";
+}
+
+/** The repo a task's work is for. */
+export const repoOf = (s: Pick<Session, "repo" | "worktree" | "cwd">) => s.repo ?? s.worktree?.repo ?? s.cwd;
+
+/** Where a workflow step sits, as small secondary text: "implement · step 1 of 5 in implement-review-merge". */
+export function stepLine(step: StepPlace | null | undefined): string | null {
+  if (!step?.step) return null;
+  const where = step.index && step.total ? ` · step ${step.index} of ${step.total}` : "";
+  return `${step.step}${where}${step.workflow ? ` in ${step.workflow}` : ""}`;
 }
 
 export const isError = (r: unknown): r is { error: string } => Boolean(r && typeof r === "object" && "error" in r);

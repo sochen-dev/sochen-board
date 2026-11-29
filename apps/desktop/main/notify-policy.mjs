@@ -21,7 +21,7 @@
 export function itemOf(s) {
   if (!s) return null;
   const who = `${s.agentLabel} · ${s.name}`;
-  const project = s.worktree?.repo ?? s.cwd ?? null;
+  const project = s.repo ?? s.worktree?.repo ?? s.cwd ?? null;
   const base = { taskId: s.id, project };
   if (s.status === "blocked" && s.pendingPermission) {
     const p = s.pendingPermission;
@@ -64,7 +64,7 @@ export function runItemOf(run, waiting) {
     runId: run.id,
     step: waiting.step,
     project: run.repo,
-    title: `${run.workflow ?? "A workflow"} asks you`,
+    title: `Workflow · ${run.title ?? run.workflow ?? "a run"} asks you`,
     body: waiting.ask,
   };
 }

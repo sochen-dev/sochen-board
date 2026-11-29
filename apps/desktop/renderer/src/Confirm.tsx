@@ -75,7 +75,7 @@ async function ceremony(c: Challenge, signal: AbortSignal): Promise<Proof> {
 
 type Phase = "ready" | "waiting" | "typed";
 
-export function ConfirmHost({ user, platform, children }: { user: string; platform: string; children: React.ReactNode }) {
+export function ConfirmHost({ user, platform, children }: { user: string | null; platform: string; children: React.ReactNode }) {
   const [open, setOpen] = useState<{ challenge: Challenge; resolve: (p: Proof | null) => void } | null>(null);
   const [phase, setPhase] = useState<Phase>("ready");
   const [error, setError] = useState<string | null>(null);
@@ -149,7 +149,7 @@ export function ConfirmHost({ user, platform, children }: { user: string; platfo
             <div className="center">
               <Fingerprint />
               <h2 id="confirm-title">Confirm with your passkey or security key</h2>
-              <span className="who">Approving as {user}</span>
+              <span className="who">{user ? `Approving as ${user}` : "Approving on this computer"}</span>
               <span>{c.describe}</span>
             </div>
             {phase === "typed" ? (

@@ -41,6 +41,16 @@ test("the hooks are commands that name no port and hold no secret", () => {
   assert.equal(win.command, `$env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\Program Files\\it''s.exe' 'C:\\s.mjs'`);
 });
 
+test("a Windows path with a typographic quote stays one literal argument in PowerShell", () => {
+  // PowerShell closes a single-quoted string at U+2018, U+2019, U+201A and U+201B too.
+  for (const q of ["\u2018", "\u2019", "\u201A", "\u201B"]) {
+    const win = hookHandler({ runner: `C:\\Users\\O${q}Brien; calc\\app.exe`, script: `C:\\s${q}.mjs`, platform: "win32", timeout: 5 });
+    assert.equal(win.command, `$env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\Users\\O${q}${q}Brien; calc\\app.exe' 'C:\\s${q}${q}.mjs'`);
+  }
+  const mixed = hookHandler({ runner: "C:\\a'\u2019b", script: "C:\\s.mjs", platform: "win32", timeout: 5 });
+  assert.equal(mixed.command, "$env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\a''\u2019\u2019b' 'C:\\s.mjs'");
+});
+
 test("an AppImage runs the script from a copy in ~/.sochen, with the AppImage itself", () => {
   const plain = hookLaunch({ execPath: "/opt/app/sochen-board", appImage: "", script: "/opt/app/s.mjs", home: "/home/ada" });
   assert.deepEqual(plain, { runner: "/opt/app/sochen-board", script: "/opt/app/s.mjs" });

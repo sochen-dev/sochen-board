@@ -47,7 +47,10 @@ export function claudeSettingsFile(env = process.env) {
 }
 
 const shQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
-const psQuote = (text) => `'${String(text).replace(/'/g, "''")}'`;
+// PowerShell also ends a single-quoted string at the typographic quotes
+// U+2018, U+2019, U+201A and U+201B (a profile such as O’Brien); doubling
+// any of them keeps it literal, as with '.
+const psQuote = (text) => `'${String(text).replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
 
 /**
  * The hook handler: the app's runtime (Electron, which runs a script as

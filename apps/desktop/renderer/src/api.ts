@@ -1,4 +1,7 @@
 /** The shapes the main process sends, and the bridge preload.cjs exposes. */
+import type { ThreadLog, ThreadMessage } from "../../shared/thread-ops.mjs";
+
+export type { CellView, PartView, ThreadLog, ThreadMessage } from "../../shared/thread-ops.mjs";
 
 export type Verdict = "green" | "red" | "unknown";
 export type Permission = "read-only" | "ask" | "edits";
@@ -731,6 +734,9 @@ export interface Bridge {
   merge(id: string, proof: Proof): Result<{ sha: string }>;
   discard(id: string): Result;
   thread(id: string): Result<Thread>;
+  /** Follow a task's thread: all of it now, then only what changed (onThread). */
+  threadOpen(id: string): Result<{ thread: ThreadLog }>;
+  threadClose(id: string): Promise<unknown>;
   diff(id: string): Result<{ base: string; files: DiffFile[]; truncated: boolean }>;
   confirmBegin(request: { action: "merge" | "runApprove"; id: string; step?: string }): Result<Challenge>;
   passkeyAddBegin(): Result<Challenge>;
@@ -809,6 +815,7 @@ export interface Bridge {
   quit(): void;
   /** The slices of the state that changed since this window was last sent them. */
   onState(fn: (state: Partial<AppState>) => void): () => void;
+  onThread(fn: (msg: ThreadMessage) => void): () => void;
   onGo(fn: (go: Go) => void): () => void;
   onWindow(fn: (w: { maximized: boolean; focused: boolean }) => void): () => void;
 }

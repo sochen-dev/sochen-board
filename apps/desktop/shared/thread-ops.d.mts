@@ -1,0 +1,55 @@
+/** A part as the page draws it: a tool call's label and status, never its input or output. */
+export interface PartView {
+  kind: "text" | "thinking" | "tool";
+  text?: string;
+  at?: string;
+  tool?: {
+    id: string;
+    name: string;
+    isError: boolean;
+    status?: string;
+    label?: string;
+    group?: "read" | "edit" | "run" | "search" | "web" | "plan" | "helper" | "other";
+  };
+}
+
+export interface CellView {
+  prompt: string;
+  promptAt?: string;
+  parts: PartView[];
+  stopReason?: string;
+}
+
+export interface ThreadLog {
+  id: string;
+  seq: number;
+  /** The index of the first cell held. */
+  offset: number;
+  cells: CellView[];
+  /** Cells in the whole task. */
+  total: number;
+  plan: { content: string; status?: string }[] | null;
+  model: string | null;
+  external?: boolean;
+  stored?: boolean;
+}
+
+export type ThreadOp =
+  | { op: "cell"; index: number; cell: CellView }
+  | { op: "parts"; index: number; from: number; parts: PartView[] }
+  | { op: "part"; index: number; part: number; value: PartView }
+  | { op: "text"; index: number; part: number; append: string }
+  | { op: "stop"; index: number; stopReason: string | null }
+  | { op: "drop"; before: number };
+
+export interface ThreadMessage {
+  id: string;
+  base: number;
+  seq: number;
+  ops: ThreadOp[];
+  total?: number;
+  plan?: ThreadLog["plan"];
+  model?: string | null;
+}
+
+export declare function applyThread(thread: ThreadLog | null, msg: ThreadMessage): ThreadLog | null;

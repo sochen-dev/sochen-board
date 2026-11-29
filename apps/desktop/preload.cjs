@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld("sochen", {
   merge: call("task:merge"),
   discard: call("task:discard"),
   thread: call("task:thread"),
+  threadOpen: call("thread:open"),
+  threadClose: call("thread:close"),
   diff: call("task:diff"),
   confirmBegin: call("confirm:begin"),
   passkeyAddBegin: call("passkey:addBegin"),
@@ -110,6 +112,7 @@ contextBridge.exposeInMainWorld("sochen", {
   closeWindow: () => ipcRenderer.send("window:close"),
   quit: () => ipcRenderer.send("app:quit"),
   onState: listen("state"),
+  onThread: listen("thread"),
   onGo: listen("go"),
   onWindow: listen("window"),
 });

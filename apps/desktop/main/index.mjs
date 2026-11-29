@@ -31,7 +31,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { toolAction } from "@sochen/engine/activity.mjs";
 import { rank } from "@sochen/engine/attention.mjs";
 import { taskDiff } from "@sochen/engine/diff.mjs";
 import { ExternalSessions } from "@sochen/engine/external.mjs";
@@ -72,6 +71,7 @@ import { isShared, normalizeRemote, repoForRequest, repoTag, shareList, shareTas
 import { createVault } from "./team-vault.mjs";
 import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
+import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
 import { UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
 
@@ -403,9 +403,11 @@ function sendState(targets = [panel, full, pill].filter(onScreen)) {
   }
 }
 
-/** Bring one window up to date at once, as it shows. */
+/** Bring one window up to date at once, as it shows: its state, and the thread it follows. */
 function syncWindow(win) {
-  if (win && !win.isDestroyed()) sendState([win]);
+  if (!win || win.isDestroyed()) return;
+  sendState([win]);
+  if (threadWindows.get(win.webContents.id)?.dirty) flushThread(win.webContents.id);
 }
 
 // At most ten sends a second while the work streams, the first at once and the last never lost.
@@ -972,23 +974,8 @@ async function act(key, actionId, { text = null, proof = null, option = null } =
 // ── Workspace data ───────────────────────────────────────────────────
 
 function thread(id) {
-  const s = fleet.get(id);
-  if (s) {
-    const doc = s.doc();
-    // Each tool call in plain words ("read src/total.mjs"), never its name.
-    const plain = (part) => {
-      if (part.kind !== "tool" || !part.tool) return part;
-      const { group, past } = toolAction(part.tool.name, part.tool.input, { cwd: s.cwd });
-      return { ...part, tool: { ...part.tool, label: past[0].toUpperCase() + past.slice(1), group } };
-    };
-    const cells = doc.cells.slice(-40).map((cell) => ({ ...cell, parts: cell.parts.map(plain) }));
-    return { cells, plan: s.builder.plan ?? null, model: s.builder.model ?? null, total: doc.cells.length };
-  }
-  const ext = external.get(id);
-  if (ext) {
-    const snap = ext.snapshot();
-    return { cells: snap.lastPrompt ? [{ prompt: snap.lastPrompt, parts: snap.lastReply ? [{ kind: "text", text: snap.lastReply }] : [] }] : [], plan: null, model: null, total: 1, external: true };
-  }
+  const live = threads.read(id)?.thread;
+  if (live) return { cells: live.cells, plan: live.plan, model: live.model, total: live.total, ...(live.external ? { external: true } : {}) };
   // Not running: what the store kept (prompts and replies).
   const events = store.events({ taskId: id });
   const cells = [];
@@ -997,6 +984,48 @@ function thread(id) {
     if (e.kind === "turn" && e.payload.reply && cells.length) cells.at(-1).parts.push({ kind: "text", text: e.payload.reply, at: e.ts });
   }
   return { cells, plan: null, model: null, total: cells.length, stored: true };
+}
+
+/** A live task's cells as the thread feed reads them (thread-feed.mjs); null when it is not live. */
+function threadSource(id) {
+  const s = fleet.get(id);
+  if (s) return { cells: s.builder.cells, plan: s.builder.plan ?? null, model: s.builder.model ?? null, cwd: s.cwd };
+  const ext = external.get(id);
+  if (ext) {
+    const snap = ext.snapshot();
+    return { cells: snap.lastPrompt ? [{ prompt: snap.lastPrompt, parts: snap.lastReply ? [{ kind: "text", text: snap.lastReply }] : [] }] : [], plan: null, model: null, external: true };
+  }
+  return null;
+}
+
+const threads = new ThreadFeed({ source: threadSource, window: 40 });
+const threadWindows = new Map(); // webContents id → { contents, timer, dirty }
+
+/**
+ * A task's output moved: the window following it is sent what changed, at
+ * most every 16 ms while it has the focus and every 80 ms otherwise, and
+ * nothing while it is hidden (it catches up as it shows).
+ */
+function threadChanged(id) {
+  for (const [key, w] of threadWindows) {
+    if (w.timer || threads.following(key) !== id) continue;
+    const win = BrowserWindow.fromWebContents(w.contents);
+    w.timer = setTimeout(() => flushThread(key), win?.isFocused() ? 16 : 80);
+  }
+}
+
+function flushThread(key) {
+  const w = threadWindows.get(key);
+  if (!w) return;
+  w.timer = null;
+  if (w.contents.isDestroyed()) return;
+  if (!onScreen(BrowserWindow.fromWebContents(w.contents))) {
+    w.dirty = true;
+    return;
+  }
+  w.dirty = false;
+  const msg = threads.next(key);
+  if (msg) w.contents.send("thread", msg);
 }
 
 async function diffOf(id) {
@@ -1177,6 +1206,36 @@ function registerIpc() {
     slices.subscribe(contents.id, names);
     slices.update(sliceValues(names));
     return slices.take(contents.id);
+  });
+  // A task's thread: all of it once, then only what changed ("thread" messages, thread-feed.mjs).
+  ipcMain.handle("thread:open", (event, id) => {
+    if (!onOrigin(event.senderFrame?.url, pageOrigin())) return { error: "refused" };
+    try {
+      const contents = event.sender;
+      const key = contents.id;
+      const live = threads.open(key, String(id));
+      if (live) {
+        if (!threadWindows.has(key)) {
+          threadWindows.set(key, { contents, timer: null, dirty: false });
+          contents.once("destroyed", () => {
+            clearTimeout(threadWindows.get(key)?.timer);
+            threadWindows.delete(key);
+            threads.close(key);
+          });
+        }
+        return { ok: true, thread: live };
+      }
+      // Not running: what the store kept, once.
+      const kept = thread(String(id));
+      return { ok: true, thread: { id: String(id), seq: 0, offset: 0, cells: kept.cells, total: kept.total, plan: null, model: null, stored: true } };
+    } catch (err) {
+      return { error: String(err?.message ?? err) };
+    }
+  });
+  ipcMain.handle("thread:close", (event, id) => {
+    const key = event.sender.id;
+    if (threads.following(key) === id) threads.close(key);
+    return { ok: true };
   });
   // Needs you past the top the windows are sent.
   handle("needs:all", () => ({ needs: needsNow(liveSessions(), runList()) }));
@@ -1755,6 +1814,7 @@ if (!app.requestSingleInstanceLock()) {
           // A workflow's sessions come and go with its steps; only their
           // permission asks are worth interrupting the person for.
           if (!(workflowRunner?.owns(snap.id) && snap.status !== "blocked")) notifier.session(snap);
+          threadChanged(snap.id);
         }
         pushState();
       });

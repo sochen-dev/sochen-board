@@ -66,6 +66,7 @@
     },
     "files": [
       "main/**",
+      "shared/**",
       "preload.cjs",
       "assets/**",
       "dist/renderer/**",

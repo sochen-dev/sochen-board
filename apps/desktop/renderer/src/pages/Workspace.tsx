@@ -4,8 +4,9 @@
  * diff line go to the agent. Where you were (tab, scroll, diff position,
  * unsent comments) is kept in the store and put back when you return.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, clock, folderName, isError, stepLine, type AppState, type DiffFile, type Session, type TaskUi, type Thread, type ThreadPart } from "../api";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { applyThread } from "../../../shared/thread-ops.mjs";
+import { api, clock, folderName, isError, stepLine, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadLog, type ThreadMessage } from "../api";
 import { useConfirm } from "../Confirm";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
@@ -18,7 +19,7 @@ type Tab = "diff" | "terminal" | "preview";
 const save = (id: string, patch: Partial<Record<keyof TaskUi, unknown>>) => api().uiSet(id, patch);
 
 /** One line for a run of tool calls: "Read 2 files, edited 1 file, ran 1 command". */
-function toolsSummary(tools: NonNullable<ThreadPart["tool"]>[]) {
+function toolsSummary(tools: NonNullable<PartView["tool"]>[]) {
   const n = (group: string) => tools.filter((t) => (t.group ?? "other") === group).length;
   const count = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
   const parts: string[] = [];
@@ -34,9 +35,14 @@ function toolsSummary(tools: NonNullable<ThreadPart["tool"]>[]) {
   return text ? text[0].toUpperCase() + text.slice(1) : "Worked";
 }
 
-function Cell({ cell, agent, model, last, s }: { cell: Thread["cells"][number]; agent: string; model: string | null; last: boolean; s: Session | null }) {
+/**
+ * One turn. Memoised: a cell is drawn again only when its own parts change
+ * (the thread log keeps every other cell's identity), and only the last
+ * cell is given the session.
+ */
+const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellView; agent: string; model: string | null; last: boolean; s: Session | null }) {
   // Consecutive tool calls fold into one line; text is the reply.
-  const blocks: ({ kind: "text"; text: string } | { kind: "tools"; tools: NonNullable<ThreadPart["tool"]>[] })[] = [];
+  const blocks: ({ kind: "text"; text: string } | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] })[] = [];
   for (const part of cell.parts) {
     // The to-do list is shown as the plan, not as a tool call.
     if (part.kind === "tool" && part.tool?.name === "TodoWrite") continue;
@@ -97,31 +103,67 @@ function Cell({ cell, agent, model, last, s }: { cell: Thread["cells"][number]; 
       )}
     </div>
   );
+});
+
+/**
+ * Follow a task's thread: read it whole once, then fold in each change the
+ * main process sends. A message that does not follow what is held (a gap)
+ * reads it whole again rather than draw a wrong thread.
+ */
+function useThread(id: string) {
+  const [thread, setThread] = useState<ThreadLog | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    let current: ThreadLog | null = null;
+    let opening = false;
+    const waiting: ThreadMessage[] = [];
+    const open = () => {
+      if (opening) return;
+      opening = true;
+      current = null;
+      api().threadOpen(id).then((r) => {
+        opening = false;
+        if (!live) return;
+        if (isError(r)) return setError(r.error);
+        setError(null);
+        let t: ThreadLog | null = r.thread;
+        for (const m of waiting.splice(0)) {
+          if (m.seq <= t.seq) continue;
+          t = applyThread(t, m);
+          if (!t) return open();
+        }
+        current = t;
+        setThread(t);
+      });
+    };
+    const off = api().onThread((msg) => {
+      if (!live || msg.id !== id) return;
+      if (!current) {
+        waiting.push(msg);
+        return;
+      }
+      const next = applyThread(current, msg);
+      if (!next) return open();
+      current = next;
+      setThread(next);
+    });
+    open();
+    return () => {
+      live = false;
+      off();
+      api().threadClose(id);
+    };
+  }, [id]);
+  return { thread, error };
 }
 
 function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: TaskUi | null; live: boolean }) {
-  const [thread, setThread] = useState<Thread | null>(null);
-  const [threadError, setThreadError] = useState<string | null>(null);
+  const { thread, error: threadError } = useThread(id);
   const [text, setText] = useState("");
   const { error, run, busy } = useAction();
   const scroller = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
-  const stamp = s ? `${s.turns}:${s.status}:${s.activity?.text ?? ""}:${s.plan?.length ?? 0}` : "stored";
-
-  useEffect(() => {
-    let current = true;
-    api().thread(id).then((r) => {
-      if (!current) return;
-      if (isError(r)) setThreadError(r.error);
-      else {
-        setThreadError(null);
-        setThread(r);
-      }
-    });
-    return () => {
-      current = false;
-    };
-  }, [id, stamp]);
 
   useEffect(() => {
     if (ui && !restored.current) setText(ui.composer ?? "");
@@ -167,7 +209,11 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
         {threadError && <p className="error" role="alert">Could not read the thread: {threadError}</p>}
         {thread?.stored && <p className="hint">This task is not running now. Its prompts and the agent's replies are kept in the local store.</p>}
         {thread && thread.total > thread.cells.length && <p className="hint">{thread.total - thread.cells.length} earlier turns are not shown.</p>}
-        {thread?.cells.map((c, i) => <Cell key={i} cell={c} agent={agent} model={thread.model} last={i === thread.cells.length - 1} s={s} />)}
+        {thread?.cells.map((c, i) => {
+          const last = i === thread.cells.length - 1;
+          // Keyed by the cell's place in the whole task, so a cell keeps its element as the window moves.
+          return <Cell key={thread.offset + i} cell={c} agent={agent} model={thread.model} last={last} s={last ? s : null} />;
+        })}
         {plan && plan.length > 0 && (
           <div className="box">
             <span className="head">Its plan · step {Math.min(done + 1, plan.length)} of {plan.length}</span>

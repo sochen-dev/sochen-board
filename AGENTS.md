@@ -44,7 +44,9 @@ agent. Read them before your first change.
   list on their own change signal, never on the windows' push),
   `throttle.mjs`, `slices.mjs` (the state in versioned slices: each
   window subscribes to the slices it draws and is sent only those that
-  changed));
+  changed), `thread-feed.mjs` (a task's thread as an append-only log
+  with sequence numbers; the page applies it with `shared/thread-ops.mjs`
+  and reads the thread whole again on a gap));
   `index.mjs` wires them to Electron, and the pages only render what it
   sends. Teams live in `team.mjs` (membership, the mailbox loop,
   requests), `team-crypto.mjs` (node:crypto only), `team-vault.mjs`

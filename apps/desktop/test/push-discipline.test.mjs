@@ -32,9 +32,13 @@ test("handle() itself never pushes state; mutation() does, after the change", ()
   assert.match(body("mutation"), /await fn\(\.\.\.args\);\s*pushState\(\);/);
 });
 
+test("ipcMain itself is only ever given handle and on", () => {
+  assert.deepEqual([...new Set([...source.matchAll(/ipcMain\.(\w+)\(/g)].map((m) => m[1]))].sort(), ["handle", "on"]);
+});
+
 test("every channel registered with handle() is a read, and every read is registered with handle()", () => {
-  const handled = [...source.matchAll(/\bhandle\("([^"]+)"/g)].map((m) => m[1]);
-  const mutations = [...source.matchAll(/\bmutation\("([^"]+)"/g)].map((m) => m[1]);
+  const handled = [...source.matchAll(/(?<!\.)\bhandle\("([^"]+)"/g)].map((m) => m[1]);
+  const mutations = [...source.matchAll(/(?<!\.)\bmutation\("([^"]+)"/g)].map((m) => m[1]);
   assert.ok(handled.length > 10 && mutations.length > 10);
   for (const channel of handled) assert.ok(READS.has(channel), `${channel} is registered as a read; if it changes state, use mutation()`);
   for (const channel of mutations) assert.ok(!READS.has(channel), `${channel} is a read but pushes state`);

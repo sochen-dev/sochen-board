@@ -1139,7 +1139,7 @@ function sourceOf(source) {
 }
 
 function registerIpc() {
-  ipcMain.mutation("state:get", (event) => (onOrigin(event.senderFrame?.url, pageOrigin()) ? snapshot() : null));
+  ipcMain.handle("state:get", (event) => (onOrigin(event.senderFrame?.url, pageOrigin()) ? snapshot() : null));
   mutation("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
     if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
     let text = String(prompt ?? "").trim();

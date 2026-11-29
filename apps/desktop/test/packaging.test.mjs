@@ -1,0 +1,84 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DESKTOP = join(dirname(fileURLToPath(import.meta.url)), "..");
+const REPO = join(DESKTOP, "..", "..");
+const pkg = JSON.parse(readFileSync(join(DESKTOP, "package.json"), "utf8"));
+const build = pkg.build;
+
+/** Every .mjs the packaged app ships from these folders. */
+function sources() {
+  const dirs = [join(DESKTOP, "main"), ...readdirSync(join(REPO, "packages")).map((p) => join(REPO, "packages", p, "src"))];
+  const out = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith(".mjs")) out.push(path);
+    }
+  };
+  for (const dir of dirs) walk(dir);
+  return out;
+}
+
+/**
+ * Scripts handed to another process by path: the code says so by mapping
+ * app.asar to app.asar.unpacked, because a separate process cannot read
+ * inside the archive.
+ */
+function spawnedScripts() {
+  const found = [];
+  for (const file of sources()) {
+    const text = readFileSync(file, "utf8");
+    const re = /new URL\("([^"]+\.mjs)", import\.meta\.url\)\)\s*\.replace\(\/app\\\.asar/g;
+    for (const m of text.matchAll(re)) found.push(join(dirname(file), m[1]));
+  }
+  return found;
+}
+
+/** Where a source file sits inside the packaged app. */
+function packagedPath(file) {
+  const rel = relative(REPO, file).split(sep).join("/");
+  const inPackage = rel.match(/^packages\/([^/]+)\/(.+)$/);
+  if (inPackage) return `node_modules/@sochen/${inPackage[1]}/${inPackage[2]}`;
+  return relative(DESKTOP, file).split(sep).join("/");
+}
+
+test("every script run as its own process is unpacked from the archive", () => {
+  const scripts = spawnedScripts();
+  assert.ok(scripts.length >= 2, "the context watchdog and the permission relay at least");
+  for (const script of scripts) {
+    const path = packagedPath(script);
+    const listed = build.asarUnpack.some((pattern) => pattern === path || (pattern.startsWith("**/") && path.endsWith(pattern.slice(3))));
+    assert.ok(listed, `${path} is spawned by path but not in build.asarUnpack`);
+  }
+});
+
+test("an unpacked script needs nothing from inside the archive", () => {
+  for (const script of spawnedScripts()) {
+    const text = readFileSync(script, "utf8");
+    for (const m of text.matchAll(/^\s*import\s[^"']*["']([^"']+)["']/gm)) {
+      assert.match(m[1], /^node:/, `${packagedPath(script)} imports ${m[1]}, which stays inside app.asar`);
+    }
+  }
+});
+
+test("installers: per-user NSIS and a portable zip on Windows; AppImage, deb and rpm on Linux", () => {
+  const targets = (list) => list.map((t) => (typeof t === "string" ? t : t.target));
+  assert.deepEqual(targets(build.win.target), ["nsis", "zip"]);
+  assert.equal(build.nsis.oneClick, false);
+  assert.equal(build.nsis.perMachine, false);
+  assert.equal(build.nsis.allowElevation, false);
+  assert.equal(build.nsis.deleteAppDataOnUninstall, false, "the uninstaller asks instead");
+  assert.deepEqual(targets(build.linux.target), ["AppImage", "deb", "rpm"]);
+  assert.equal(build.linux.desktop.entry.StartupWMClass, build.linux.executableName);
+  assert.equal(pkg.desktopName, `${build.linux.executableName}.desktop`);
+});
+
+test("updates come from the project's own GitHub Releases, and builds never publish by themselves", () => {
+  assert.deepEqual(build.publish.map((p) => [p.provider, p.owner, p.repo]), [["github", "sochen-dev", "sochen-board"]]);
+  for (const name of ["dist", "dist:win", "dist:linux"]) assert.match(pkg.scripts[name], /--publish never/);
+});

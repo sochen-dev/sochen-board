@@ -14,6 +14,7 @@
   },
   "type": "module",
   "main": "main/index.mjs",
+  "desktopName": "sochen-board.desktop",
   "engines": {
     "node": ">=22.13"
   },
@@ -23,9 +24,9 @@
     "typecheck": "tsc -p renderer/tsconfig.json",
     "start": "electron .",
     "test": "node --test \"test/*.test.mjs\"",
-    "dist": "pnpm build && electron-builder",
-    "dist:win": "pnpm build && electron-builder --win",
-    "dist:linux": "pnpm build && electron-builder --linux",
+    "dist": "pnpm build && electron-builder --publish never",
+    "dist:win": "pnpm build && electron-builder --win --publish never",
+    "dist:linux": "pnpm build && electron-builder --linux --publish never",
     "icons": "node scripts/icons.mjs"
   },
   "dependencies": {
@@ -54,6 +55,9 @@
     "appId": "dev.sochen.board",
     "productName": "Sochen Board",
     "copyright": "Copyright © 2026 N Divij",
+    "extraMetadata": {
+      "name": "sochen-board"
+    },
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -65,45 +69,110 @@
       "dist/renderer/**",
       "package.json",
       "!**/*.d.mts",
-      "!**/node_modules/@sochen/*/test/**"
+      "!**/node_modules/@sochen/*/test/**",
+      "!**/*.map"
     ],
     "asarUnpack": [
       "**/node_modules/@sochen/engine/src/permission-mcp.mjs",
       "main/context-watchdog.mjs"
     ],
-    "publish": null,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "sochen-dev",
+        "repo": "sochen-board",
+        "releaseType": "draft"
+      }
+    ],
     "win": {
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "legalTrademarks": "Sochen Board",
+      "artifactName": "sochen-board-${version}-win-${arch}-portable.${ext}"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createStartMenuShortcut": true,
+      "createDesktopShortcut": true,
       "shortcutName": "Sochen Board",
-      "artifactName": "sochen-board-setup-${arch}.${ext}"
+      "uninstallDisplayName": "Sochen Board",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "artifactName": "sochen-board-${version}-setup-${arch}.${ext}"
     },
     "linux": {
       "target": [
-        "AppImage",
-        "deb",
-        "rpm"
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "rpm",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
       ],
       "executableName": "sochen-board",
       "category": "Development",
       "synopsis": "Many coding agents, one board, a test gate before the next prompt",
+      "description": "Run many coding agents at once on your own subscriptions, approve what they ask from one place, and let the next prompt go out only when the repo's own tests pass.",
       "maintainer": "N Divij",
-      "icon": "build/icons"
+      "vendor": "N Divij",
+      "icon": "build/icons",
+      "desktop": {
+        "entry": {
+          "Name": "Sochen Board",
+          "GenericName": "Agent development environment",
+          "Comment": "Many coding agents, one board, a test gate before the next prompt",
+          "Categories": "Development;",
+          "Keywords": "agents;coding;AI;tests;worktree;",
+          "StartupWMClass": "sochen-board"
+        }
+      }
     },
     "appImage": {
-      "artifactName": "sochen-board-${arch}.${ext}"
+      "artifactName": "sochen-board-${version}-${arch}.${ext}"
     },
     "deb": {
-      "artifactName": "sochen-board-${arch}.${ext}"
+      "packageName": "sochen-board",
+      "packageCategory": "devel",
+      "artifactName": "sochen-board_${version}_${arch}.${ext}",
+      "recommends": [
+        "libnotify-bin"
+      ]
     },
     "rpm": {
-      "artifactName": "sochen-board-${arch}.${ext}"
+      "packageName": "sochen-board",
+      "packageCategory": "Development/Tools",
+      "artifactName": "sochen-board-${version}.${arch}.${ext}"
     }
   }
 }

@@ -48,7 +48,7 @@ import { CodexExecBuilder } from "./codex-exec-doc.mjs";
 import { commandOf, validationKey } from "./outcome.mjs";
 import { claudeExitCode, readTestRun } from "./test-run.mjs";
 import { verifyRepo } from "./verify.mjs";
-import { createWorktree, mergeWorktree, removeWorktree, repoRoot, worktreeChanges } from "./worktree.mjs";
+import { createWorktree, git, mergeWorktree, removeWorktree, repoRoot, worktreeChanges } from "./worktree.mjs";
 import { DevRun } from "./dev-run.mjs";
 import { PortBlocks, portEnv } from "./ports.mjs";
 import { createAcpDriver } from "./drivers/acp.mjs";
@@ -73,11 +73,22 @@ export const FLEET_AGENTS = Object.fromEntries(
 const WRITER_ACTIVE = new Set(["starting", "idle", "working", "blocked", "checking"]);
 const pathKey = (value) => process.platform === "win32" ? value.toLowerCase() : value;
 
+// A folder's checkout, once git has named it: a folder does not move between checkouts.
+const checkouts = new Map();
+const CHECKOUTS_KEPT = 1_000;
+const remember = (workdir, key) => {
+  if (checkouts.size >= CHECKOUTS_KEPT) checkouts.delete(checkouts.keys().next().value);
+  checkouts.set(workdir, key);
+  return key;
+};
+
 /** Synchronous because Fleet.launch is intentionally immediate. This guards
     the direct Agents API too; workspace launches perform the same check while
-    holding their durable state lock. */
+    holding their durable state lock. Git is asked once per folder (and
+    launchTask asks it ahead, without blocking: checkoutKeyAsync). */
 export function checkoutKey(cwd) {
   const workdir = resolve(cwd);
+  if (checkouts.has(workdir)) return checkouts.get(workdir);
   try {
     const top = String(execFileSync("git", ["-C", workdir, "rev-parse", "--show-toplevel"], {
       encoding: "utf8",
@@ -85,11 +96,19 @@ export function checkoutKey(cwd) {
       timeout: 3_000,
       stdio: ["ignore", "pipe", "ignore"],
     })).trim();
-    if (top) return pathKey(resolve(top));
+    if (top) return remember(workdir, pathKey(resolve(top)));
   } catch {
-    // A non-Git working directory is its own checkout.
+    // A non-Git working directory is its own checkout (not kept: it may become one).
   }
   return pathKey(workdir);
+}
+
+/** checkoutKey without blocking the event loop; what it learns, checkoutKey reuses. */
+export async function checkoutKeyAsync(cwd) {
+  const workdir = resolve(cwd);
+  if (checkouts.has(workdir)) return checkouts.get(workdir);
+  const top = await git(workdir, ["rev-parse", "--show-toplevel"], { timeout: 3_000 }).catch(() => "");
+  return top ? remember(workdir, pathKey(resolve(top))) : pathKey(workdir);
 }
 
 const TRANSPORT = { claude: "native", "codex-exec": "native", acp: "acp" };
@@ -150,58 +169,126 @@ const freshEvidence = () => ({
   edited: 0,
 });
 
+/** The running tally of a turn's evidence: what each tool call adds, in order. */
+const freshTally = () => ({ edited: new Set(), validations: new Map(), errors: 0 });
+const copyTally = (t) => ({ edited: new Set(t.edited), validations: new Map(t.validations), errors: t.errors });
+
+/** Fold one part into the tally. */
+function tallyPart(t, part) {
+  if (part.kind !== "tool") return;
+  const tool = part.tool;
+  const isEdit =
+    /^(edit|Edit|Write|MultiEdit|NotebookEdit)$/.test(tool.name) ||
+    typeof tool.input.old_string === "string" ||
+    typeof tool.input.new_string === "string";
+  if (isEdit && tool.input.file_path) {
+    t.edited.add(String(tool.input.file_path));
+    // Validation proves a particular code state. Any later edit makes all
+    // earlier results stale until their suites run again.
+    t.validations.clear();
+  }
+  const command = commandOf(tool);
+  const exitCode = typeof tool.exitCode === "number" ? tool.exitCode : claudeExitCode(tool.result, tool.isError);
+  const run = readTestRun({ command, output: tool.result ?? "", exitCode });
+  if (run.kind) {
+    const key = validationKey(command) ?? `${run.kind}:${command.trim().toLowerCase()}`;
+    t.validations.set(key, {
+      key,
+      kind: run.kind,
+      command: command.slice(0, 200),
+      outputTail: String(tool.result ?? "").slice(-1200),
+      tested: true,
+      passed: run.verdict === "green",
+      failed: run.verdict === "red",
+      verdict: run.verdict,
+      reason: run.reason,
+      counts: run.counts,
+      isError: tool.isError,
+    });
+  } else if (tool.isError) {
+    t.errors++;
+  }
+}
+
+function reportOf(t) {
+  const items = [...t.validations.values()];
+  const ev = freshEvidence();
+  ev.testsFailed = items.filter((item) => item.failed).length;
+  ev.testsPassed = items.filter((item) => item.passed).length;
+  ev.errors = t.errors + items.filter((item) => item.isError).length;
+  ev.edited = t.edited.size;
+  return { evidence: ev, validations: items };
+}
+
 /** Present-tense evidence plus the final-code validation suites behind it. */
 export function evidenceReportFor(cell) {
-  const ev = freshEvidence();
-  if (!cell) return { evidence: ev, validations: [] };
-  const edited = new Set();
-  let nonValidationErrors = 0;
-  const validations = new Map();
-  const summarize = () => {
-    ev.testsFailed = [...validations.values()].filter((item) => item.failed).length;
-    ev.testsPassed = [...validations.values()].filter((item) => item.passed).length;
-    ev.errors = nonValidationErrors + [...validations.values()].filter((item) => item.isError).length;
-  };
-  for (const part of cell.parts) {
-    if (part.kind !== "tool") continue;
-    const tool = part.tool;
-    const isEdit =
-      /^(edit|Edit|Write|MultiEdit|NotebookEdit)$/.test(tool.name) ||
-      typeof tool.input.old_string === "string" ||
-      typeof tool.input.new_string === "string";
-    if (isEdit && tool.input.file_path) {
-      edited.add(String(tool.input.file_path));
-      // Validation proves a particular code state. Any later edit makes all
-      // earlier results stale until their suites run again.
-      validations.clear();
-      summarize();
+  if (!cell) return { evidence: freshEvidence(), validations: [] };
+  const t = freshTally();
+  for (const part of cell.parts) tallyPart(t, part);
+  return reportOf(t);
+}
+
+/** A part whose evidence can no longer change: not a tool call, or one whose result is in. */
+const settled = (part) => part.kind !== "tool" || ((part.tool.status === "completed" || part.tool.status === "failed") && part.tool.result !== undefined);
+
+/**
+ * evidenceReportFor, kept up as a turn grows: the parts that can no longer
+ * change are read once, and only the ones after them (tool calls still
+ * running) on each frame. Reading every part on every frame made a long
+ * turn quadratic, with test output parsed again each time.
+ */
+export class EvidenceTally {
+  constructor() {
+    this.cell = null;
+    this.done = 0; // leading parts already folded into this.base
+    this.base = freshTally();
+  }
+
+  report(cell) {
+    if (!cell) return evidenceReportFor(null);
+    if (cell !== this.cell || this.done > cell.parts.length) {
+      this.cell = cell;
+      this.done = 0;
+      this.base = freshTally();
     }
-    const command = commandOf(tool);
-    const exitCode = typeof tool.exitCode === "number" ? tool.exitCode : claudeExitCode(tool.result, tool.isError);
-    const run = readTestRun({ command, output: tool.result ?? "", exitCode });
-    if (run.kind) {
-      const key = validationKey(command) ?? `${run.kind}:${command.trim().toLowerCase()}`;
-      validations.set(key, {
-        key,
-        kind: run.kind,
-        command: command.slice(0, 200),
-        outputTail: String(tool.result ?? "").slice(-1200),
-        tested: true,
-        passed: run.verdict === "green",
-        failed: run.verdict === "red",
-        verdict: run.verdict,
-        reason: run.reason,
-        counts: run.counts,
-        isError: tool.isError,
-      });
-      summarize();
-    } else if (tool.isError) {
-      nonValidationErrors++;
-      summarize();
+    while (this.done < cell.parts.length && settled(cell.parts[this.done])) tallyPart(this.base, cell.parts[this.done++]);
+    if (this.done === cell.parts.length) return reportOf(this.base);
+    const t = copyTally(this.base);
+    for (let i = this.done; i < cell.parts.length; i++) tallyPart(t, cell.parts[i]);
+    return reportOf(t);
+  }
+}
+
+const CELLS_KEPT = 50; // turns a live session keeps in memory (the thread shows the last 40)
+const PROMPTS_KEPT = 200; // first lines of earlier prompts, for the merge commit's message
+
+/**
+ * Bound a live session's transcript in memory. Everything stays in the
+ * session's recording on disk (acp.mjs Recorder; the archive replays it):
+ * here, only the last 50 turns are kept, the first line of each earlier
+ * prompt (for the merge message), and tool output only in the turn under
+ * way, the one evidence is read from. Without this, a long session grew
+ * by every reply and up to 20,000 characters per tool call, for good.
+ */
+export function trimTranscript(builder, earlier, { keep = CELLS_KEPT } = {}) {
+  const cells = builder.cells;
+  if (cells.length > keep) {
+    const gone = cells.splice(0, cells.length - keep);
+    earlier.cells += gone.length;
+    for (const c of gone) {
+      const line = String(c.prompt ?? "").trim().split(/\r?\n/)[0];
+      if (line && earlier.prompts.length < PROMPTS_KEPT) earlier.prompts.push(line);
+      for (const p of c.parts) if (p.kind === "tool" && p.tool?.id) builder.toolsById?.delete(p.tool.id);
     }
   }
-  ev.edited = edited.size;
-  return { evidence: ev, validations: [...validations.values()] };
+  for (const c of cells) {
+    if (c === builder.current) continue;
+    for (const p of c.parts) {
+      if (p.kind !== "tool" || !p.tool || p.tool.result === undefined || p.tool.status === "in_progress") continue;
+      delete p.tool.result;
+      builder.toolsById?.delete(p.tool.id);
+    }
+  }
 }
 
 /** The agent's latest words in a turn, trimmed for a row in the inbox. */
@@ -353,11 +440,14 @@ export class AgentSession extends EventEmitter {
     this.pendingPermission = null;
     this.evidence = freshEvidence();
     this.validations = [];
+    this.tally = new EvidenceTally();
     this.recorder = null;
+    // Turns let go of to bound memory: they stay in the recording on disk.
+    this.earlier = { cells: 0, prompts: [] };
   }
 
   get turns() {
-    return this.builder.cells.length;
+    return this.earlier.cells + this.builder.cells.length;
   }
 
   get sessionId() {
@@ -445,9 +535,11 @@ export class AgentSession extends EventEmitter {
   /** Every frame, either direction, from whichever driver. */
   onFrame(dir, msg) {
     this.recorder?.frame(dir, msg);
+    const cells = this.builder.cells.length;
     this.builder.feed(dir, msg, now());
+    if (this.builder.cells.length !== cells) trimTranscript(this.builder, this.earlier);
     this.context?.see(this.builder.current);
-    const report = evidenceReportFor(this.builder.current);
+    const report = this.tally.report(this.builder.current);
     this.evidence = report.evidence;
     this.validations = report.validations;
     this.lastActivityAt = now();
@@ -617,10 +709,10 @@ export class AgentSession extends EventEmitter {
     if (["starting", "working", "blocked", "checking"].includes(this.status)) throw new Error("wait for the agent to finish first");
     // A running dev server writes into the worktree and, on Windows, holds it open.
     await this.stopRun();
-    const asked = this.builder.cells[0]?.prompt ?? this.name;
+    const asked = this.earlier.prompts[0] ?? this.builder.cells[0]?.prompt ?? this.name;
     const subject = clip(`${this.label}: ${asked.split(/\r?\n/)[0].trim()}`, 72);
     // The body tells the whole story: every prompt sent, and the last check.
-    const prompts = this.builder.cells.map((c) => c.prompt?.trim()).filter(Boolean);
+    const prompts = [...this.earlier.prompts, ...this.builder.cells.map((c) => c.prompt?.trim()).filter(Boolean)];
     const body = [
       prompts.length > 1 ? `Prompts:\n${prompts.map((p) => `- ${p.split(/\r?\n/)[0]}`).join("\n")}` : null,
       this.verified ? `Checked by Sochen Board: ${this.verified.line ?? "tests"} ${this.verified.verdict}, ${this.verified.reason}.` : null,
@@ -747,6 +839,7 @@ export class AgentSession extends EventEmitter {
       this.endedAt = now();
     }
     this.driver.close();
+    this.recorder?.flush();
     this.changed();
   }
 
@@ -809,6 +902,7 @@ export class AgentSession extends EventEmitter {
         endedAt: this.endedAt ?? undefined,
         totalOutputTokens: this.builder.totalOutputTokens ?? 0,
         entryCount: this.builder.entryCount,
+        earlierCells: this.earlier.cells,
         skippedLines: 0,
       },
     };
@@ -918,9 +1012,12 @@ export class Fleet extends EventEmitter {
     // Refused before a worktree is made for it.
     const refusal = this.refusal(rest);
     if (refusal) throw new AgentUseError(refusal, { agent: rest.agent, by: rest.by ?? null });
+    // launch() asks git which checkout each folder is in; ask it here first, without blocking.
+    await Promise.all([cwd, ...[...this.sessions.values()].map((x) => x.cwd)].map(checkoutKeyAsync));
     if (!worktree || !(await repoRoot(cwd))) return this.launch({ cwd, ...rest });
     const id = randomBytes(6).toString("hex");
     const wt = await createWorktree({ cwd, id, branch });
+    await checkoutKeyAsync(wt.path);
     try {
       return this.launch({ ...rest, cwd: wt.path, id, worktree: wt });
     } catch (err) {

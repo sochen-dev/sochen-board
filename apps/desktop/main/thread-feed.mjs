@@ -69,8 +69,9 @@ const sameSig = (a, b) => a.key === b.key && a.len === b.len && a.tail === b.tai
 export class ThreadFeed {
   /**
    * @param {object} o
-   * @param {(id: string) => null | { cells: object[], plan?: object[] | null, model?: string | null, cwd?: string | null, external?: boolean }} o.source
-   *   a live task's cells (the builder's own, read only)
+   * @param {(id: string) => null | { cells: object[], base?: number, plan?: object[] | null, model?: string | null, cwd?: string | null, external?: boolean }} o.source
+   *   a live task's cells (the builder's own, read only); `base` is how many
+   *   earlier cells the session let go of, so indexes stay those of the whole task
    * @param {number} [o.window] how many of the last cells a window holds
    */
   constructor({ source, window = 40 }) {
@@ -96,9 +97,11 @@ export class ThreadFeed {
     const src = this.source(id);
     if (!src) return null;
     const cwd = src.cwd ?? null;
-    const offset = Math.max(0, src.cells.length - this.window);
-    const held = src.cells.slice(offset);
-    const sub = { id, seq: 0, offset, sigs: held.map((c) => cellSig(c, cwd)), plan: JSON.stringify(src.plan ?? null), model: src.model ?? null, total: src.cells.length };
+    const base = src.base ?? 0;
+    const total = base + src.cells.length;
+    const offset = Math.max(base, total - this.window);
+    const held = src.cells.slice(offset - base);
+    const sub = { id, seq: 0, offset, sigs: held.map((c) => cellSig(c, cwd)), plan: JSON.stringify(src.plan ?? null), model: src.model ?? null, total };
     const thread = {
       id,
       seq: 0,
@@ -129,16 +132,18 @@ export class ThreadFeed {
     if (!src) return null;
     const cwd = src.cwd ?? null;
     const { cells } = src;
+    const base = src.base ?? 0;
+    const total = base + cells.length;
     const ops = [];
     // New cells push the oldest out of the window.
-    const offset = Math.max(sub.offset, cells.length - this.window);
+    const offset = Math.max(sub.offset, total - this.window, base);
     if (offset > sub.offset) {
       ops.push({ op: "drop", before: offset });
       sub.sigs.splice(0, offset - sub.offset);
       sub.offset = offset;
     }
-    for (let i = sub.offset; i < cells.length; i++) {
-      const cell = cells[i];
+    for (let i = sub.offset; i < total; i++) {
+      const cell = cells[i - base];
       const k = i - sub.offset;
       const old = sub.sigs[k];
       if (!old || old.prompt !== cell.prompt || old.parts.length > cell.parts.length) {
@@ -175,7 +180,7 @@ export class ThreadFeed {
       msg.model = src.model ?? null;
       sub.model = msg.model;
     }
-    if (cells.length !== sub.total) sub.total = cells.length;
+    if (total !== sub.total) sub.total = total;
     if (!ops.length && !("plan" in msg) && !("model" in msg)) return null;
     msg.total = sub.total;
     msg.seq = ++sub.seq;

@@ -142,3 +142,32 @@ test("earlier cells keep their identity when only the last one changes", () => {
   assert.equal(page.cells[0], first);
   assert.equal(page.cells[1].parts[0].text, "second");
 });
+
+test("a session that lets go of its early turns keeps the page's indexes those of the whole task", async () => {
+  const { trimTranscript } = await import("@sochen/engine/fleet.mjs");
+  const a = agent(21);
+  const earlier = { cells: 0, prompts: [] };
+  const source = () => ({ cells: a.builder.cells, base: earlier.cells, plan: null, model: null, cwd: "/work" });
+  const feed = new ThreadFeed({ source, window: 40 });
+  a.prompt("start");
+  let page = feed.open(1, "t1");
+  for (let i = 0; i < 9000; i++) {
+    if (i % 60 === 0) {
+      a.prompt(`turn ${i}`);
+      trimTranscript(a.builder, earlier);
+    }
+    a.step();
+    if (i % 7 === 0) {
+      const msg = feed.next(1);
+      if (msg) page = applyThread(page, msg);
+      assert.ok(page);
+    }
+  }
+  const msg = feed.next(1);
+  if (msg) page = applyThread(page, msg);
+  assert.ok(earlier.cells > 50);
+  assert.equal(page.total, earlier.cells + a.builder.cells.length);
+  assert.equal(page.offset, page.total - 40);
+  const fresh = new ThreadFeed({ source }).open("x", "t1");
+  assert.deepEqual(strip(page), strip(fresh));
+});

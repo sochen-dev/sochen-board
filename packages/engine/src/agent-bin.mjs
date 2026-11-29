@@ -18,7 +18,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
-import { agentEntry, knownKeyEnv } from "./agents/registry.mjs";
+import { agentEntry, knownKeyEnv, loginKeyEnv } from "./agents/registry.mjs";
 
 /** Where native installers put agents without adding them to PATH. */
 function extraDirs(name, env, platform) {
@@ -140,6 +140,11 @@ export function acpEnv(base = process.env, extra = {}, pass = []) {
 export function ownEnvOf(id, passEnv = []) {
   const entry = agentEntry(id);
   if (!entry) return null;
+  if (entry.anyApiKey) {
+    // Runs on the person's own keys: every pay-per-use key, no other agent's sign-in token.
+    const logins = new Set(loginKeyEnv().map((k) => k.toUpperCase()));
+    return [...entry.loginEnv, ...knownKeyEnv().filter((k) => !logins.has(k.toUpperCase()))];
+  }
   return [...entry.loginEnv, ...passEnv.filter((k) => entry.apiKeyEnv.includes(k))];
 }
 

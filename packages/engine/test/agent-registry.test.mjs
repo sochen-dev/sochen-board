@@ -13,7 +13,7 @@ import { AGENTS } from "../src/acp.mjs";
 import { launchEnv, scopedEnv } from "../src/agent-bin.mjs";
 import { AGENT_POLICY, policyFor } from "../src/agent-policy.mjs";
 import { FLEET_AGENTS, Fleet } from "../src/fleet.mjs";
-import { REGISTRY, VENDOR_KEY_ENV, agentEntry, installFor, keysSet, knownKeyEnv, launchFor } from "../src/agents/registry.mjs";
+import { REGISTRY, VENDOR_KEY_ENV, agentEntry, installFor, keysSet, knownKeyEnv, launchFor, loginKeyEnv } from "../src/agents/registry.mjs";
 import { DENIED_REGISTRY_IDS, OFFICIAL_ALLOWLIST, launchRefusal, matchOfficial, officialReport } from "../src/agents/official.mjs";
 import { policyTable, staleTerms, withPolicyTable } from "../src/agents/check.mjs";
 
@@ -147,6 +147,14 @@ test("each agent's environment holds only its own key variables", () => {
     for (const signIn of ["plan", "api-key", "enterprise"]) {
       const { passEnv } = policyFor(e.id, { signIn });
       const got = keysIn(launchEnv(e.id, { base, passEnv }));
+      if (e.anyApiKey) {
+        // A harness on the person's own keys: every pay-per-use key, never another agent's sign-in.
+        const logins = new Set(loginKeyEnv());
+        const want = [...new Set([...e.loginEnv, ...knownKeyEnv().filter((k) => !logins.has(k))])].sort();
+        assert.deepEqual(got, want, `${e.id} as ${signIn}`);
+        for (const k of got) assert.ok(!logins.has(k) || e.loginEnv.includes(k), `${e.id} got sign-in ${k}`);
+        continue;
+      }
       const own = [...e.loginEnv, ...passEnv];
       assert.deepEqual(got, [...own].sort(), `${e.id} as ${signIn}`);
       for (const k of got) assert.ok(e.apiKeyEnv.includes(k) || e.loginEnv.includes(k), `${e.id} got ${k}`);
@@ -162,7 +170,9 @@ test("each agent's environment holds only its own key variables", () => {
   assert.deepEqual(of("antigravity", "api-key"), ["GEMINI_API_KEY"]);
   assert.deepEqual(of("vibe"), [], "a plan login does not get its key");
   assert.deepEqual(of("vibe", "api-key"), ["MISTRAL_API_KEY"]);
-  assert.deepEqual(of("opencode"), [], "a harness on its own keys keeps them in its own settings");
+  const oc = of("opencode");
+  assert.ok(oc.includes("OPENAI_API_KEY") && oc.includes("ANTHROPIC_API_KEY"), "a harness on its own keys gets them");
+  for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "COPILOT_GITHUB_TOKEN", "KIRO_API_KEY", "CURSOR_API_KEY", "AMP_API_KEY"]) assert.ok(!oc.includes(k), `opencode never gets ${k}`);
   // Everything that is not a key variable passes through, compared case-insensitively.
   const mixed = scopedEnv({ Path: "p", openai_api_key: VALUE, OTHER: "1", CLAUDECODE: "1" }, { PORT: "3000" }, []);
   assert.deepEqual(mixed, { Path: "p", OTHER: "1", PORT: "3000" });
@@ -193,13 +203,18 @@ test("launched presets see only their own keys", async () => {
   try {
     const fleet = new Fleet({ record: false, policy: (id) => policyFor(id, { signIn: keyed[id] ?? "plan" }) });
     fleets.push(fleet);
-    const expect = { opencode: "none", vibe: "MISTRAL_API_KEY", copilot: "COPILOT_GITHUB_TOKEN", kiro: "KIRO_API_KEY" };
+    const expect = { opencode: null, vibe: "MISTRAL_API_KEY", copilot: "COPILOT_GITHUB_TOKEN", kiro: "KIRO_API_KEY" };
     for (const [id, said] of Object.entries(expect)) {
       const s = fleet.get(fleet.launch({ agent: id, cwd: process.cwd(), by: "person" }).id);
       await until(() => s.status === "idle");
       s.prompt("which keys");
       await until(() => s.status === "done");
-      assert.match(JSON.stringify(s.doc().cells), new RegExp(`keys: ${said} `), id);
+      const text = JSON.stringify(s.doc().cells);
+      if (said) assert.match(text, new RegExp(`keys: ${said} `), id);
+      else {
+        assert.match(text, /OPENAI_API_KEY/, id);
+        assert.doesNotMatch(text, /CLAUDE_CODE_OAUTH_TOKEN|COPILOT_GITHUB_TOKEN|KIRO_API_KEY/, id);
+      }
       fleet.close(s.id);
     }
   } finally {

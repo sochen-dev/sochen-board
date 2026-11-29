@@ -54,6 +54,8 @@ export interface RegistryEntry {
   loginEnv: string[];
   detect: Detect | null;
   manualApiKey?: boolean;
+  /** Runs on the person's own keys: gets every pay-per-use key variable, never a sign-in token. */
+  anyApiKey?: boolean;
   assistant?: boolean;
   fixed?: boolean;
   terms: Terms[];
@@ -65,6 +67,7 @@ export declare const REGISTRY: RegistryEntry[];
 export declare const VENDOR_KEY_ENV: string[];
 export declare function agentEntry(id: string): RegistryEntry | null;
 export declare function acpEntry(key: string): RegistryEntry | null;
+export declare function loginKeyEnv(): string[];
 export declare function knownKeyEnv(): string[];
 export declare function launchFor(entry: RegistryEntry, platform?: string): { command: string; args: string[]; env?: Record<string, string> };
 export declare function installFor(entry: RegistryEntry, platform?: string): { command: string | null; docs: string };

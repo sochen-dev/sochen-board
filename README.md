@@ -237,7 +237,7 @@ the agent registry (`packages/engine/src/agents/registry.mjs`) names them;
 every other vendor's key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `GEMINI_API_KEY`, `MISTRAL_API_KEY` and the rest) is removed first. Claude
 Code and Codex get none, so a key left in your shell cannot quietly move
-you from your subscription to pay-per-token billing. The Claude Code and
+you from your subscription to pay-per-token billing. Tools that run on your own keys (OpenCode, Goose, Cline, Hermes, OpenClaw) get your pay-per-use API keys, never another agent's sign-in token. The Claude Code and
 Codex ACP adapters authenticate through SDKs whose terms do not cover
 routing a personal subscription through another app, so they are listed
 for API keys only and get only Anthropic's or OpenAI's key. An agent with

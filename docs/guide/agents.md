@@ -14,8 +14,11 @@ Each agent gets only its own key variables; every other vendor's API key
 (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`,
 `CODEX_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY` and the rest) is
 removed before it starts. Claude Code and Codex get none, so they use
-your subscription and not pay-per-token billing. `GEMINI_API_KEY` reaches
-only Antigravity, and only in API-key mode. Each card says which of its
+your subscription and not pay-per-token billing. Among agents with a plan
+sign-in, `GEMINI_API_KEY` reaches only Antigravity, and only in API-key
+mode. Tools that run on your own keys (OpenCode, Goose, Cline, Hermes,
+OpenClaw) get your pay-per-use API keys, never another agent's sign-in
+token. Each card says which of its
 own variables reach it, and which are set (by name, never the value).
 
 Some agents may only be used by you, not by workflows, queues or other

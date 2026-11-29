@@ -150,6 +150,7 @@ export const REGISTRY = [
     install: { linux: "curl -fsSL https://opencode.ai/v2/install | bash", windows: "npm install -g @opencode/cli", docs: "https://opencode.ai/docs/" },
     signIn: { command: "opencode", description: `Run opencode, then /connect, with your own API keys. ${SET_UP_IN_ITS_OWN}`, docs: "https://opencode.ai/docs/cli" },
     policy: { plan: null, apiKey: ANY, billing: OWN_KEYS_BILLING, why: OWN_KEYS },
+    anyApiKey: true, // runs on your own keys: it gets every pay-per-use key, never a sign-in token
     apiKeyEnv: [],
     loginEnv: [],
     detect: null,
@@ -171,6 +172,7 @@ export const REGISTRY = [
     },
     signIn: { command: "goose configure", description: `Run goose configure, with your own API keys. ${SET_UP_IN_ITS_OWN}`, docs: "https://goose-docs.ai/docs/getting-started/installation" },
     policy: { plan: null, apiKey: ANY, billing: OWN_KEYS_BILLING, why: OWN_KEYS },
+    anyApiKey: true, // runs on your own keys: it gets every pay-per-use key, never a sign-in token
     apiKeyEnv: [],
     loginEnv: [],
     detect: null,
@@ -288,6 +290,7 @@ export const REGISTRY = [
     install: { linux: "npm install -g cline", windows: "npm install -g cline", docs: "https://docs.cline.bot/cline-cli/installation" },
     signIn: { command: "cline auth", description: `Run cline auth and pick a provider. ${SET_UP_IN_ITS_OWN}`, docs: "https://docs.cline.bot/cline-cli/installation" },
     policy: { plan: null, apiKey: ANY, billing: OWN_KEYS_BILLING, why: OWN_KEYS },
+    anyApiKey: true, // runs on your own keys: it gets every pay-per-use key, never a sign-in token
     apiKeyEnv: [],
     loginEnv: [],
     detect: null,
@@ -328,6 +331,7 @@ export const REGISTRY = [
     install: { linux: "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash", windows: "iex (irm https://hermes-agent.nousresearch.com/install.ps1)", docs: "https://hermes-agent.nousresearch.com/docs/getting-started/installation" },
     signIn: { command: "hermes model", description: `Run hermes model and pick a provider, with your own API keys. ${SET_UP_IN_ITS_OWN}`, docs: "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp" },
     policy: { plan: null, apiKey: ANY, billing: OWN_KEYS_BILLING, why: OWN_KEYS },
+    anyApiKey: true, // runs on your own keys: it gets every pay-per-use key, never a sign-in token
     apiKeyEnv: [],
     loginEnv: [],
     detect: null,
@@ -346,6 +350,7 @@ export const REGISTRY = [
     install: { linux: "curl -fsSL https://openclaw.ai/install.sh | bash", windows: "iwr -useb https://openclaw.ai/install.ps1 | iex", docs: "https://docs.openclaw.ai/install" },
     signIn: { command: "openclaw onboard", description: `Run openclaw onboard, with your own API keys. ${SET_UP_IN_ITS_OWN}`, docs: "https://docs.openclaw.ai/cli/acp" },
     policy: { plan: null, apiKey: ANY, billing: OWN_KEYS_BILLING, why: OWN_KEYS },
+    anyApiKey: true, // runs on your own keys: it gets every pay-per-use key, never a sign-in token
     apiKeyEnv: [],
     loginEnv: ["OPENCLAW_GATEWAY_TOKEN", "OPENCLAW_GATEWAY_PASSWORD"],
     detect: null,
@@ -422,6 +427,14 @@ export const agentEntry = (id) => byId.get(id) ?? null;
 
 /** The entry for an ACP preset's short name, or null. */
 export const acpEntry = (key) => byAcpKey.get(key) ?? null;
+
+/** Every agent's sign-in tokens (billed to a plan): never handed to another agent. */
+export function loginKeyEnv() {
+  // Amp and Factory access tokens are account sign-ins too, though neither agent is offered yet.
+  const all = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "AMP_API_KEY", "FACTORY_API_KEY"]);
+  for (const e of REGISTRY) for (const k of e.loginEnv) all.add(k);
+  return [...all];
+}
 
 /** Every vendor key variable the app knows: the list above and every entry's own. */
 export function knownKeyEnv() {

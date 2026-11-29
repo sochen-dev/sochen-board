@@ -45,10 +45,10 @@ Sochen Board never reads, stores or forwards those logins. Each agent it
 starts gets only its own key variables; every other vendor's API key is
 removed from its environment. Claude Code and Codex get none, so a stray
 key cannot move you to pay-per-token billing. An agent with an API-key
-mode gets its own key only in that mode: `GEMINI_API_KEY` reaches only
-Antigravity, only in API-key mode. To tell that mode apart, the app reads
+mode gets its own key only in that mode: among agents with a plan sign-in,
+`GEMINI_API_KEY` reaches only Antigravity, only in API-key mode. To tell that mode apart, the app reads
 `~/.gemini/antigravity-cli/settings.json` (never writes it) and checks
-only whether `GEMINI_API_KEY` is set, never its value. A command you name
+only whether `GEMINI_API_KEY` is set, never its value. Tools that run on your own keys (OpenCode, Goose, Cline, Hermes, OpenClaw) get your pay-per-use API keys, never another agent's sign-in token. A command you name
 yourself starts with the environment as it is, all but `GEMINI_API_KEY`.
 
 ## What listens on your computer

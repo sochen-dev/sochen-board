@@ -351,7 +351,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
             <h2>How your plans are used</h2>
             <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 6 }}>
               <li>Each agent's own CLI runs unmodified on this computer. Your login stays in it; Sochen Board never reads, stores or forwards it.</li>
-              <li>API key variables such as <code className="mono">ANTHROPIC_API_KEY</code> and <code className="mono">OPENAI_API_KEY</code> are removed before an agent starts, so it uses your plan. An agent signed in with an API key gets only its own key, never another vendor's.</li>
+              <li>API key variables such as <code className="mono">ANTHROPIC_API_KEY</code> and <code className="mono">OPENAI_API_KEY</code> are removed before an agent starts, so it uses your plan. An agent signed in with an API key gets only its own key, never another vendor's. Tools that run on your own keys get your pay-per-use keys, never another agent's sign-in.</li>
             </ul>
           </div>
           <div className="card card-pad label" style={{ color: "var(--ink)" }}>

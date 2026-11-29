@@ -3,7 +3,8 @@
  *
  * The person's Claude Code settings run a command (sochen-claude-hook.mjs),
  * never an address, so the port can be random and the token fresh each
- * time this listens. Both go into `~/.sochen/claude-hook.json`, owner-only,
+ * time this listens. Both go into `~/.sochen/claude-hook.json` (with the
+ * pid and, on Linux, when this process started), owner-only,
  * written atomically, and removed when this stops. Each request carries an
  * HMAC of its body under that token (the token itself never travels), and
  * each answer carries one too, so the command trusts only this process.
@@ -14,7 +15,7 @@ import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { hookMac } from "./sochen-claude-hook.mjs";
+import { hookMac, processStamp } from "./sochen-claude-hook.mjs";
 
 /** The file the hook command reads; under ~/.sochen like the app's other per-run files. */
 export const hookEndpointFile = (home = homedir()) => join(home, ".sochen", "claude-hook.json");
@@ -30,11 +31,12 @@ const same = (a, b) => {
  * the folder is in the person's profile, which only they, SYSTEM and
  * administrators can read), through a temp file and a rename.
  */
-export async function publishEndpoint(file, { port, token, pid = process.pid }) {
+export async function publishEndpoint(file, { port, token, pid = process.pid, started = processStamp(pid) }) {
   const dir = join(file, "..");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
-  await writeFile(temp, JSON.stringify({ port, token, pid }), { mode: 0o600, flag: "wx" });
+  // `started` names this run of the process (Linux), so a reused pid is not taken for the app.
+  await writeFile(temp, JSON.stringify({ port, token, pid, ...(started ? { started } : {}) }), { mode: 0o600, flag: "wx" });
   await chmod(temp, 0o600);
   await rename(temp, file);
 }

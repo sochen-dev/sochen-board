@@ -66,7 +66,13 @@ to `~/.sochen/claude-hook.json`, readable only by you (on Windows it sits
 in your profile folder, which only you and administrators can read), and
 removes it when it quits. The script talks only to that port, trusts only
 an answer signed with that secret, and with the app closed does nothing,
-so Claude Code carries on as if Sochen Board were not there.
+so Claude Code carries on as if Sochen Board were not there. If the app
+crashed and left the file behind, the script checks that the app's
+process is still the one that wrote it: on Linux by the boot and the
+process's start time, so a process id the system has since given to
+another program does not count. On Windows and macOS it checks only that
+the process id is alive; another program on that port could then read a
+hook's input, but its answer is never used, since it cannot sign one.
 
 ## What stays on your computer
 

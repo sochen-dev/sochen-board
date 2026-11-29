@@ -37,6 +37,28 @@ const same = (a, b) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
+/**
+ * Which run of a process `pid` is, so a pid the system hands to another
+ * program after a crash is not taken for the app: on Linux the boot id and
+ * the process's start time in clock ticks (/proc/<pid>/stat, field 22).
+ * Elsewhere there is no cheap way from node: alone (Windows' creation time
+ * needs a PowerShell or WMI call per hook), so this is null and only the
+ * live-pid check and the answer's HMAC stand; a squatter on the port can
+ * then read a hook's body after a crash and a pid reuse, but cannot answer.
+ */
+export function processStamp(pid, { platform = process.platform, read = (f) => readFileSync(f, "utf8") } = {}) {
+  if (platform !== "linux") return null;
+  try {
+    const boot = read("/proc/sys/kernel/random/boot_id").trim();
+    const stat = read(`/proc/${pid}/stat`);
+    // The command name (field 2) is in parentheses and may hold spaces or ")".
+    const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    return boot && /^\d+$/.test(start ?? "") ? `${boot}:${start}` : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Where the app says it listens, or null when there is nothing to trust. */
 export function readEndpoint(file = join(homedir(), ".sochen", "claude-hook.json")) {
   try {
@@ -47,13 +69,15 @@ export function readEndpoint(file = join(homedir(), ".sochen", "claude-hook.json
       if (typeof process.getuid === "function" && info.uid !== process.getuid()) return null;
       if (info.mode & 0o077) return null;
     }
-    const { port, token, pid } = JSON.parse(readFileSync(file, "utf8"));
+    const { port, token, pid, started } = JSON.parse(readFileSync(file, "utf8"));
     if (!Number.isInteger(port) || port < 1 || port > 65_535) return null;
     if (typeof token !== "string" || token.length < 32) return null;
     if (!Number.isInteger(pid) || pid < 1) return null;
     // A file left by an app that is no longer running is stale.
     // (The app runs as this user, so a pid owned by anyone else is stale too.)
     process.kill(pid, 0);
+    // So is one whose pid now belongs to another program: the app wrote when it started.
+    if (started != null && processStamp(pid) !== started) return null;
     return { port, token };
   } catch {
     return null;

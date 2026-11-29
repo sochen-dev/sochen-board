@@ -7,16 +7,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookEndpointFile, startHookServer } from "../main/hook-server.mjs";
+import { processStamp } from "../main/sochen-claude-hook.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../main/sochen-claude-hook.mjs", import.meta.url));
 const posix = process.platform !== "win32";
+const linux = process.platform === "linux";
 const input = { hook_event_name: "PermissionRequest", session_id: "s-1", tool_name: "Bash", tool_input: { command: "ls" } };
 
 function runHook(home, payload = input) {
@@ -85,6 +87,44 @@ test("a stale endpoint file (the app is gone) sends nothing, even with a listene
   }
 });
 
+test("a process stamp names one run of a pid: boot id and start time, read past any name", () => {
+  // Field 2 is the command name in parentheses, which may itself hold spaces and ")".
+  const files = {
+    "/proc/sys/kernel/random/boot_id": "6f1c0d2e-boot\n",
+    "/proc/42/stat": "42 (we ird) (name) S 1 42 42 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 1000 10 18446744073709551615\n",
+  };
+  const read = (f) => {
+    if (!(f in files)) throw new Error("ENOENT");
+    return files[f];
+  };
+  assert.equal(processStamp(42, { platform: "linux", read }), "6f1c0d2e-boot:987654");
+  assert.equal(processStamp(43, { platform: "linux", read }), null, "a pid that is gone has no stamp");
+  assert.equal(processStamp(42, { platform: "darwin", read }), null);
+  assert.equal(processStamp(42, { platform: "win32", read }), null);
+  if (linux) assert.match(processStamp(process.pid), /^[0-9a-f-]+:\d+$/);
+});
+
+test("an endpoint file whose pid now belongs to another run is stale, even with that pid alive", async () => {
+  const dir = await home();
+  const s = await squatter();
+  try {
+    // This test's own pid is alive, but the file says it was another run of it.
+    await writeEndpoint(dir, { port: s.port, token: randomBytes(32).toString("hex"), pid: process.pid, started: "another-boot:1" });
+    const { code, stdout } = await runHook(dir);
+    assert.equal(code, 0);
+    assert.equal(stdout, "");
+    assert.equal(s.seen.length, 0);
+    if (linux) {
+      // The stamp of this very run is trusted as far as the port (the answer's HMAC still decides).
+      await writeEndpoint(dir, { port: s.port, token: randomBytes(32).toString("hex"), pid: process.pid, started: processStamp(process.pid) });
+      await runHook(dir);
+      assert.equal(s.seen.length, 1);
+    }
+  } finally {
+    s.server.close();
+  }
+});
+
 test("an answer that is not signed with the file's token is never printed, and the token never travels", async () => {
   const dir = await home();
   const s = await squatter();
@@ -124,6 +164,8 @@ test("the app's own listener answers through the hook, and once it stops the hoo
   assert.equal(server.address().address, "127.0.0.1");
   assert.notEqual(server.address().port, 47821);
   if (posix) assert.equal((await stat(file)).mode & 0o777, 0o600);
+  // On Linux the file also names this run of the app's process.
+  if (linux) assert.equal(JSON.parse(await readFile(file, "utf8")).started, processStamp(process.pid));
   const { code, stdout } = await runHook(dir);
   assert.equal(code, 0);
   assert.deepEqual(JSON.parse(stdout), answer);

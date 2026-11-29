@@ -313,3 +313,45 @@ test("the revision goes up with each event and each committed transaction, and n
   store.transaction(() => store.sql("INSERT INTO receipts (request_id, scope, result, created_at) VALUES ('k', 's', '{}', 'now')").run());
   assert.equal(store.revision, r0 + 2);
 });
+
+test("renaming a task replaces its one title row in search, by rowid, however long the history", async (t) => {
+  const { store, cleanup } = await tempStore({ now: ticking() });
+  t.after(cleanup);
+  for (let i = 0; i < 300; i++) store.appendEvent({ kind: "started", taskId: `t${i}`, payload: { name: `cart total ${i}`, prompt: `fix the cart ${i}` } });
+  for (let n = 0; n < 50; n++) store.appendEvent({ kind: "note", taskId: "t7", payload: { name: `renamed basket ${n}` } });
+  const titles = store.sql("SELECT count(*) AS n FROM search WHERE field = 'title'").get().n;
+  assert.equal(titles, 300);
+  assert.deepEqual(store.search("basket").map((h) => [h.task.id, h.field]), [["t7", "title"]]);
+  assert.equal(store.search("renamed basket 49")[0].task.title, "renamed basket 49");
+  assert.equal(store.search("renamed basket 48").length, 0);
+  assert.ok(store.search("cart total 8").some((h) => h.task.id === "t8"));
+  // The rename deletes by rowid (an equality the index answers), where the old
+  // delete by UNINDEXED columns gave the index no constraint at all: a full read.
+  const plan = (q) => store.db.prepare(`EXPLAIN QUERY PLAN ${q}`).all("t7").map((r) => r.detail).join(" | ");
+  assert.match(plan("DELETE FROM search WHERE rowid = (SELECT search_rowid FROM search_titles WHERE task_id = ?)"), /search VIRTUAL TABLE INDEX \d+:=/);
+  assert.doesNotMatch(plan("DELETE FROM search WHERE task_id = ? AND field = 'title'"), /search VIRTUAL TABLE INDEX \d+:=/);
+});
+
+test("a store from before the title index keeps one title row per task when it is opened", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-store-"));
+  const path = join(dir, "board.db");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // The database as the previous release left it: migrations 1 to 4 only.
+  const { DatabaseSync } = await import("node:sqlite");
+  const old = new DatabaseSync(path);
+  old.exec("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
+  for (const m of migrations().filter((x) => x.version < 5)) {
+    old.exec(m.sql);
+    old.prepare("INSERT INTO schema_version VALUES (?, ?, ?)").run(m.version, m.name, "2026-11-01T00:00:00Z");
+  }
+  const add = old.prepare("INSERT INTO events (ts, task_id, kind, payload) VALUES (?, ?, ?, ?)");
+  add.run("2026-11-01T09:00:01Z", "a", "started", JSON.stringify({ name: "first title" }));
+  add.run("2026-11-01T09:00:02Z", "a", "note", JSON.stringify({ name: "second title" }));
+  add.run("2026-11-01T09:00:03Z", "b", "started", JSON.stringify({ name: "other" }));
+  old.close();
+  const store = openStore(path);
+  t.after(() => store.close());
+  assert.equal(store.version, migrations().at(-1).version);
+  store.appendEvent({ kind: "note", taskId: "a", payload: { name: "third title" } });
+  assert.deepEqual(store.sql("SELECT task_id, body FROM search WHERE field = 'title' ORDER BY task_id").all().map((r) => [r.task_id, r.body]), [["a", "third title"], ["b", "other"]]);
+});

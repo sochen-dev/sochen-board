@@ -310,6 +310,8 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .ws-body { flex: 1 1 auto; display: grid; grid-template-columns: minmax(380px, 1fr) minmax(420px, 1.25fr); min-height: 0; }
 .thread-col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
 .thread { flex: 1 1 auto; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+/* A turn off screen is neither laid out nor painted; the size it last had holds its place. */
+.cell { display: flex; flex-direction: column; gap: 12px; flex: none; content-visibility: auto; contain-intrinsic-size: auto 240px; }
 .bubble { align-self: flex-end; max-width: 86%; padding: 10px 14px; border-radius: 10px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-line { display: flex; align-items: center; gap: 8px; }
 .agent-line .who { font-weight: 600; }
@@ -335,7 +337,7 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .tabs button .count { margin-left: 6px; font-family: var(--mono); }
 .tab-body { flex: 1 1 auto; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 /* flex: none, or the column flex shrinks a long file to the pane and clips it: nothing scrolls. */
-.diff-file { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+.diff-file { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; content-visibility: auto; contain-intrinsic-size: auto 600px; }
 .diff-file-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--line); font: 12px/20px var(--mono); }
 .diff-file-head .stat { margin-left: auto; color: var(--ink-3); }
 .diff-lines { font: 12px/20px var(--mono); }

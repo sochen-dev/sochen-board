@@ -52,7 +52,7 @@ function Cell({ cell, agent, model, last, s }: { cell: Thread["cells"][number]; 
   }
   const v = last ? s?.verified : null;
   return (
-    <>
+    <div className="cell">
       <div className="bubble">{cell.prompt}</div>
       <div className="agent-line">
         <AgentChip label={agent} />
@@ -95,7 +95,7 @@ function Cell({ cell, agent, model, last, s }: { cell: Thread["cells"][number]; 
           ) : null}
         </div>
       )}
-    </>
+    </div>
   );
 }
 

@@ -670,6 +670,27 @@ function showFull(go = null) {
 }
 
 /**
+ * The question before a new passkey is added, asked by the main process
+ * so the page cannot skip it. Cancel is the default and closing the box
+ * counts as Cancel.
+ */
+async function askAddPasskey() {
+  const parent = full && !full.isDestroyed() ? full : null;
+  const options = {
+    type: "question",
+    title: "Passkeys",
+    message: "Add a new passkey to Sochen Board?",
+    detail: "You just confirmed with a passkey you already use. If you did not mean to add another one, choose Cancel: a new passkey can approve merges and other risky actions here.",
+    buttons: ["Add", "Cancel"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  };
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  return response === 0;
+}
+
+/**
  * Ask once whether to check for updates, the first time the window shows.
  * Nothing is sent before the answer; closing the box counts as no.
  */
@@ -1149,8 +1170,8 @@ function registerIpc() {
   });
   // Adding another passkey (Settings): an assertion from a registered key first.
   handle("passkey:addBegin", () => ({ ...passkeys.beginAdd(), expected: "", describe: "Add a passkey or security key on this computer." }));
-  handle("passkey:add", (proof) => {
-    const result = passkeys.add(proof);
+  handle("passkey:add", async (proof) => {
+    const result = await passkeys.add(proof);
     if (result.next) return { next: { ...result.next, expected: "", describe: "Now use the new passkey or security key to add it." } };
     return result;
   });
@@ -1535,7 +1556,7 @@ if (!app.requestSingleInstanceLock()) {
     // A journal kept as JSON lines comes in once, then is set aside.
     await journal.importJsonl(join(app.getPath("userData"), "journal.jsonl")).catch((err) => log(`journal import: ${err.message}`));
     uiState = new TaskUiState({ store });
-    passkeys = new Passkeys({ store, rpId: "localhost", originOk: (origin) => origin === pageOrigin(), user: USER });
+    passkeys = new Passkeys({ store, rpId: "localhost", originOk: (origin) => origin === pageOrigin(), user: USER, askAdd: askAddPasskey });
     gate = new NotificationGate({
       wasNotified: (key) => store.wasNotified(key),
       record: (key) => store.appendEvent({ kind: "notified", payload: { key } }),

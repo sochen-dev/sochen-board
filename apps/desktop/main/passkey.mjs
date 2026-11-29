@@ -207,10 +207,13 @@ const same = (a, b) => a.length === b.length && timingSafeEqual(a, b);
  * @param {string} [o.rpId]                        the relying party: the page's host
  * @param {(origin: string) => boolean} o.originOk the app's own page origin(s)
  * @param {string} o.user                          the OS user, shown as the one approving
+ * @param {() => Promise<boolean>} [o.askAdd]      the main process's own native question before another
+ *                                                 key is added (the page cannot answer it); without it, none is
  */
 export class Passkeys {
-  constructor({ store, rpId = "localhost", originOk, user = "you", now = () => Date.now() }) {
+  constructor({ store, rpId = "localhost", originOk, user = "you", now = () => Date.now(), askAdd = async () => false }) {
     this.store = store;
+    this.askAdd = askAdd;
     this.rpId = rpId;
     this.originOk = originOk;
     this.user = user;
@@ -265,8 +268,13 @@ export class Passkeys {
    * Step two: with no key, the registration itself; with one, an assertion
    * from it, which opens one registration challenge (returned as `next`);
    * step three is that registration, which adds the key.
+   *
+   * Between the assertion and the registration the main process asks its
+   * own native question (`askAdd`). The OS prompt for the assertion names
+   * no purpose, so a page could otherwise spend a touch meant for a merge
+   * on enrolling a key of its own; the question is not the page's to skip.
    */
-  add(proof) {
+  async add(proof) {
     if (!proof || typeof proof !== "object") throw new Error("adding a key needs a passkey or security key");
     const step = this.pending.get(proof.challenge)?.purpose;
     if (!step) this.take(proof.challenge, ADD); // throws: not ours, or already used
@@ -277,6 +285,7 @@ export class Passkeys {
     }
     if (proof.kind !== "assert") throw new Error("confirm with a registered key first, then add the new one");
     this.verify({ ...proof, purpose: ADD });
+    if (!(await this.askAdd())) return { cancelled: true };
     return { next: this.challengeFor(ADD_NEW, { mode: "register" }) };
   }
 
@@ -326,6 +335,7 @@ export class Passkeys {
     if (!auth.credential) throw new Error("the key sent no credential");
     const { key, alg } = coseToKey(auth.credential.cose);
     const credentialId = b64url(auth.credential.id);
+    if (this.registered().some((k) => k.credentialId === credentialId)) throw new Error("that key is already registered here");
     const publicKey = b64url(key.export({ type: "spki", format: "der" }));
     this.store.appendEvent({ kind: "passkey-registered", payload: { credentialId, publicKey, alg, signCount: auth.signCount, user: this.user } });
     return { credentialId, alg };

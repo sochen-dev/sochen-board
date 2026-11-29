@@ -32,7 +32,11 @@ are registered).
 
 **Adding another key** (a spare security key, say): Settings, Approvals
 and passkeys, **Add a passkey**. You confirm with a key that is already
-registered, then use the new one. Once a key is registered, a new
+registered; Sochen Board then asks in its own window, "Add a new passkey
+to Sochen Board?" (Cancel is the default), and only after **Add** do you
+use the new one. The page cannot answer that question for you, so a
+touch you meant for a merge never becomes a new key. A key that is
+already registered is not added twice. Once a key is registered, a new
 registration never confirms a merge or an approval by itself, and never
 adds a key without that first confirmation.
 

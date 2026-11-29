@@ -52,10 +52,16 @@ function authenticator({ alg = -7, rpId = "localhost", flags = 0x05, name = "cre
   };
 }
 
-function setup() {
+function setup({ answer = true } = {}) {
   const store = openStore(":memory:");
-  const keys = new Passkeys({ store, originOk: (o) => o === ORIGIN, user: "ada" });
-  return { store, keys };
+  const asked = [];
+  // Stands in for the main process's native question; the page cannot answer it.
+  const askAdd = async () => {
+    asked.push(true);
+    return typeof answer === "function" ? answer() : answer;
+  };
+  const keys = new Passkeys({ store, originOk: (o) => o === ORIGIN, user: "ada", askAdd });
+  return { store, keys, asked };
 }
 
 test("CBOR round-trips the shapes WebAuthn uses", () => {
@@ -187,7 +193,7 @@ test("with no key yet, an assertion is not a proof", () => {
   assert.throws(() => keys.confirm(device.get(challenge), "merge:t1"), /needs your confirmation|not registered/);
 });
 
-test("adding a passkey takes an assertion from a key already registered", () => {
+test("adding a passkey takes an assertion from a key already registered", async () => {
   const { store, keys } = setup();
   const device = authenticator();
   keys.confirm(device.create(keys.begin("merge:t1").challenge), "merge:t1");
@@ -198,34 +204,77 @@ test("adding a passkey takes an assertion from a key already registered", () => 
   assert.equal(ask.mode, "assert");
   assert.deepEqual(ask.credentials, [device.id]);
   // A registration in place of that assertion adds nothing.
-  assert.throws(() => keys.add(second.create(ask.challenge)), /registered key first/);
+  await assert.rejects(keys.add(second.create(ask.challenge)), /registered key first/);
   assert.equal(store.passkeys().length, 1);
 
   // An assertion opens one registration, for adding a key only.
   const again = keys.beginAdd();
-  const { next } = keys.add(device.get(again.challenge));
+  const { next } = await keys.add(device.get(again.challenge));
   assert.equal(next.mode, "register");
   assert.deepEqual(next.credentials, [device.id]);
   assert.throws(() => keys.confirm(second.create(next.challenge), "merge:t1"), /confirm with it|something else/);
 
   const third = keys.beginAdd();
-  const opened = keys.add(device.get(third.challenge)).next;
-  assert.deepEqual(keys.add(second.create(opened.challenge)), { added: second.id });
+  const opened = (await keys.add(device.get(third.challenge))).next;
+  assert.deepEqual(await keys.add(second.create(opened.challenge)), { added: second.id });
   assert.deepEqual(store.passkeys().map((k) => k.credentialId).sort(), [device.id, second.id].sort());
   // Each step counts once.
-  assert.throws(() => keys.add(second.create(opened.challenge)), /already used/);
+  await assert.rejects(keys.add(second.create(opened.challenge)), /already used/);
   // The new key confirms risky actions like the first one.
   assert.deepEqual(keys.confirm(second.get(keys.begin("merge:t3").challenge), "merge:t3"), { credentialId: second.id });
 });
 
-test("with no key yet, adding one is a plain registration", () => {
+test("adding a passkey waits for the app's own question, and Cancel adds nothing", async () => {
+  // A touch the person meant for a merge must not quietly become a new key:
+  // the main process asks before the registration step exists at all.
+  let answer = false;
+  const { store, keys, asked } = setup({ answer: () => answer });
+  const device = authenticator();
+  keys.confirm(device.create(keys.begin("merge:t1").challenge), "merge:t1");
+  assert.equal(asked.length, 0);
+  const page = authenticator({ name: "page-made-0002" });
+
+  const ask = keys.beginAdd();
+  const result = await keys.add(device.get(ask.challenge));
+  assert.deepEqual(result, { cancelled: true });
+  assert.equal(asked.length, 1);
+  // No registration challenge was handed out, and the assertion is spent.
+  await assert.rejects(keys.add(device.get(ask.challenge)), /already used/);
+  assert.equal(store.passkeys().length, 1);
+
+  answer = true;
+  const yes = await keys.add(device.get(keys.beginAdd().challenge));
+  assert.equal(yes.next.mode, "register");
+  assert.equal(asked.length, 2);
+  assert.deepEqual(await keys.add(page.create(yes.next.challenge)), { added: page.id });
+
+  // Without an injected question, no key is ever added past the first.
+  const store2 = openStore(":memory:");
+  const bare = new Passkeys({ store: store2, originOk: (o) => o === ORIGIN, user: "ada" });
+  const other = authenticator({ name: "credential-0003" });
+  bare.confirm(other.create(bare.begin("merge:t1").challenge), "merge:t1");
+  assert.deepEqual(await bare.add(other.get(bare.beginAdd().challenge)), { cancelled: true });
+});
+
+test("a credential that is already registered is not enrolled twice", async () => {
+  const { store, keys } = setup();
+  const device = authenticator();
+  keys.confirm(device.create(keys.begin("merge:t1").challenge), "merge:t1");
+  // Same credential id, new key pair: it would sit beside the real one.
+  const twin = authenticator({ name: "credential-0001" });
+  const { next } = await keys.add(device.get(keys.beginAdd().challenge));
+  await assert.rejects(keys.add(twin.create(next.challenge)), /already registered/);
+  assert.equal(store.passkeys().length, 1);
+});
+
+test("with no key yet, adding one is a plain registration", async () => {
   const { store, keys } = setup();
   const device = authenticator();
   const ask = keys.beginAdd();
   assert.equal(ask.mode, "register");
   assert.equal(ask.typedAllowed, false);
-  assert.throws(() => keys.add({ kind: "typed", challenge: ask.challenge, text: "x" }), /needs a passkey/);
+  await assert.rejects(keys.add({ kind: "typed", challenge: ask.challenge, text: "x" }), /needs a passkey/);
   const fresh = keys.beginAdd();
-  assert.deepEqual(keys.add(device.create(fresh.challenge)), { added: device.id });
+  assert.deepEqual(await keys.add(device.create(fresh.challenge)), { added: device.id });
   assert.equal(store.passkeys().length, 1);
 });

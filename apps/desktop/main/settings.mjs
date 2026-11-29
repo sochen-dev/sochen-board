@@ -36,6 +36,9 @@ export const DEFAULTS = {
   mutedProjects: [],
   // What a new task may do, per agent, unless the New task form says otherwise.
   defaultPermission: { claude: "ask", codex: "edits" },
+  // Agents the person signs in to with an API key (pay per use), which may then
+  // run on their own. Only agents whose plan terms are unclear offer this.
+  apiKeyAgents: [],
   // The timeline's zoom and the agent groups folded away.
   zoom: "today", // 1h | today | since
   collapsedAgents: [],

@@ -7,11 +7,18 @@
 import { useEffect, useRef, useState } from "react";
 import { api, isError, type AgentInfo, type AppState, type ContextStatus, type Permission, type Settings } from "../api";
 import type { Navigate } from "../Shell";
-import { AgentChip, CopyLine, useAction } from "../ui";
+import { AgentChip, AgentUseNote, CopyLine, ONLY_YOU, useAction } from "../ui";
 import { TeamSharing } from "./TeamSharing";
 import { UpdatesRow } from "../Updates";
 
-function AgentCard({ a }: { a: AgentInfo }) {
+/** What the app read about how Antigravity is signed in. */
+const DETECTED: Record<AgentInfo["auth"], string> = {
+  plan: "Signed in with a personal Google plan, as far as its settings say. To use it in workflows, set it up with a Gemini API key.",
+  "api-key": "API-key mode, read from its own settings: it may run in workflows and queues.",
+  enterprise: "An enterprise account, read from its environment: it may run in workflows and queues.",
+};
+
+function AgentCard({ a, apiKey, onApiKey }: { a: AgentInfo; apiKey: boolean; onApiKey: (on: boolean) => void }) {
   const ready = a.available;
   return (
     <div className="card card-pad" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -29,6 +36,15 @@ function AgentCard({ a }: { a: AgentInfo }) {
           <span className="muted">Not installed</span>
         )}
       </div>
+      <AgentUseNote a={a} />
+      {a.use === "interactive" && <span className="hint">{ONLY_YOU}: {a.why} Workflows, factories, Then… steps, reviews and teammates' requests cannot start it.</span>}
+      {a.detected && <span className="hint">{DETECTED[a.auth]}</span>}
+      {a.keyChoice && (
+        <label className="check">
+          <input type="checkbox" checked={apiKey} onChange={(e) => onApiKey(e.target.checked)} />
+          I sign in to this agent with an API key (pay per use) <span className="muted">· then it may run in workflows and queues</span>
+        </label>
+      )}
       {ready && a.signIn && (
         <div className="row wrap" style={{ justifyContent: "space-between", padding: "8px 12px", borderRadius: 6, background: "var(--raised)" }}>
           <span>
@@ -188,8 +204,9 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
     if (section === "settings") settingsRef.current?.scrollIntoView({ block: "start" });
   }, [section]);
 
-  const shown = agents?.filter((a) => a.available || a.id === "claude" || a.id === "codex") ?? [];
-  const others = agents?.filter((a) => !a.available && a.id !== "claude" && a.id !== "codex") ?? [];
+  const listed = (a: AgentInfo) => a.available || a.id === "claude" || a.id === "codex";
+  const shown = agents?.filter(listed) ?? [];
+  const others = agents?.filter((a) => !listed(a)) ?? [];
   const permFor = (id: string): Permission => s.defaultPermission?.[id] ?? (id === "codex" ? "edits" : "ask");
 
   return (
@@ -201,9 +218,20 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
             <span className="grow" />
             <button className="btn" disabled={busy} onClick={() => run(async () => { await load(); return { ok: true as const }; })}>Refresh</button>
           </div>
-          <span className="sub">Found on this computer. Each agent runs on a plan you already pay for, with the login you made in its own CLI.</span>
+          <span className="sub">Found on this computer. Each agent runs on a plan you already pay for, with the login you made in its own CLI. Some may only be used by you, not by workflows or other agents.</span>
           {!agents && <span className="muted">Asking each CLI…</span>}
-          {shown.map((a) => <AgentCard key={a.id} a={a} />)}
+          {shown.map((a) => (
+            <AgentCard
+              key={a.id}
+              a={a}
+              apiKey={(s.apiKeyAgents ?? []).includes(a.id)}
+              onApiKey={async (on) => {
+                const list = (s.apiKeyAgents ?? []).filter((id) => id !== a.id);
+                await set({ apiKeyAgents: on ? [...list, a.id] : list });
+                await load();
+              }}
+            />
+          ))}
           {others.length > 0 && (
             <div className="card card-pad">
               <b>Also works with any agent that speaks ACP</b>

@@ -26,8 +26,11 @@ export function requestView(r) {
  * Needs-you items for requests that wait on this person: a request to
  * accept or decline, and finished work to send back or keep.
  * `taskOf(id)` gives the local task working on an accepted request.
+ * `agentLabel` is the agent that would run it; when none may take a
+ * teammate's work (agent-use.mjs), `refusal` says why and only Decline
+ * is offered.
  */
-export function teamItems(requests = [], { taskOf = () => null, agentLabel = "your agent" } = {}) {
+export function teamItems(requests = [], { taskOf = () => null, agentLabel = "your agent", refusal = null } = {}) {
   const items = [];
   for (const r of requests) {
     if (r.direction !== "in") continue;
@@ -54,9 +57,11 @@ export function teamItems(requests = [], { taskOf = () => null, agentLabel = "yo
         detail: review ? (r.note || `Their diff: ${r.patchLines ?? 0} lines${r.paths?.length ? `, ${r.paths.length} files` : ""}.`) : (r.promptPreview ?? r.note ?? ""),
         chips: review ? [{ text: `${r.paths?.length ?? 0} files · shared with you only`, tone: "plain" }] : [{ text: "their prompt · shared with you only", tone: "plain" }],
         state: "asks",
-        note: `If you accept, ${agentLabel} runs it here, on your plan${review ? ", read-only" : ", in its own worktree"}. Nothing goes back to ${r.peerName} until you choose.`,
+        note: agentLabel
+          ? `If you accept, ${agentLabel} runs it here, on your plan${review ? ", read-only" : ", in its own worktree"}. Nothing goes back to ${r.peerName} until you choose.`
+          : (refusal ?? "No agent here may take a teammate's request."),
         actions: [
-          { id: "teamAccept", label: `Accept · ${agentLabel}`, primary: true },
+          ...(agentLabel ? [{ id: "teamAccept", label: `Accept · ${agentLabel}`, primary: true }] : []),
           { id: "teamDecline", label: "Decline" },
         ],
       });

@@ -25,7 +25,7 @@ import { Setup } from "./Setup";
 import { Switcher } from "./Switcher";
 import { StateMark } from "./ui";
 
-export type Nav = { route: Route; taskId?: string | null; runId?: string | null; prefill?: string; from?: boolean; start?: boolean };
+export type Nav = { route: Route; taskId?: string | null; runId?: string | null; prefill?: string; agent?: string; from?: boolean; start?: boolean };
 export type Navigate = (to: Nav) => void;
 
 const SECTIONS: { route: Route; label: string; icon: () => React.ReactElement; key: string }[] = [
@@ -240,7 +240,7 @@ export function Shell({ state }: { state: AppState }) {
       page = <FactoryPage key={nav.start ? "start" : "list"} state={state} go={go} start={nav.start} />;
       break;
     case "new":
-      page = <NewTask key={nav.from ? "from" : "new"} state={state} go={go} prefill={nav.prefill} from={nav.from} />;
+      page = <NewTask key={nav.from ? "from" : nav.agent ? `with-${nav.agent}` : "new"} state={state} go={go} prefill={nav.prefill} agent={nav.agent} from={nav.from} />;
       break;
     default:
       page = <TimelinePage state={state} go={go} />;

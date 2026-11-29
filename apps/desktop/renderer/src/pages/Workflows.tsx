@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ago, api, clock, folderName, isError, type AppState, type Checkpoint, type Run, type WorkflowInfo } from "../api";
 import { useAct } from "../act";
 import type { Navigate } from "../Shell";
-import { Chip, CopyLine, useAction } from "../ui";
+import { AutomationAgents, Chip, CopyLine, useAction } from "../ui";
 
 const STATUS: Record<Run["status"], { label: string; tone: "pass" | "failed" | "plain" }> = {
   queued: { label: "queued", tone: "plain" },
@@ -309,6 +309,7 @@ export function Workflows({ state, runId, go }: { state: AppState; runId: string
           <button className="btn" aria-expanded={starting} onClick={() => setStarting(!starting)}>{starting ? "Close" : "Start a run…"}</button>
         </div>
         <div style={{ overflowY: "auto", padding: "4px 10px", display: "flex", flexDirection: "column", gap: 10 }}>
+          {starting && <AutomationAgents agents={state.agents} />}
           {starting && <StartRun state={state} onStarted={(id) => { setStarting(false); go({ route: "workflows", runId: id }); }} />}
           <div className="run-list" role="list">
             {state.runs.map((r) => (

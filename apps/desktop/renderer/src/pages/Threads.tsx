@@ -43,7 +43,8 @@ export function Threads({ state, go }: { state: AppState; go: Navigate }) {
           <h2 style={{ margin: state.sessions.length ? "20px 0 8px" : "8px 0" }}>Earlier</h2>
           <div className="card" role="list" aria-label="Earlier">
             {state.history.map((t) => (
-              <button key={t.id} role="listitem" className="run-row" onClick={() => go({ route: "task", taskId: t.id })}>
+              <div key={t.id} role="listitem" className="row" style={{ gap: 0 }}>
+              <button className="run-row grow" onClick={() => go({ route: "task", taskId: t.id })}>
                 <span className="mark done" aria-hidden="true" />
                 <span className="row" style={{ minWidth: 0 }}>
                   <AgentChip label={t.agent} />
@@ -58,6 +59,13 @@ export function Threads({ state, go }: { state: AppState; go: Navigate }) {
                 </span>
                 <span className="count mono">{ago(t.updatedAt)}</span>
               </button>
+              {/* An agent you drive is never resumed on its own: you carry on, by hand. */}
+              {t.continueWith && (
+                <button className="btn small" style={{ marginRight: 8 }} title={`${t.agent} runs only when you drive it, so it is not resumed on its own`} onClick={() => go({ route: "new", prefill: t.project ?? undefined, agent: t.continueWith ?? undefined })}>
+                  Continue
+                </button>
+              )}
+              </div>
             ))}
           </div>
         </>

@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ago, api, duration, folderName, isError, type AppState, type FactoryItem, type FactoryMetric, type FactorySpec, type FactoryView, type WorkflowInfo } from "../api";
 import type { Navigate } from "../Shell";
-import { Chip, useAction } from "../ui";
+import { AutomationAgents, Chip, useAction } from "../ui";
 
 const SOURCE: Record<string, string> = { github: "GitHub", linear: "Linear", sentry: "Sentry", schedule: "Schedule", manual: "Added" };
 const STATUS: Record<FactoryItem["status"], { label: string; tone: "pass" | "failed" | "plain" }> = {
@@ -432,6 +432,7 @@ function StartFactory({ state, onDone }: { state: AppState; onDone: () => void }
         <h1>Start a factory</h1>
         <span className="sub">Writes .sochen/factory.yaml in the repo. Merges always wait for you.</span>
       </div>
+      <AutomationAgents agents={state.agents} />
       <div className="row wrap" style={{ gap: 12 }}>
         <label className="label" style={{ gap: 4 }}>
           <span>Repo</span>

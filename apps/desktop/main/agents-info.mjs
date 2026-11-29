@@ -44,7 +44,7 @@ export const PERMISSIONS = {
 export const permissionsFor = (id) => PERMISSIONS[id] ?? PERMISSIONS[FLEET_AGENTS[id]?.driver === "acp" ? "acp" : id] ?? PERMISSIONS.acp;
 
 /** The commands a person runs to sign in, in their own terminal. */
-export const LOGIN = { claude: "claude", codex: "codex login" };
+export const LOGIN = { claude: "claude", codex: "codex login", antigravity: "agy" };
 
 /** "claude 2.1.3 (Claude Code)" → "2.1.3"; otherwise the first line, short. */
 export function parseVersion(text) {

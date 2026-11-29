@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { api, isError, type AgentInfo, type AppState } from "./api";
 import { Check, Folder, Mark } from "./icons";
 import type { Navigate } from "./Shell";
-import { AgentChip, CopyLine, useAction } from "./ui";
+import { AgentChip, AgentUseNote, CopyLine, useAction } from "./ui";
 
 const STEPS = ["Your agents", "A repo", "Your name", "A first task"] as const;
 
@@ -60,6 +60,7 @@ function Agents() {
                           ? "Found. Its CLI doesn't say whether you're signed in; if it asks, run this in a terminal."
                           : "Found."}
                 </span>
+                <AgentUseNote a={a} />
               </span>
               {a.login && (signedOut || !a.available || a.signIn?.state === "unknown") && <CopyLine text={a.login} />}
               {a.available && !signedOut ? (

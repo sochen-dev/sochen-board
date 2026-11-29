@@ -50,6 +50,8 @@ export interface Session {
   queue: string[];
   held: { reason: string } | null;
   assistant: boolean;
+  /** "interactive": every prompt comes from you; nothing is queued or sent on its own. */
+  use?: AgentUse;
   worktree: { branch: string; repo: string } | null;
   ports: { base: number; last: number } | null;
   run: RunState | null;
@@ -75,14 +77,31 @@ export interface Session {
   attention: { tier: 0 | 1 | 2 | 3; reason: string; since: string | null };
 }
 
+/** Whether automation may start an agent, or only the person driving it. */
+export type AgentUse = "any" | "interactive";
+
 export interface Agent {
   id: string;
   label: string;
   driver: string;
   assistant: boolean;
   available: boolean;
-  status: "ready" | "unverified" | "setup";
+  status: "ready" | "setup";
   reason: string | null;
+  /** As it is signed in now: a personal plan may be stricter than an API key. */
+  use: AgentUse;
+  /** Why it has that use, in a sentence. */
+  why: string;
+  /** What a launch is paid with: "Your subscription", "API key, pay per use". */
+  billing: string;
+  /** A short caution, such as "For heavy automation, an API key is safer." */
+  note: string | null;
+  /** How it is signed in, for its policy: a plan login, an API key or an enterprise account. */
+  auth: "plan" | "api-key" | "enterprise";
+  /** The person may say they sign in with an API key (Settings). */
+  keyChoice: boolean;
+  /** The app reads how it is signed in from the agent's own settings. */
+  detected: boolean;
   permissions: { id: Permission; label: string; hint: string }[];
   permissionNote: string | null;
 }
@@ -216,6 +235,7 @@ export interface SourceItem {
 export interface Settings {
   repos: { path: string; name: string }[];
   defaultAgent: string;
+  apiKeyAgents: string[];
   useMySettings: boolean;
   codexModel: string | null;
   openAtLogin: boolean;
@@ -327,6 +347,8 @@ export interface HistoryTask {
   verdict: Verdict | null;
   project: string | null;
   updatedAt: string;
+  /** The agent to carry on with by hand: set for agents that run only when you drive them. */
+  continueWith?: string | null;
 }
 
 export interface RepoInfo {

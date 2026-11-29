@@ -10,7 +10,7 @@ import { useConfirm } from "../Confirm";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
 import type { Navigate } from "../Shell";
-import { AgentChip, Chip, Evidence, OverlapNote, useAction } from "../ui";
+import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
 
 type Tab = "diff" | "terminal" | "preview";
 
@@ -438,7 +438,9 @@ function ReviewMenu({ s, state, go, finished }: { s: Session; state: AppState; g
   const { error, run, busy } = useAction();
   // A second agent of another kind: not the same CLI through another transport.
   const family = (id: string) => id.replace(/-acp$/, "");
-  const agents = state.agents.filter((a) => a.available && !a.assistant && family(a.id) !== family(s.agent));
+  // Reviewing another agent's work is being handed work: only agents that may run on their own.
+  const { allowed, refused } = forAutomation(state.agents.filter((a) => !a.assistant && family(a.id) !== family(s.agent)));
+  const agents = allowed;
   const mates = state.team?.team?.members.filter((m) => !m.you && m.trusted) ?? [];
   const close = () => {
     setOpen(false);
@@ -492,7 +494,12 @@ function ReviewMenu({ s, state, go, finished }: { s: Session; state: AppState; g
                   {a.label} reviews it
                 </button>
               ))}
-              {!agents.length && <span className="hint" style={{ padding: "4px 8px" }}>No other agent is set up here.</span>}
+              {refused.map((a) => (
+                <button key={a.id} role="menuitem" className="btn quiet" style={{ justifyContent: "flex-start" }} disabled title={a.why}>
+                  {a.label} · {ONLY_YOU.toLowerCase()}
+                </button>
+              ))}
+              {!agents.length && <span className="hint" style={{ padding: "4px 8px" }}>No other agent that may review is set up here.</span>}
               <span className="menu-head">A teammate, on their computer</span>
               {mates.map((m) => (
                 <button key={m.key} role="menuitem" className="btn quiet" style={{ justifyContent: "flex-start" }} onClick={() => setMate({ key: m.key, name: m.name })}>

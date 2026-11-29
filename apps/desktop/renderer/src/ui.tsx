@@ -1,6 +1,6 @@
 /** Small shared pieces: chips, marks, the agent monogram, and an action hook that keeps its error. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, monogram, type Overlap, type Session, type Tone } from "./api";
+import { api, monogram, type Agent, type Overlap, type Session, type Tone } from "./api";
 
 export function Chip({ tone = "plain", children }: { tone?: Tone; children: React.ReactNode }) {
   return <span className={`chip ${tone === "plain" ? "" : tone}`}>{children}</span>;
@@ -36,6 +36,41 @@ export function Evidence({ s, extra = true }: { s: Session; extra?: boolean }) {
         </Chip>
       ))}
     </div>
+  );
+}
+
+/** Shown wherever an agent that runs only when the person drives it is offered. */
+export const ONLY_YOU = "Only when you drive it";
+
+/** An agent's billing note, and for an interactive one its tag with the reason. */
+export function AgentUseNote({ a }: { a: Pick<Agent, "use" | "why" | "billing" | "note"> }) {
+  return (
+    <span className="row wrap" style={{ gap: 6 }}>
+      <span className="hint">{a.billing}</span>
+      {a.use === "interactive" && <span className="chip needs" title={a.why}>{ONLY_YOU}</span>}
+      {a.note && <span className="hint">· {a.note}</span>}
+    </span>
+  );
+}
+
+/** Agents for something that runs on its own: allowed ones, then the rest with why not. */
+export function forAutomation<T extends Agent>(agents: T[]) {
+  return {
+    allowed: agents.filter((a) => a.available && a.use === "any"),
+    refused: agents.filter((a) => a.available && a.use !== "any"),
+  };
+}
+
+/** For workflows and factories: which ready agents may run in them, and which may not and why. */
+export function AutomationAgents({ agents }: { agents: Agent[] }) {
+  const { allowed, refused } = forAutomation(agents);
+  return (
+    <span className="hint">
+      Agents that may run here: {allowed.length ? allowed.map((a) => a.label).join(", ") : "none set up yet"}.
+      {refused.map((a) => (
+        <span key={a.id} title={a.why}> {a.label}: {ONLY_YOU.toLowerCase()}, so a step naming it is refused.</span>
+      ))}
+    </span>
   );
 }
 

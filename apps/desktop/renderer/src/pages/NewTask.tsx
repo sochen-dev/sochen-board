@@ -9,17 +9,17 @@ import { api, folderName, isError, type AppState, type Permission, type Workflow
 import { FromPicker, type Picked } from "../From";
 import { Clip, Close } from "../icons";
 import type { Navigate } from "../Shell";
-import { useAction } from "../ui";
+import { AgentUseNote, ONLY_YOU, useAction } from "../ui";
 
 type Inspect = { repo: string | null; branch: string | null; test: { line: string; source: string } | null; workflows: WorkflowInfo[]; errors: string[] };
 
-export function NewTask({ state, go, prefill, from: openFrom = false }: { state: AppState; go: Navigate; prefill?: string; from?: boolean }) {
+export function NewTask({ state, go, prefill, agent: preferred, from: openFrom = false }: { state: AppState; go: Navigate; prefill?: string; agent?: string; from?: boolean }) {
   const repos = state.settings.repos;
   const ready = state.agents.filter((a) => a.available);
   const [mode, setMode] = useState<"task" | "workflow">("task");
   const [prompt, setPrompt] = useState("");
   const [repo, setRepo] = useState(prefill ?? repos[0]?.path ?? "");
-  const [agent, setAgent] = useState(ready.find((a) => a.id === state.settings.defaultAgent)?.id ?? ready[0]?.id ?? "claude");
+  const [agent, setAgent] = useState(ready.find((a) => a.id === preferred)?.id ?? ready.find((a) => a.id === state.settings.defaultAgent)?.id ?? ready[0]?.id ?? "claude");
   const [model, setModel] = useState("");
   const [worktree, setWorktree] = useState(true);
   const [branch, setBranch] = useState("");
@@ -36,6 +36,8 @@ export function NewTask({ state, go, prefill, from: openFrom = false }: { state:
 
   const entry = state.agents.find((a) => a.id === agent);
   const perms = entry?.permissions ?? [];
+  // An agent you drive takes only what you type: no Then… steps for it.
+  const onlyYou = entry?.use === "interactive";
   const [permission, setPermission] = useState<Permission>(state.settings.defaultPermission?.[agent] ?? perms[0]?.id ?? "ask");
   useEffect(() => {
     const preferred = state.settings.defaultPermission?.[agent];
@@ -80,7 +82,7 @@ export function NewTask({ state, go, prefill, from: openFrom = false }: { state:
       return;
     }
     const r = await run(
-      api().start({ agent, cwd: repo, prompt, queue: then, worktree: worktree && isRepo, branch: worktree && branch.trim() ? branch.trim() : null, model: model.trim() || null, permission, attachments: files, source: from?.source ?? null }),
+      api().start({ agent, cwd: repo, prompt, queue: onlyYou ? [] : then, worktree: worktree && isRepo, branch: worktree && branch.trim() ? branch.trim() : null, model: model.trim() || null, permission, attachments: files, source: from?.source ?? null }),
     );
     if (!isError(r)) go({ route: "task", taskId: r.session.id });
   };
@@ -205,11 +207,12 @@ export function NewTask({ state, go, prefill, from: openFrom = false }: { state:
               <legend style={{ marginBottom: 6 }}>Agent</legend>
               <div className="agent-picks">
                 {state.agents.filter((a) => a.available || a.id === "claude" || a.id === "codex").map((a) => (
-                  <label key={a.id} className="agent-pick">
+                  <label key={a.id} className="agent-pick" title={a.use === "interactive" ? `${ONLY_YOU}: ${a.why}` : undefined}>
                     <input type="radio" name="agent" value={a.id} checked={agent === a.id} disabled={!a.available} onChange={() => setAgent(a.id)} />
                     <span style={{ display: "flex", flexDirection: "column" }}>
                       <b>{a.label}</b>
                       <span className="hint">{a.available ? `This computer · ${a.permissions.length === 1 ? "asks through ACP" : "your own login"}` : "Not installed"}</span>
+                      <AgentUseNote a={a} />
                     </span>
                   </label>
                 ))}
@@ -246,6 +249,12 @@ export function NewTask({ state, go, prefill, from: openFrom = false }: { state:
               Give it its own worktree <span className="muted">· your checkout stays untouched until you merge</span>
             </label>
 
+            {onlyYou ? (
+              <div className="label">
+                <span>Then…</span>
+                <span className="hint">{entry?.label} runs only when you drive it, so nothing is queued for it: send each next prompt yourself. {entry?.why}</span>
+              </div>
+            ) : (
             <div className="label">
               <span>Then… <span className="muted">· each step is sent only after the tests pass</span></span>
               <ol className="queue-list">
@@ -262,6 +271,7 @@ export function NewTask({ state, go, prefill, from: openFrom = false }: { state:
                 <button type="button" className="btn" disabled={!thenText.trim()} onClick={() => { setThen([...then, thenText.trim()]); setThenText(""); }}>+ Then…</button>
               </div>
             </div>
+            )}
           </>
         ) : (
           <div className="label">
@@ -298,7 +308,8 @@ export function NewTask({ state, go, prefill, from: openFrom = false }: { state:
           {where && (
             <div><div className="k">Where</div><div>{where.line}</div><div className="mono muted">{where.sub}</div></div>
           )}
-          <div><div className="k">Login</div><div>Your {entry?.label ?? "agent"} login, in its own CLI</div></div>
+          <div><div className="k">Login</div><div>Your {entry?.label ?? "agent"} login, in its own CLI</div>{entry && <div className="muted">{entry.billing}</div>}</div>
+          {onlyYou && <div><div className="k">{ONLY_YOU}</div><div>{entry?.why} Every prompt comes from you; after a restart it waits for you to continue.</div></div>}
           <div>
             <div className="k">Test gate</div>
             {inspecting ? (

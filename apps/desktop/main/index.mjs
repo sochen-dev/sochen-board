@@ -50,6 +50,8 @@ import { createContextHelp } from "./context-help.mjs";
 import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations } from "./integrations.mjs";
 import { leftOff } from "./left-off.mjs";
+import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
+import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
 import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
 import { leadsToMerge, needsQueue, repoOf, stepLine } from "./needs.mjs";
 import { createNotifier } from "./notify.mjs";
@@ -135,7 +137,9 @@ let full = null;
 let quitting = false;
 let agents = [];
 /** The fleet's agents, with the permission modes each driver can keep. */
-const catalog = () => fleetAgentCatalog().map((a) => ({ ...a, permissions: permissionsFor(a.id).modes, permissionNote: permissionsFor(a.id).note }));
+// Each agent's automation policy, as it is signed in right now (sign-in.mjs).
+const agentPolicy = policyNow(() => ({ apiKeyAgents: settings?.get().apiKeyAgents ?? [] }));
+const catalog = () => fleetAgentCatalog(process.env, agentPolicy).map((a) => ({ ...a, permissions: permissionsFor(a.id).modes, permissionNote: permissionsFor(a.id).note }));
 let editors = []; // the editors installed here, for each task's Open menu
 let taskbarDark = true;
 const seen = new Set(); // "<id>:<turns>" the person has looked at
@@ -179,9 +183,10 @@ function history(live) {
   }
   const runs = runIds();
   const ids = new Set(live.map((s) => s.id));
+  const known = catalog();
   return rows
     .filter((t) => !runs.has(t.id) && !ids.has(t.id))
-    .map(({ id, title, agent, status, verdict, project, updatedAt }) => ({ id, title, agent, status, verdict, project, updatedAt }));
+    .map(({ id, title, agent, status, verdict, project, updatedAt }) => ({ id, title, agent, status, verdict, project, updatedAt, continueWith: continueWith(known, agent) }));
 }
 
 function usage() {
@@ -266,15 +271,16 @@ async function acceptRequest(id) {
   if (!r || r.direction !== "in" || r.state !== "waiting") throw new Error("that request is gone");
   const cwd = await localRepoFor(r);
   if (!cwd) throw new Error(`Add your copy of ${r.repo || "that repo"} in Repos first, then accept.`);
-  const agent = settings.get().defaultAgent;
-  const info = catalog().find((a) => a.id === agent);
-  if (!info?.available) throw new Error(`${info?.label ?? agent} is not set up on this computer; pick another default agent first`);
+  // A teammate's words are not the person typing: only an agent that may take others' work.
+  const { agent: info, reason } = requestAgent(catalog(), settings.get().defaultAgent);
+  if (!info) throw new Error(reason);
+  const agent = info.id;
   const review = r.kind === "review";
   const modes = info.permissions.map((m) => m.id);
   const permission = review ? (modes.includes("read-only") ? "read-only" : "ask") : (settings.get().defaultPermission?.[agent] ?? "ask");
   const prompt = review ? teammateReviewPrompt(r) : borrowPrompt(r);
   await team.answer(id, true);
-  const started = await fleet.launchTask({ agent, cwd, name: review ? `Review: ${r.title}` : r.title, prompt, queue: [], worktree: true, permission });
+  const started = await fleet.launchTask({ agent, cwd, name: review ? `Review: ${r.title}` : r.title, prompt, queue: [], worktree: true, permission, by: "teammate" });
   journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt });
   team.attach(id, started.id);
   return { taskId: started.id };
@@ -302,10 +308,10 @@ function snapshot() {
   const runs = runList();
   const mates = teammates();
   const conflictMap = radar(sessions, mates);
-  const defaultAgent = catalog().find((a) => a.id === settings.get().defaultAgent)?.label ?? "your agent";
+  const forRequests = requestAgent(catalog(), settings.get().defaultAgent);
   const needs = [
     ...needsQueue({ sessions, runs, stored: storedNeeds() }),
-    ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: defaultAgent }),
+    ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: forRequests.agent?.label ?? null, refusal: forRequests.reason }),
   ].sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
   const working = sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
   return {
@@ -1049,6 +1055,8 @@ function registerIpc() {
       branch: worktree && branch ? branch : null,
       model: model || null,
       permission: permission ?? settings.get().defaultPermission?.[agent] ?? "ask",
+      // The one launch path that is the person's own: New task, and setup's first task.
+      by: "person",
     });
     journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: text, ...(sourceOf(source) ? { source: sourceOf(source) } : {}) });
     return { session: started };
@@ -1193,9 +1201,11 @@ function registerIpc() {
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
+    if ("apiKeyAgents" in patch) patch.apiKeyAgents = cleanApiKeyAgents(patch.apiKeyAgents);
     const contextPath = settings.get().contextServerPath;
     await settings.set(patch);
     if ("contextServerPath" in patch && patch.contextServerPath !== contextPath) await contextHelp?.setPath();
+    if ("apiKeyAgents" in patch) agents = catalog();
     applySettings();
     if ("pill" in patch) syncPill();
   });
@@ -1277,12 +1287,12 @@ function registerIpc() {
   handle("task:review", async (taskId, agent) => {
     const s = ownTask(taskId);
     if (!s.worktree) throw new Error("a review needs a task with its own worktree");
-    if (agent === s.agent) throw new Error("pick a different agent from the one that did the work");
+    const refusal = reviewRefusal(catalog(), agent, s.agent);
+    if (refusal) throw new Error(refusal);
     const info = catalog().find((a) => a.id === agent);
-    if (!info?.available) throw new Error("that agent is not set up on this computer");
     const modes = info.permissions.map((m) => m.id);
     const prompt = localReviewPrompt({ name: s.name, base: s.worktree.base });
-    const started = await fleet.launch({ agent, cwd: s.cwd, name: `Review: ${s.name}`, prompt, permission: modes.includes("read-only") ? "read-only" : "ask" });
+    const started = await fleet.launch({ agent, cwd: s.cwd, name: `Review: ${s.name}`, prompt, permission: modes.includes("read-only") ? "read-only" : "ask", by: "review" });
     journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: s.worktree.repo, prompt });
     return { taskId: started.id };
   });
@@ -1290,7 +1300,7 @@ function registerIpc() {
     agents = catalog();
     editors = installedEditors();
   });
-  handle("agents:describe", async () => ({ agents: await describeAgents(fleetAgentCatalog()) }));
+  handle("agents:describe", async () => ({ agents: await describeAgents(fleetAgentCatalog(process.env, agentPolicy)) }));
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
   handle("hooks:plan", async () => {
     if (!settings.get().hookToken) await settings.set({ hookToken: randomBytes(18).toString("hex") });
@@ -1401,6 +1411,7 @@ function startOrchestrator() {
     // A workflow's `notify` posts, through the services the person connected.
     notifier: integrations?.notifier() ?? null,
     canStart: () => !(onBattery && settings.get().pauseRunsOnBattery),
+    policyOf: agentPolicy,
     log,
   });
   orchestrator.on("change", () => {
@@ -1528,7 +1539,7 @@ if (!app.requestSingleInstanceLock()) {
     await team.load();
     team.on("change", () => pushState());
 
-    fleet = new Fleet({ log, defaults: { verify: true } });
+    fleet = new Fleet({ log, defaults: { verify: true }, policy: agentPolicy });
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
     // Context help starts with the first task that asks for it, and fails open.

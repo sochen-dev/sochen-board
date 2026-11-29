@@ -45,6 +45,10 @@ export function QueueEditor({ s, label = true }: { s: Session; label?: boolean }
   const [text, setText] = useState("");
   const { error, run } = useAction();
   const editable = !s.external;
+  // An agent you drive takes each prompt from you, when it is free: no Then… line.
+  if (s.use === "interactive") {
+    return <span className="hint">{s.agentLabel} runs only when you drive it: send each prompt yourself, once it is free. The tests still run after every turn.</span>;
+  }
   return (
     <div className="label" style={{ gap: 8 }}>
       {label && <span className="hint">Then… sent one at a time, only after the tests pass{s.held ? ` · held: ${s.held.reason}` : ""}</span>}

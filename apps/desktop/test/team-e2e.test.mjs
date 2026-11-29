@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { startSync } from "@sochen/sync";
 import { b64u } from "@sochen/sync/protocol.mjs";
 import { Team } from "../main/team.mjs";
-import { currentKey, open } from "../main/team-crypto.mjs";
+import { currentKey, open, openFrom, seal } from "../main/team-crypto.mjs";
 import { shareTask } from "../main/team-share.mjs";
 import { SECRET, secretSession } from "./team-fixtures.mjs";
 
@@ -177,6 +177,40 @@ test("a used invite cannot be used again", async () => {
     assert.equal(eve.view().team, null);
   } finally {
     for (const t of [alice, bob, eve]) t.stop();
+    await relay.close();
+  }
+});
+
+test("a review's diff reaches only the teammate it was for: other members and a relay re-delivery get nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const bob = member();
+  const carol = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await carol.join({ code: (await alice.invite()).code, name: "Carol" });
+    await until("everyone to trust everyone", () =>
+      trusted(alice, bob.me) && trusted(alice, carol.me) && trusted(bob, carol.me) && trusted(carol, bob.me) && trusted(bob, alice.me) && trusted(carol, alice.me));
+    const teamId = alice.view().team.id;
+    const asked = new Promise((done) => bob.once("request", done));
+    await alice.requestReview({ to: bob.me, task: { id: "t1", title: "Fix it" }, patch: "+ONLY-FOR-BOB\n" });
+    assert.match((await asked).patch, /ONLY-FOR-BOB/);
+
+    const row = relay.sync.db.prepare("SELECT sender, recipient, blob FROM messages WHERE sender = ? AND recipient = ? ORDER BY seq DESC LIMIT 1").get(alice.me, bob.me);
+    // Carol holds every team key, and still cannot read it.
+    assert.throws(() => open(carol.data.team.keys, row.blob, { team: teamId, from: alice.me }));
+    assert.throws(() => openFrom(row.blob, { team: teamId, from: alice.me, me: carol.me, box: carol.keys.box, boxPrivate: carol.keys.boxPrivate }));
+    // A relay that hands it to carol instead gets it ignored.
+    await assert.rejects(() => carol.receive({ seq: 9_999, from: alice.me, to: carol.me, blob: row.blob }));
+    assert.equal(carol.view().requests.length, 0);
+    // A request sealed under the team key (readable by everyone) is not taken as one for bob.
+    const broad = seal(currentKey(alice.data.team.keys), { team: teamId, from: alice.me, body: { kind: "run-request", id: "x1", prompt: "do it", title: "t" }, signPrivate: alice.keys.signPrivate });
+    await bob.receive({ seq: 10_000, from: alice.me, to: bob.me, blob: broad });
+    assert.equal(bob.view().requests.filter((r) => r.id === "x1").length, 0);
+  } finally {
+    for (const t of [alice, bob, carol]) t.stop();
     await relay.close();
   }
 });

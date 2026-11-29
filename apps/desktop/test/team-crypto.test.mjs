@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unb64u } from "@sochen/sync/protocol.mjs";
 import {
-  currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, newTeamKey, open, openInvite, randomId, seal, sealInvite, unwrap, wrapFor,
+  currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, wrapFor,
 } from "../main/team-crypto.mjs";
 import { createVault } from "../main/team-vault.mjs";
 
@@ -110,4 +110,25 @@ test("the vault keeps secrets only encrypted, and refuses without a way to encry
   const linux = createVault({ file, safe: { ...fakeSafe(), isEncryptionAvailable: () => false }, platform: "linux" });
   assert.deepEqual([linux.available().ok, linux.available().fallback], [false, true], "Linux offers the fixed key, only as a choice");
   await assert.rejects(() => none.save({ a: 1 }), /no way to encrypt/);
+});
+
+test("a message for one member opens only for that member, from that sender, named in it", () => {
+  const carol = deviceKeys(newDevice());
+  const body = { kind: "review-request", id: "r1", patch: "+DIRECT-PATCH-LINE" };
+  const blob = sealTo({ to: bob.key, toBox: bob.box }, body, { team, from: alice.key, signPrivate: alice.signPrivate });
+  assert.match(blob, /^d1\./);
+  assert.ok(!blob.includes("DIRECT-PATCH-LINE"));
+  const forBob = { team, from: alice.key, me: bob.key, box: bob.box, boxPrivate: bob.boxPrivate };
+  assert.deepEqual(openFrom(blob, forBob).body, body);
+  // Another member, or the team key, cannot open it.
+  assert.throws(() => openFrom(blob, { team, from: alice.key, me: carol.key, box: carol.box, boxPrivate: carol.boxPrivate }));
+  assert.throws(() => open([newTeamKey()], blob, { team, from: alice.key }), /not a sealed message/);
+  // Bound to the recipient: the same box under another name, another sender, another team, a changed byte.
+  assert.throws(() => openFrom(blob, { ...forBob, me: carol.key }));
+  assert.throws(() => openFrom(blob, { ...forBob, from: carol.key }));
+  assert.throws(() => openFrom(blob, { ...forBob, team: randomId() }));
+  assert.throws(() => openFrom(flip(blob), forBob));
+  // A signature for someone else does not hold even if the box is right.
+  const misnamed = sealTo({ to: carol.key, toBox: bob.box }, body, { team, from: alice.key, signPrivate: alice.signPrivate });
+  assert.throws(() => openFrom(misnamed, forBob));
 });

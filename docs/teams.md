@@ -56,6 +56,12 @@ One item at a time can go to one teammate on purpose:
   finishes: the review's text, or a patch and its branch name. You save
   the patch where you choose.
 
+Each of these is sealed to that one teammate's own key (X25519), not
+under the team key, and names them inside the signature: other members
+cannot read it, even one who runs the relay, and a relay that hands it
+to someone else gets it refused. Requests from versions before this was
+added are ignored; everyone in a team should update.
+
 ## Nothing runs without the person whose computer it is
 
 A teammate's request lands in your Needs you. Nothing starts until you
@@ -89,8 +95,11 @@ members read; the addresses requests come from. From sizes and timing it
 can guess when someone is busy.
 
 **It cannot see:** names, team names, task titles, file paths, branches,
-test results, prompts, diffs, reviews or patches. Messages are AES-256-GCM
-under a team key that is made on members' computers and never sent to it.
+test results, prompts, diffs, reviews or patches. Messages for everyone are
+AES-256-GCM under a team key that is made on members' computers and never
+sent to it; messages for one member (requests, answers, results) are
+sealed to that member's X25519 key, so a member who also runs the relay
+reads none that were not for them.
 Invites hold the team key sealed with a secret that travels only in the code
 you pass on; the relay keeps a hash of a separate half of that secret, which
 cannot open the invite.

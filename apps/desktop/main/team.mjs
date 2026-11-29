@@ -22,7 +22,7 @@ import { EventEmitter } from "node:events";
 import { cleanShared, fitTasks } from "./team-share.mjs";
 import { RelayError, plainHttp, relayClient, relayUrl } from "./team-client.mjs";
 import {
-  currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, newTeamKey, open, openInvite, randomId, seal, sealInvite, unwrap, wrapFor,
+  currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, inviteKeys, newDevice, newInvite, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, wrapFor,
 } from "./team-crypto.mjs";
 
 const MAX_PATCH = 200_000;
@@ -334,10 +334,22 @@ export class Team extends EventEmitter {
 
   // ── Sending ────────────────────────────────────────────────────────
 
+  /**
+   * Send to the whole team (under the team key), or to one teammate:
+   * sealed to their own X25519 key, so no other member can open it.
+   */
   async send(body, { to = null } = {}) {
     const t = this.mustHaveTeam();
-    const blob = seal(currentKey(t.keys), { team: t.id, from: this.me, body, signPrivate: this.keys.signPrivate, at: this.now() });
-    return this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to, blob });
+    const from = this.me;
+    const signPrivate = this.keys.signPrivate;
+    if (to) {
+      const r = to === from ? null : t.roster[to];
+      if (!r?.box) throw new Error("pick a teammate");
+      const blob = sealTo({ to, toBox: r.box }, body, { team: t.id, from, signPrivate, at: this.now() });
+      return this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to, blob });
+    }
+    const blob = seal(currentKey(t.keys), { team: t.id, from, body, signPrivate, at: this.now() });
+    return this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to: null, blob });
   }
 
   /** Say who this is (and what is shared), so teammates trust this key and can wrap keys to it. */
@@ -554,6 +566,12 @@ export class Team extends EventEmitter {
       for (const x of later) await this.receive(x).catch(() => {});
       return;
     }
+    if (String(m.blob).startsWith("d1.")) {
+      // Sealed to this device alone, and signed for it: what the relay says about `to` does not matter.
+      if (!t.roster[m.from]) return;
+      const opened = openFrom(m.blob, { team: t.id, from: m.from, me: this.me, box: this.keys.box, boxPrivate: this.keys.boxPrivate });
+      return this.receiveDirect(m.from, opened);
+    }
     let opened;
     try {
       opened = open(t.keys, m.blob, { team: t.id, from: m.from });
@@ -566,8 +584,8 @@ export class Team extends EventEmitter {
       // A new teammate proves themselves with a message under the newest key.
       if (opened.n !== currentKey(t.keys).n || opened.body?.kind !== "hello") return;
     }
+    // Under the team key every member can read it: only what is meant for everyone counts.
     const body = opened.body ?? {};
-    const direct = m.to === this.me;
     switch (body.kind) {
       case "hello": {
         if (typeof body.box !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.box)) return;
@@ -581,14 +599,25 @@ export class Team extends EventEmitter {
         break;
       }
       case "tasks": {
-        if (direct || !Array.isArray(body.tasks)) return;
+        if (!Array.isArray(body.tasks)) return;
         const name = t.roster[m.from].name;
         t.tasks[m.from] = { at: opened.at, tasks: body.tasks.slice(0, 60).map(cleanShared).filter(Boolean).map((x) => ({ ...x, owner: name })) };
         break;
       }
+      default:
+        return;
+    }
+    this.persist();
+  }
+
+  /** A message one teammate sealed to this device: requests, answers and results. */
+  receiveDirect(from, opened) {
+    const t = this.data.team;
+    const body = opened.body ?? {};
+    switch (body.kind) {
       case "review-request":
       case "run-request": {
-        if (!direct || typeof body.id !== "string") return;
+        if (typeof body.id !== "string") return;
         if (t.requests.some((r) => r.id === body.id)) return;
         const review = body.kind === "review-request";
         const task = review ? cleanShared(body.task) : null;
@@ -596,8 +625,8 @@ export class Team extends EventEmitter {
           id: short(body.id, 40),
           kind: review ? "review" : "run",
           direction: "in",
-          peer: m.from,
-          peerName: t.roster[m.from].name,
+          peer: from,
+          peerName: t.roster[from].name,
           title: review ? (task?.title ?? "a task") : short(body.title, 120) || "a task",
           repo: review ? (task?.repo ?? "") : short(body.repo, 80),
           repoTag: review ? (task?.repoTag ?? null) : short(body.repoTag, 40) || null,
@@ -616,14 +645,14 @@ export class Team extends EventEmitter {
       }
       case "request-answer": {
         const r = this.request(body.id);
-        if (!direct || !r || r.direction !== "out" || r.peer !== m.from || r.state !== "waiting") return;
+        if (!r || r.direction !== "out" || r.peer !== from || r.state !== "waiting") return;
         r.state = body.accepted ? "accepted" : "declined";
         this.emit("answer", r);
         break;
       }
       case "result": {
         const r = this.request(body.id);
-        if (!direct || !r || r.direction !== "out" || r.peer !== m.from) return;
+        if (!r || r.direction !== "out" || r.peer !== from) return;
         r.state = "done";
         r.result = { text: text(body.text, MAX_TEXT), patch: text(body.patch, MAX_PATCH), branch: body.branch ? short(body.branch, 120) : null, at: new Date(opened.at).toISOString() };
         this.emit("result", r);

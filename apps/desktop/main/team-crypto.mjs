@@ -12,6 +12,11 @@
  *     key) can neither read nor forge one.
  *   - A new team key reaches each member wrapped to their X25519 key:
  *     ephemeral X25519, HKDF-SHA256, AES-256-GCM, signed by the sender.
+ *   - A message meant for one member (a review's diff, a run's prompt, a
+ *     patch sent back) is sealed the same way to that member's X25519
+ *     key, never under the team key, and the recipient's keys are in both
+ *     the signature and the AAD: other members cannot open it, and the
+ *     relay cannot hand it to anyone else.
  *   - An invite is a one-time code that carries a 32-byte secret out of
  *     band. HKDF splits it into a half the relay checks (it stores only
  *     its hash) and a half that seals the team key for the joiner.
@@ -129,6 +134,40 @@ export function unwrap(blob, { team, from, box, boxPrivate }) {
     throw new Error("the sender's signature does not hold");
   }
   return { payload: JSON.parse(b), at: t };
+}
+
+const directKey = (shared, eph, to) => Buffer.from(hkdfSync("sha256", shared, Buffer.concat([unb64u(eph), unb64u(to)]), "sochen-team-direct-v1", 32));
+const directAad = (team, from, to, toBox) => `sochen-team-direct-v1|${team}|${from}|${to}|${toBox}`;
+
+/**
+ * Seal a message for one member: `d1.<ephemeral>.<nonce>.<ciphertext>`,
+ * to their X25519 key `toBox`, naming them (`to`, their signing key) in
+ * the signature and the AAD.
+ */
+export function sealTo({ to, toBox }, body, { team, from, signPrivate, at = Date.now() }) {
+  const eph = generateKeyPairSync("x25519");
+  const ephRaw = rawPublic(eph.publicKey);
+  const shared = diffieHellman({ privateKey: eph.privateKey, publicKey: boxKey(toBox) });
+  const text = JSON.stringify(body);
+  const sig = b64u(sign(null, signed("sochen-team-direct-sig-v1", [team, from, to, toBox, at, text]), signPrivate));
+  const { nonce, body: c } = gcmSeal(directKey(shared, ephRaw, toBox), json({ b: text, t: at, s: sig }), directAad(team, from, to, toBox));
+  return `d1.${ephRaw}.${b64u(nonce)}.${b64u(c)}`;
+}
+
+/**
+ * Open a message sealed to this device (`me`, `box`), checking that
+ * `from` signed it for exactly this device. Throws otherwise.
+ */
+export function openFrom(blob, { team, from, me, box, boxPrivate }) {
+  const [v, eph, nonce, c] = String(blob).split(".");
+  if (v !== "d1" || !eph || !nonce || !c) throw new Error("not a direct message");
+  const shared = diffieHellman({ privateKey: boxPrivate, publicKey: boxKey(eph) });
+  const plain = gcmOpen(directKey(shared, eph, box), unb64u(nonce), unb64u(c), directAad(team, from, me, box));
+  const { b, t, s } = JSON.parse(plain.toString("utf8"));
+  if (!verify(null, signed("sochen-team-direct-sig-v1", [team, from, me, box, t, b]), signingKey(from), unb64u(s))) {
+    throw new Error("the sender's signature does not hold");
+  }
+  return { body: JSON.parse(b), at: t };
 }
 
 /** The invite secret's two halves: `auth` for the relay, `wrap` that never leaves members' computers. */

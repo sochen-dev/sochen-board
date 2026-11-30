@@ -151,6 +151,32 @@ const ToolsBlock = memo(
   (a, b) => sameItems(a.tools, b.tools),
 );
 
+const GROUP = 20; // blocks per group
+const sameBlock = (a: Block, b: Block) =>
+  a.kind === "text" && b.kind === "text" ? sameItems(a.parts, b.parts) : a.kind === "tools" && b.kind === "tools" ? sameItems(a.tools, b.tools) : false;
+/** A block's height in px, near enough, before it is first drawn: 21 px a line (a reply shows at most 600), 34 px a tools line. */
+const blockGuess = (b: Block) => (b.kind === "text" ? Math.min(b.lines, FIRST_CHUNKS * CHUNK_LINES) * 21 : 34);
+
+/**
+ * Up to GROUP blocks of a turn, keyed by their place in the turn. A group off
+ * screen is neither laid out nor painted (content-visibility), so a change to
+ * a long turn lays out the groups on screen, not all of its blocks. Memoised:
+ * as a reply grows, only its last group is drawn again (and the first, when
+ * older blocks leave the window). Until a group has been drawn once, the
+ * size its blocks would take holds its place; after that, its own size does.
+ */
+const BlockGroup = memo(
+  function BlockGroup({ from, blocks }: { from: number; blocks: Block[] }) {
+    const guess = blocks.reduce((h, b) => h + blockGuess(b), 0) + (blocks.length - 1) * 12;
+    return (
+      <div className="block-group" style={{ containIntrinsicSize: `auto ${guess}px` }}>
+        {blocks.map((b, k) => (b.kind === "text" ? <TextBlock key={from + k} parts={b.parts} /> : <ToolsBlock key={from + k} tools={b.tools} />))}
+      </div>
+    );
+  },
+  (a, b) => a.from === b.from && a.blocks.length === b.blocks.length && a.blocks.every((x, i) => sameBlock(x, b.blocks[i])),
+);
+
 const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellView; agent: string; model: string | null; last: boolean; s: Session | null }) {
   // Consecutive tool calls fold into one line; text is the reply.
   const blocks: Block[] = [];
@@ -185,6 +211,13 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
     const b = blocks[i];
     if (b.kind === "text") hiddenLines += b.lines;
   }
+  // The shown blocks in groups of GROUP by their place in the turn (the first group may start part way in).
+  const groups: { from: number; blocks: Block[] }[] = [];
+  for (let i = firstBlock; i < blocks.length; i++) {
+    const g = groups.at(-1);
+    if (g && Math.floor(g.from / GROUP) === Math.floor(i / GROUP)) g.blocks.push(blocks[i]);
+    else groups.push({ from: i, blocks: [blocks[i]] });
+  }
   return (
     <div className="cell" ref={box} tabIndex={-1}>
       <div className="bubble">{cell.prompt}</div>
@@ -198,7 +231,10 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
           Show earlier lines of this reply ({hiddenLines.toLocaleString()} hidden)
         </button>
       )}
-      {blocks.map((b, i) => (i < firstBlock ? null : b.kind === "text" ? <TextBlock key={i} parts={b.parts} /> : <ToolsBlock key={i} tools={b.tools} />))}
+      {groups.map((g) => (
+        // Keyed by the group's place in the turn: appending a block never changes an earlier group's key.
+        <BlockGroup key={Math.floor(g.from / GROUP)} from={g.from} blocks={g.blocks} />
+      ))}
       {v && s && ["done", "idle"].includes(s.status) && (
         <div className="box">
           <span className="head">Turn {s.turns} finished{s.doneAt ? ` · ${clock(s.doneAt)}` : ""}</span>

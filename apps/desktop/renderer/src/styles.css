@@ -319,6 +319,9 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .agent-line { display: flex; align-items: center; gap: 8px; }
 .agent-line .who { font-weight: 600; }
 .reply { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 21px; }
+/* Up to 20 blocks of a turn: off screen, neither laid out nor painted. The size its blocks would take
+   (set on the element) holds its place until it is first drawn; after that, its own last size does. */
+.block-group { display: flex; flex-direction: column; gap: 12px; content-visibility: auto; contain-intrinsic-size: auto 600px; }
 .reply-chunks { display: flex; flex-direction: column; }
 /* 200 lines of 21 px; once drawn, its own size holds its place. */
 .reply.chunk { content-visibility: auto; contain-intrinsic-size: auto 4200px; }

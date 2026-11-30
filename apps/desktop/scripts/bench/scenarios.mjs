@@ -5,7 +5,7 @@
  */
 import { join } from "node:path";
 import { dropCaches, launch, prepare, until, whenShown } from "./launch.mjs";
-import { cpuOver, mainLagReport, mainLagStart, median, pageMonitor, pageReport, stats, steadyMemory } from "./measure.mjs";
+import { cpuOver, mainLagReport, mainLagStart, mainThreadTime, median, pageMonitor, pageReport, stats, steadyMemory } from "./measure.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TIMELINE = ".timeline h1";
@@ -178,9 +178,11 @@ export async function streaming(o, { rate = 200, seconds = 60 } = {}) {
     await app.page.eval(`document.querySelector(".composer textarea").focus(), true`);
     await mainLagStart(app.main);
     await pageMonitor(app.page);
+    const busy = await mainThreadTime(app.page);
     let keys = null;
     const cpu = await cpuOver(app.pid, secsRun * 1000, { during: async () => (keys = await typeFor(app.page, secsRun * 1000 - 500)) });
     const page = await pageReport(app.page);
+    const mainThread = await busy();
     const lag = await mainLagReport(app.main);
     // How long after the stream ended the page showed its last message.
     const endedAt = Date.now();
@@ -192,7 +194,7 @@ export async function streaming(o, { rate = 200, seconds = 60 } = {}) {
       catchUpMs = "over 60000";
     }
     const mem = await steadyMemory(app.pid, { samples: 1 });
-    return { rate, seconds: secsRun, messages: rate * secsRun, cpu, mainLoopLagMs: lag, page, keyDispatchMs: keys, catchUpMs, memoryAfter: mem };
+    return { rate, seconds: secsRun, messages: rate * secsRun, cpu, mainLoopLagMs: lag, page, mainThread, keyDispatchMs: keys, catchUpMs, memoryAfter: mem };
   } finally {
     await app.close();
   }
@@ -256,7 +258,12 @@ export async function history(o, { tasks = 2000 } = {}) {
 
 // ── A big workspace ──────────────────────────────────────────────────
 
-/** Scroll the box that scrolls `selector` toward the bottom, `step` px a frame, and report the frames. */
+/**
+ * Scroll the box that scrolls `selector` toward the bottom, `step` px a
+ * frame, from script, and report the main-thread frames. 200 px a frame is
+ * 12,000 px/s on the main thread, several times a hard flick: a stress
+ * figure. wheelTest is the ordinary case.
+ */
 async function scrollTest(page, selector, step = 200) {
   await pageMonitor(page);
   const moved = await page.eval(`new Promise((resolve) => {
@@ -277,6 +284,52 @@ async function scrollTest(page, selector, step = 200) {
   const r = await pageReport(page);
   if (moved < 0) return { scrollable: false };
   return { scrollable: true, steps: moved, frames: r.frames, droppedFrames: r.droppedFrames, frameMs: r.frameMs, longTasks: r.longTasks };
+}
+
+/**
+ * A mouse wheel gesture over the diff, `speed` px/s for `distance` px from
+ * the top, as a person scrolls: the scroll itself runs off the main thread,
+ * so what matters is whether rows are there when the view gets to them.
+ * Each main-thread frame looks at three points down the view; a sample is
+ * blank when one of them, inside the list, has no row under it.
+ */
+async function wheelTest(page, { speed, distance = 20_000 }) {
+  const box = await page.eval(`(() => {
+    const el = document.querySelector(".diff-list")?.closest(".tab-body");
+    if (!el) return null;
+    el.scrollTop = 0;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`);
+  if (!box) return { scrollable: false };
+  await sleep(500);
+  await pageMonitor(page);
+  await page.eval(`(() => {
+    const w = (window.__wheel = { samples: 0, blank: 0, running: true });
+    const el = document.querySelector(".diff-list").closest(".tab-body");
+    const look = () => {
+      if (!w.running) return;
+      w.samples++;
+      const r = el.getBoundingClientRect();
+      const list = document.querySelector(".diff-list").getBoundingClientRect();
+      let missing = 0;
+      for (const f of [0.1, 0.5, 0.9]) {
+        const y = r.top + r.height * f;
+        if (y < list.top || y > list.bottom) continue;
+        if (!document.elementFromPoint(list.left + 80, y)?.closest(".dr")) missing++;
+      }
+      if (missing) w.blank++;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+    return true;
+  })()`);
+  const t = Date.now();
+  await page.send("Input.synthesizeScrollGesture", { x: box.x, y: box.y, yDistance: -distance, speed, gestureSourceType: "mouse" });
+  const ms = Date.now() - t;
+  const seen = await page.eval(`(() => { const w = window.__wheel; w.running = false; return { samples: w.samples, blank: w.blank, scrolled: Math.round(document.querySelector(".diff-list").closest(".tab-body").scrollTop) }; })()`);
+  const r = await pageReport(page);
+  return { scrollable: true, speed, distance, ms, ...seen, frames: r.frames, droppedFrames: r.droppedFrames, frameMs: r.frameMs, longTasks: r.longTasks };
 }
 
 /** A task with a reply `lines` long and a `diffLines`-line diff: opening its workspace, and scrolling it. */
@@ -305,9 +358,12 @@ export async function workspace(o, { lines = 20000, diffLines = 5000 } = {}) {
     const diffMs = Date.now() - t;
     const open = await pageReport(app.page);
     const threadScroll = await scrollTest(app.page, ".thread");
+    const busy = await mainThreadTime(app.page);
     const diffScroll = await scrollTest(app.page, ".diff-list, .diff-lines");
+    diffScroll.mainThread = await busy();
+    const diffWheel = { slow: await wheelTest(app.page, { speed: 3000 }), fast: await wheelTest(app.page, { speed: 8000 }) };
     const mem = await steadyMemory(app.pid, { samples: 1 });
-    return { lines, diffLines, mainHeapMB, openMs: { thread: threadMs, diff: diffMs }, open: { longTasks: open.longTasks, domNodes: open.domNodes, jsHeapMB: open.jsHeapMB }, threadScroll, diffScroll, memory: mem };
+    return { lines, diffLines, mainHeapMB, openMs: { thread: threadMs, diff: diffMs }, open: { longTasks: open.longTasks, domNodes: open.domNodes, jsHeapMB: open.jsHeapMB }, threadScroll, diffScroll, diffWheel, memory: mem };
   } finally {
     await app.close();
   }

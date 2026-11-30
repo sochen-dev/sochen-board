@@ -6,7 +6,9 @@ const row = (cells) => `| ${cells.join(" | ")} |`;
 const table = (head, rows) => [row(head), row(head.map(() => "---")), ...rows.map(row)].join("\n");
 const dist = (s, unit = " ms") => (s && s.n ? `p50 ${s.p50}${unit} · p95 ${s.p95}${unit} · max ${s.max}${unit}` : "–");
 
-const scrolled = (x) => (x.scrollable === false ? "nothing scrolls (the content is clipped)" : `${x.droppedFrames} frames dropped in ${x.frames}, ${dist(x.frameMs)}`);
+const scrolled = (x) => (x.scrollable === false ? "nothing scrolls (the content is clipped)" : `${x.droppedFrames} main-thread frames missed in ${x.frames}, ${dist(x.frameMs)}`);
+const wheeled = (x) => (!x || x.scrollable === false ? "–" : `blank in ${x.blank} of ${x.samples} samples; ${x.scrolled} px in ${x.ms} ms; ${x.droppedFrames} main-thread frames missed in ${x.frames}`);
+const busy = (m) => (m ? `${m.taskMs} ms (script ${m.scriptMs}, layout ${m.layoutMs} in ${m.layouts} layouts, style ${m.styleMs})` : "–");
 
 export function markdown(r) {
   const out = [`# Benchmark: ${r.profile}`, "", `${r.startedAt} · ${r.machine.cpus} × ${r.machine.cpu} · ${r.machine.memGB} GB · ${r.machine.os} · Electron ${r.machine.electron}${r.quick ? " · **quick run** (shorter windows)" : ""}`, ""];
@@ -43,8 +45,10 @@ export function markdown(r) {
   if (s.stream && !s.stream.error) {
     const x = s.stream;
     out.push(`## Streaming: ${x.rate} messages/s for ${x.seconds} s, workspace open, a key every 250 ms`, "", table(["", ""], [
-      ["frames dropped", `${v(x.page.droppedFrames)} (${v(x.page.droppedPct, " %")}), ${v(x.page.fps)} fps`],
-      ["frame time", dist(x.page.frameMs)],
+      ["main-thread frames missed (requestAnimationFrame cadence, not frames shown)", `${v(x.page.droppedFrames)} (${v(x.page.droppedPct, " %")}), ${v(x.page.fps)} main-thread frames/s`],
+      ["main-thread frame time", dist(x.page.frameMs)],
+      ["main-thread time", busy(x.mainThread)],
+      ["frames in which the page changed (the thread drawn)", v(x.page.changedFramesPerSecond, " /s")],
       ["long tasks", `${x.page.longTasks.count}, ${x.page.longTasks.totalMs} ms in all, ${dist(x.page.longTasks)}`],
       ["key to next frame", dist(x.page.inputToFrameMs)],
       ["state pushes", `${x.page.statePushes.count} (${x.page.statePushes.perSecond}/s), gap ${dist(x.page.statePushes.gapMs)}, size ${dist(x.page.statePushes.bytes, " B")}`],
@@ -79,8 +83,11 @@ export function markdown(r) {
       ["DOM nodes", v(w.open.domNodes)],
       ["page JS heap", v(w.open.jsHeapMB, " MB")],
       ["main heap", v(w.mainHeapMB, " MB")],
-      ["scroll the thread", scrolled(w.threadScroll)],
-      ["scroll the diff", scrolled(w.diffScroll)],
+      ["scroll the thread, 200 px a frame from script", scrolled(w.threadScroll)],
+      ["scroll the diff, 200 px a frame from script (stress: 12,000 px/s on the main thread)", scrolled(w.diffScroll)],
+      ["… main-thread time", busy(w.diffScroll?.mainThread)],
+      ["wheel the diff, 3,000 px/s", wheeled(w.diffWheel?.slow)],
+      ["wheel the diff, 8,000 px/s", wheeled(w.diffWheel?.fast)],
       ["PSS sum", v(w.memory.pssMB, " MB")],
     ]), "");
   }
@@ -132,8 +139,9 @@ export function markdown(r) {
     const keys = [
       ["startup.warmMedian.timelineMs", "warm start, timeline drawn (ms)"], ["startup.warmMedian.fcpMs", "warm start, first paint (ms)"], ["startup.warmMedian.inputMs", "warm start, first key (ms)"],
       ["idle0.cpu.percent", "idle, 0 tasks: CPU %"], ["idle0.memory.pssMB", "idle, 0 tasks: PSS MB"], ["idle50x5.cpu.percent", "45 + 5 live: CPU %"], ["idle50x5.memory.pssMB", "45 + 5 live: PSS MB"],
-      ["stream.page.droppedPct", "stream: frames dropped %"], ["stream.page.inputToFrameMs.p95", "stream: key to frame p95 (ms)"], ["stream.page.longTasks.totalMs", "stream: long tasks total (ms)"],
+      ["stream.page.droppedPct", "stream: main-thread frames missed %"], ["stream.page.inputToFrameMs.p95", "stream: key to frame p95 (ms)"], ["stream.page.longTasks.totalMs", "stream: long tasks total (ms)"],
       ["history.api.stateMs.p50", "2k tasks: state() p50 (ms)"], ["workspace.openMs.thread", "workspace: thread shown (ms)"], ["workspace.openMs.diff", "workspace: diff shown (ms)"],
+      ["workspace.diffScroll.droppedFrames", "workspace: diff stress scroll, frames missed"], ["workspace.diffWheel.slow.blank", "workspace: diff wheel 3,000 px/s, blank samples"], ["workspace.diffWheel.fast.blank", "workspace: diff wheel 8,000 px/s, blank samples"],
     ].filter(([p]) => Array.isArray(at(p)));
     if (keys.length) out.push(`## Ranges over ${r.options.repeat} rounds (min–max)`, "", table(["", "min", "max"], keys.map(([p, label]) => [label, ...at(p)])), "");
   }

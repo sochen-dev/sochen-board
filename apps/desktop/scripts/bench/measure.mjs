@@ -28,11 +28,12 @@ export const median = (values) => {
  */
 export function pageMonitor(page, { frames = true } = {}) {
   return page.eval(`(() => {
-    const b = { frames: [], long: [], lat: [], slowEvents: [], gaps: [], bytes: [], states: 0, mutations: 0 };
+    const b = { frames: [], long: [], lat: [], slowEvents: [], gaps: [], bytes: [], states: 0, mutations: 0, changedFrames: 0, changed: false };
     let last = performance.now();
     let lastState = performance.now();
     let running = true;
-    const loop = (t) => { b.frames.push(t - last); last = t; if (running) requestAnimationFrame(loop); };
+    // A frame "changed" when the DOM changed since the one before: for the thread, how often it was drawn again.
+    const loop = (t) => { b.frames.push(t - last); last = t; if (b.changed) { b.changedFrames++; b.changed = false; } if (running) requestAnimationFrame(loop); };
     if (${frames}) requestAnimationFrame(loop);
     const lt = new PerformanceObserver((l) => { for (const e of l.getEntries()) b.long.push(e.duration); });
     lt.observe({ type: "longtask" });
@@ -48,7 +49,7 @@ export function pageMonitor(page, { frames = true } = {}) {
     });
     const onKey = (e) => { const t0 = e.timeStamp; requestAnimationFrame(() => b.lat.push(performance.now() - t0)); };
     addEventListener("keydown", onKey, true);
-    const mo = new MutationObserver((list) => { b.mutations += list.length; });
+    const mo = new MutationObserver((list) => { b.mutations += list.length; b.changed = true; });
     mo.observe(document.body, { childList: true, subtree: true, characterData: true });
     b.startedAt = performance.now();
     b.stop = () => { running = false; off?.(); lt.disconnect(); ev.disconnect(); mo.disconnect(); removeEventListener("keydown", onKey, true); b.stoppedAt = performance.now(); };
@@ -57,12 +58,17 @@ export function pageMonitor(page, { frames = true } = {}) {
   })()`);
 }
 
-/** Stop watching and summarise. Frame times over 16.7 ms count the frames they missed. */
+/**
+ * Stop watching and summarise. Frame times are the gaps between
+ * requestAnimationFrame callbacks: the page's main-thread frame rate, not
+ * frames shown on screen (scrolling and drawing are partly done off the main
+ * thread). A gap over 16.7 ms counts the frames it missed.
+ */
 export async function pageReport(page) {
   const raw = await page.eval(`(() => {
     const b = window.__bench; b.stop();
     const heap = performance.memory ? { used: performance.memory.usedJSHeapSize, total: performance.memory.totalJSHeapSize } : null;
-    return { frames: b.frames, long: b.long, lat: b.lat, slowEvents: b.slowEvents, gaps: b.gaps, bytes: b.bytes, states: b.states, mutations: b.mutations, ms: b.stoppedAt - b.startedAt, heap, nodes: document.getElementsByTagName("*").length };
+    return { frames: b.frames, long: b.long, lat: b.lat, slowEvents: b.slowEvents, gaps: b.gaps, bytes: b.bytes, states: b.states, mutations: b.mutations, changedFrames: b.changedFrames, ms: b.stoppedAt - b.startedAt, heap, nodes: document.getElementsByTagName("*").length };
   })()`);
   const frame = 1000 / 60;
   const dropped = raw.frames.reduce((n, d) => n + Math.max(0, Math.round(d / frame) - 1), 0);
@@ -80,6 +86,7 @@ export async function pageReport(page) {
     slowEvents: raw.slowEvents.length,
     statePushes: { count: raw.states, perSecond: Math.round((raw.states / secs) * 10) / 10, gapMs: stats(raw.gaps), bytes: stats(raw.bytes) },
     domMutations: raw.mutations,
+    changedFramesPerSecond: Math.round((raw.changedFrames / secs) * 10) / 10,
     domNodes: raw.nodes,
     jsHeapMB: raw.heap ? Math.round(raw.heap.used / 1e5) / 10 : null,
   };
@@ -141,4 +148,20 @@ export async function cpuOver(pid, ms, { during = null } = {}) {
   await Promise.all([watch, during?.()]);
   const after = cpuTicks(pid, { exclude: AGENT_CLI });
   return { ...cpuPercent(before, after, Date.now() - start), peakPssMB: Math.round(peak / 1e5) / 10 };
+}
+
+/**
+ * The page's main-thread time (wall clock, so throttled stretches count):
+ * call once to start, and the function it returns for the time since, in ms.
+ */
+export async function mainThreadTime(page) {
+  await page.send("Performance.enable").catch(() => {});
+  const read = async () => Object.fromEntries((await page.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
+  const before = await read().catch(() => null);
+  return async () => {
+    const after = await read().catch(() => null);
+    if (!before || !after) return null;
+    const ms = (k) => Math.round((after[k] - before[k]) * 1000);
+    return { taskMs: ms("TaskDuration"), scriptMs: ms("ScriptDuration"), layoutMs: ms("LayoutDuration"), styleMs: ms("RecalcStyleDuration"), layouts: after.LayoutCount - before.LayoutCount };
+  };
 }

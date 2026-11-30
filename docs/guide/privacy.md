@@ -19,9 +19,9 @@ spellchecker is off, because Chromium would download its dictionaries.
 
 ## The update check
 
-The first time the window opens, Sochen Board asks whether to check for
-updates. Nothing is sent before you answer, and closing the question
-counts as no. Change it any time in **Agents and settings → Settings →
+The first-run setup asks, as its last step, whether to check for updates;
+if you skip setup, the app asks once on its own. Nothing is sent before
+you answer, and closing the question counts as no. Change it any time in **Agents and settings → Settings →
 Check for updates**.
 
 - **Off** (or not answered): no update request at all; the updater is not

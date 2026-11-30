@@ -272,8 +272,8 @@ no account to sign in to.
   secret. Context help, when installed, adds its server
   on another random port with its own per-start token. The windows themselves may load nothing but
   those pages and a task's own local dev server, for its preview.
-- **The update check is yours to turn on.** The first time the window
-  opens, the app asks whether to check for updates. Nothing is sent
+- **The update check is yours to turn on.** The last step of the
+  first-run setup asks whether to check for updates. Nothing is sent
   before you answer, and closing the question counts as no. Off, the
   updater is not even loaded. On (Settings, Check for updates), at most
   once a day it asks github.com for this project's release feed

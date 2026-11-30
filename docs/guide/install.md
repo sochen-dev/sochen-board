@@ -73,8 +73,9 @@ press `Ctrl Shift Space` for the popup.
 
 ## Updates
 
-The first time the window opens, Sochen Board asks whether to check for
-updates. Nothing is sent before you answer. You can change it any time in
+The last step of the first-run setup asks whether to check for updates;
+if you skip setup, the app asks once on its own. Nothing is sent before
+you answer. You can change it any time in
 **Agents and settings → Settings → Check for updates**. What a check
 sends is in [Privacy](privacy.md).
 

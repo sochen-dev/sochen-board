@@ -806,10 +806,12 @@ async function askAddPasskey() {
 
 /**
  * Ask once whether to check for updates, the first time the window shows.
- * Nothing is sent before the answer; closing the box counts as no.
+ * While first-run setup is open it asks there instead, as its last step;
+ * if setup is skipped, this asks as soon as it closes. Nothing is sent
+ * before the answer; closing the box counts as no.
  */
 async function askAboutUpdates() {
-  if (askedAboutUpdates || !updates?.needsAnswer()) return;
+  if (askedAboutUpdates || !updates?.needsAnswer() || settings.get().setupDone === false) return;
   askedAboutUpdates = true;
   const parent = full && !full.isDestroyed() ? full : null;
   const options = {
@@ -1465,6 +1467,7 @@ function registerIpc() {
     if ("apiKeyAgents" in patch) agents = catalog();
     applySettings();
     if ("pill" in patch) syncPill();
+    if (patch.setupDone === true) setTimeout(askAboutUpdates, 500);
   });
   // ── Team ──
   const inTeam = () => {

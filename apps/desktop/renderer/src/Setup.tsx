@@ -1,8 +1,10 @@
 /**
- * First run: four short steps in the main window, each skippable. The
- * agents found on this computer and whether each is signed in, a repo to
- * work in, the person's name, and a first task. Finishing or skipping
- * marks it done; Settings can open it again.
+ * First run: short steps in the main window, each skippable. The agents
+ * found on this computer and whether each is signed in, a repo to work
+ * in, the person's name, a first task and, where this copy can update
+ * itself, whether to check for updates. Finishing or skipping marks it
+ * done; Settings can open it again. Skipping leaves the update question
+ * unanswered, and the app then asks it on its own.
  */
 import { useEffect, useState } from "react";
 import { api, isError, type AgentInfo, type AppState } from "./api";
@@ -10,7 +12,8 @@ import { Check, Folder, Mark } from "./icons";
 import type { Navigate } from "./Shell";
 import { AgentChip, AgentUseNote, CopyLine, InstallHelp, useAction } from "./ui";
 
-const STEPS = ["Your agents", "A repo", "Your name", "A first task"] as const;
+const BASE_STEPS = ["Your agents", "A repo", "Your name", "A first task"] as const;
+const UPDATES_STEP = "Updates";
 
 function Agents() {
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
@@ -164,8 +167,34 @@ function FirstTask({ state, prompt, setPrompt }: { state: AppState; prompt: stri
   );
 }
 
+function Updates({ on, setOn }: { on: boolean; setOn: (v: boolean) => void }) {
+  return (
+    <>
+      <h2 id="setup-step">Updates</h2>
+      <p className="setup-lead">
+        Check for new versions of Sochen Board? Once a day it would ask GitHub for this project's list of releases. The request carries no
+        ID and nothing about you or your work; GitHub sees it come from your IP address, as with any download. A new version downloads in
+        the background, is checked against its published checksum, and installs when you quit. Nothing is sent unless you say yes.
+      </p>
+      <fieldset className="setup-choice">
+        <legend>Check for updates</legend>
+        <label className="row">
+          <input type="radio" name="updates" checked={on} onChange={() => setOn(true)} /> Yes, once a day
+        </label>
+        <label className="row">
+          <input type="radio" name="updates" checked={!on} onChange={() => setOn(false)} /> No, never ask GitHub
+        </label>
+      </fieldset>
+      <p className="hint">You can change this any time in Settings.</p>
+    </>
+  );
+}
+
 export function Setup({ state, go }: { state: AppState; go: Navigate }) {
+  const askUpdates = Boolean(state.updates?.supported);
+  const STEPS: readonly string[] = askUpdates ? [...BASE_STEPS, UPDATES_STEP] : BASE_STEPS;
   const [step, setStep] = useState(0);
+  const [updatesOn, setUpdatesOn] = useState(state.updates?.choice === true);
   const [name, setName] = useState(state.settings.displayName ?? state.me.suggested);
   const [prompt, setPrompt] = useState("");
   const { run, error, busy } = useAction();
@@ -173,7 +202,7 @@ export function Setup({ state, go }: { state: AppState; go: Navigate }) {
   const agent = state.agents.find((a) => a.available && a.id === state.settings.defaultAgent) ?? state.agents.find((a) => a.available) ?? null;
   const last = step === STEPS.length - 1;
   // A step counts as done only when it is: skipping one leaves it unticked.
-  const done = [state.agents.some((a) => a.available), state.settings.repos.length > 0, Boolean(state.settings.displayName), false];
+  const done = [state.agents.some((a) => a.available), state.settings.repos.length > 0, Boolean(state.settings.displayName), false, state.updates?.choice != null];
 
   const finish = async (to: Parameters<Navigate>[0] = { route: "timeline" }) => {
     const r = await run(api().setSettings({ setupDone: true, ...(name.trim() ? { displayName: name.trim() } : {}) }));
@@ -182,6 +211,8 @@ export function Setup({ state, go }: { state: AppState; go: Navigate }) {
   const next = async () => {
     if (step === 2 && name.trim()) await run(api().setSettings({ displayName: name.trim() }));
     if (!last) return setStep(step + 1);
+    // The answer is recorded before setup is marked done, so the app does not ask again on its own.
+    if (askUpdates && isError(await run(api().updatesChoose(updatesOn)))) return;
     if (prompt.trim() && repo && agent) {
       const r = await run(api().start({ agent: agent.id, cwd: repo.path, prompt: prompt.trim(), worktree: true }));
       if (isError(r)) return;
@@ -218,6 +249,7 @@ export function Setup({ state, go }: { state: AppState; go: Navigate }) {
           {step === 1 && <Repo state={state} />}
           {step === 2 && <Name value={name} onChange={setName} />}
           {step === 3 && <FirstTask state={state} prompt={prompt} setPrompt={setPrompt} />}
+          {step === 4 && askUpdates && <Updates on={updatesOn} setOn={setUpdatesOn} />}
           <div className="setup-foot">
             <button type="submit" className="btn primary" disabled={busy}>
               {last ? (prompt.trim() && repo && agent ? (busy ? "Starting…" : "Start task") : "Finish") : "Continue"}

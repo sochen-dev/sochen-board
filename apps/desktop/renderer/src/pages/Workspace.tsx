@@ -234,6 +234,13 @@ function useThread(id: string) {
         setThread(t);
       });
     };
+    // Messages are folded in as they come, but the page is drawn again at most once a frame:
+    // on a slow machine a frame takes longer than the 16 ms between messages.
+    let frame = 0;
+    const draw = () => {
+      frame = 0;
+      if (live && current) setThread(current);
+    };
     const off = api().onThread((msg) => {
       if (!live || msg.id !== id) return;
       if (!current) {
@@ -243,11 +250,12 @@ function useThread(id: string) {
       const next = applyThread(current, msg);
       if (!next) return open();
       current = next;
-      setThread(next);
+      if (!frame) frame = requestAnimationFrame(draw);
     });
     open();
     return () => {
       live = false;
+      cancelAnimationFrame(frame);
       off();
       api().threadClose(id);
     };
@@ -395,6 +403,20 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
   );
 }
 
+/** One line of the diff. Memoised: while scrolling, only the rows coming into view are drawn. */
+const LineRow = memo(function LineRow({ index, top, row, open, found, onPick }: { index: number; top: number; row: Extract<DiffRow, { kind: "line" }>; open: boolean; found: boolean; onPick: (r: Extract<DiffRow, { kind: "line" }>, wasOpen: boolean) => void }) {
+  const { file: f, line: l, at } = row;
+  return (
+    <div data-row={index} role="row" aria-rowindex={index + 1} style={{ top, height: LINE }} className={`dr dl ${l.kind} ${open ? "focus" : ""} ${found ? "found" : ""}`}>
+      <button className="num" aria-label={`Comment on ${f.path} line ${at}`} onClick={() => onPick(row, open)}>
+        {at}
+      </button>
+      <span className="sign" aria-hidden="true">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
+      <span className="code" role="cell">{l.text || " "}</span>
+    </div>
+  );
+});
+
 function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) {
   const [files, setFiles] = useState<DiffFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -518,6 +540,11 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [find]);
 
+  const pickLine = useCallback((r: Extract<DiffRow, { kind: "line" }>, wasOpen: boolean) => {
+    setOpen(wasOpen ? null : r.key);
+    save(id, { diffFile: r.file.path, diffLine: r.at });
+  }, [id]);
+
   /** Up and Down move between lines, keeping the focus on a line number as rows come and go. */
   const onListKey = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -544,7 +571,7 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
   const commentAt = rows.findIndex((r) => r.kind === "comment");
   if (commentAt >= 0) drawn.add(commentAt);
 
-  const row = (r: DiffRow, i: number) => {
+  const row = (r: DiffRow, i: number): React.ReactNode => {
     const style = { top: tops[i], ...(r.kind === "comment" ? {} : { height: tops[i + 1] - tops[i] }) };
     const common = { "data-row": i, role: "row", "aria-rowindex": i + 1, style };
     if (r.kind === "head") {
@@ -615,23 +642,7 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
         </div>
       );
     }
-    const isOpen = open === key;
-    return (
-      <div key={i} {...common} className={`dr dl ${l.kind} ${isOpen ? "focus" : ""} ${current === i ? "found" : ""}`}>
-        <button
-          className="num"
-          aria-label={`Comment on ${f.path} line ${at}`}
-          onClick={() => {
-            setOpen(isOpen ? null : key);
-            save(id, { diffFile: f.path, diffLine: at });
-          }}
-        >
-          {at}
-        </button>
-        <span className="sign" aria-hidden="true">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
-        <span className="code" role="cell">{l.text || " "}</span>
-      </div>
-    );
+    return <LineRow key={i} index={i} top={tops[i]} row={r} open={open === key} found={current === i} onPick={pickLine} />;
   };
 
   return (

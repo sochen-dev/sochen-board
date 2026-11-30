@@ -299,20 +299,41 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
   // change laid the whole thread out an extra time, sixty times a second while an agent streamed.
   const stuck = useRef(true);
   const follow = useRef(0);
+  // When the person last scrolled the thread themselves (wheel, keys, touch, a press on it or its
+  // scrollbar). Only their scrolling takes the view off the bottom: a scroll event can also come
+  // from the page itself, a frame after following, by when the thread may have grown a long way.
+  const user = useRef({ until: 0, held: false });
+  const byUser = useCallback(() => {
+    user.current.until = performance.now() + 1000;
+  }, []);
+  useEffect(() => {
+    const up = () => {
+      user.current.held = false;
+    };
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, []);
+  const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   useEffect(() => {
     const el = scroller.current;
     if (!el || !thread || !ui) return;
     if (!restored.current) {
       restored.current = true;
       el.scrollTop = ui.scroll ?? el.scrollHeight;
+      stuck.current = atBottom(el);
       return;
     }
     if (!stuck.current || follow.current) return;
     follow.current = requestAnimationFrame(() => {
       follow.current = 0;
-      el.scrollTop = el.scrollHeight;
+      if (stuck.current) el.scrollTop = el.scrollHeight;
     });
-  }, [thread, ui]);
+    // The status too: a finished turn adds its box under the reply.
+  }, [thread, ui, s?.status]);
   useEffect(() => () => cancelAnimationFrame(follow.current), []);
 
   const onScroll = useMemo(() => {
@@ -320,7 +341,8 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
     return () => {
       // After a scroll the layout is fresh: reading it here costs nothing extra.
       const el = scroller.current;
-      if (el) stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      if (el && atBottom(el)) stuck.current = true;
+      else if (el && (user.current.held || performance.now() < user.current.until)) stuck.current = false;
       if (t) window.clearTimeout(t);
       t = window.setTimeout(() => save(id, { scroll: scroller.current?.scrollTop ?? 0 }), 400);
     };
@@ -341,7 +363,20 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
 
   return (
     <section className="thread-col" aria-label="Thread">
-      <div className="thread" ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Messages">
+      <div
+        className="thread"
+        ref={scroller}
+        onScroll={onScroll}
+        onWheel={byUser}
+        onKeyDown={byUser}
+        onTouchMove={byUser}
+        onPointerDown={() => {
+          byUser();
+          user.current.held = true;
+        }}
+        tabIndex={0}
+        aria-label="Messages"
+      >
         {!thread && !threadError && <p className="muted" role="status">Reading the thread…</p>}
         {threadError && <p className="error" role="alert">Could not read the thread: {threadError}</p>}
         {thread?.stored && <p className="hint">This task is not running now. Its prompts and the agent's replies are kept in the local store.</p>}

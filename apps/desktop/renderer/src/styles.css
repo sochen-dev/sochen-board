@@ -363,6 +363,7 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .dl.focus { box-shadow: inset 3px 0 0 var(--ink); }
 /* The diff, windowed: rows of fixed height, absolutely placed; only those on screen exist. */
 .diff-find { width: 210px; height: 28px; }
+.diff-bar { position: sticky; top: -14px; z-index: 2; background: var(--bg); margin: -14px -14px 0; padding: 14px 14px 8px; }
 .diff-list { position: relative; flex: none; font: 12px/20px var(--mono); }
 /* The rows' own box, as large as the list. No contain: a line wider than the list's width must still
    show and scroll sideways (layout and paint containment would clip it). */

@@ -365,6 +365,8 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
     };
   }, []);
   const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  // Where the last scroll left the view: growing and following never move it up.
+  const last = useRef({ top: 0, height: 0 });
   useEffect(() => {
     const el = scroller.current;
     if (!el || !thread || !ui) return;
@@ -388,8 +390,17 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
     return () => {
       // After a scroll the layout is fresh: reading it here costs nothing extra.
       const el = scroller.current;
-      if (el && atBottom(el)) stuck.current = true;
-      else if (el && (user.current.held || performance.now() < user.current.until)) stuck.current = false;
+      if (el) {
+        const { top, height } = last.current;
+        const up = el.scrollTop < top - 1;
+        last.current = { top: el.scrollTop, height: el.scrollHeight };
+        const byPerson = user.current.held || performance.now() < user.current.until;
+        // Off the bottom only when the view moved up: by the person, by focus or find moving into an
+        // earlier turn, or by assistive tech. Turns dropped from the top move it up too, so then only
+        // when the person is scrolling. A click while a fast stream grows the thread does not count.
+        if (atBottom(el)) stuck.current = true;
+        else if (up && (byPerson || el.scrollHeight >= height)) stuck.current = false;
+      }
       if (t) window.clearTimeout(t);
       t = window.setTimeout(() => save(id, { scroll: scroller.current?.scrollTop ?? 0 }), 400);
     };
@@ -417,6 +428,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
         onWheel={byUser}
         onKeyDown={byUser}
         onTouchMove={byUser}
+        onFocus={byUser}
         onPointerDown={() => {
           byUser();
           user.current.held = true;
@@ -750,7 +762,8 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
 
   return (
     <div className="tab-body" ref={scroller} onScroll={onScroll}>
-      <div className="row">
+      {/* Stays in view, so moving to a far match does not scroll back to the box's caret. */}
+      <div className="row diff-bar">
         <span className="muted">{s.worktree ? "Against the commit it started from, in its own worktree." : s.step ? "Against the commit the run started from, in its own worktree." : "Against HEAD, in your checkout."}</span>
         <span className="grow" />
         {rows.length > 0 && (

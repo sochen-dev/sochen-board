@@ -714,7 +714,11 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
             if (Number.isInteger(i)) setFocusRow(i);
           }}
         >
-          {[...drawn].sort((a, b) => a - b).map((i) => row(rows[i], i))}
+          {/* The drawn rows in one absolutely placed box: rows added straight to the list made each scroll step lay out
+              every row in it again; inside this box a step's layout costs about a third as much. */}
+          <div className="diff-rows" role="rowgroup">
+            {[...drawn].sort((a, b) => a - b).map((i) => row(rows[i], i))}
+          </div>
         </div>
       )}
       {files.length > 0 && <Evidence s={s} extra={false} />}

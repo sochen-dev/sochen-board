@@ -309,7 +309,10 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .ws-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .ws-body { flex: 1 1 auto; display: grid; grid-template-columns: minmax(380px, 1fr) minmax(420px, 1.25fr); min-height: 0; }
 .thread-col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
-.thread { flex: 1 1 auto; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+/* The scrollbar's track is always kept (scrollbar-gutter): with an automatic scrollbar, every change in
+   the thread's height laid out all of it again, not just what changed. The right padding gives the
+   track's 10 px back, so the content sits 18 px from either edge whether or not it scrolls. */
+.thread { flex: 1 1 auto; overflow-y: auto; scrollbar-gutter: stable; padding: 16px 8px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 /* A turn off screen is neither laid out nor painted; the size it last had holds its place. */
 .cell { display: flex; flex-direction: column; gap: 12px; flex: none; content-visibility: auto; contain-intrinsic-size: auto 240px; }
 .bubble { align-self: flex-end; max-width: 86%; padding: 10px 14px; border-radius: 10px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }

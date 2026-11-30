@@ -578,7 +578,11 @@ function createPanel() {
       panel = null;
     }, PANEL_IDLE_MS);
   });
-  panel.on("show", () => clearTimeout(panelIdle));
+  panel.on("show", () => {
+    clearTimeout(panelIdle);
+    // A change made while it was hidden was not sent to it.
+    syncWindow(panel);
+  });
   loadView(panel, "panel");
 }
 

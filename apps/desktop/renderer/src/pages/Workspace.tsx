@@ -62,17 +62,37 @@ function chunkStarts(text: string) {
  * per 2,000 earlier ones away, instead of one text node the page lays out
  * and paints whole on every change.
  */
-function Reply({ text }: { text: string }) {
+/**
+ * "Show earlier" goes away once nothing is hidden. Focus then moves to the
+ * reply it opened, not to the page body, so the keyboard keeps its place.
+ */
+function useShowEarlier() {
   const [extra, setExtra] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    if (box.current && !box.current.querySelector(".show-earlier")) box.current.focus();
+  });
+  const more = () => {
+    refocus.current = true;
+    setExtra((n) => n + 1);
+  };
+  return { extra, more, box };
+}
+
+function Reply({ text }: { text: string }) {
+  const { extra, more, box } = useShowEarlier();
   const starts = useMemo(() => chunkStarts(text), [text]);
   const shown = Math.min(starts.length, FIRST_CHUNKS + extra * MORE_CHUNKS);
   const first = starts.length - shown;
   if (starts.length === 1) return <div className="reply">{text}</div>;
   const hiddenLines = first * CHUNK_LINES;
   return (
-    <div className="reply-chunks">
+    <div className="reply-chunks" ref={box} tabIndex={-1}>
       {first > 0 && (
-        <button className="btn small quiet show-earlier" onClick={() => setExtra(extra + 1)}>
+        <button className="btn small quiet show-earlier" onClick={more}>
           Show {Math.min(hiddenLines, MORE_CHUNKS * CHUNK_LINES).toLocaleString()} earlier lines ({hiddenLines.toLocaleString()} hidden)
         </button>
       )}
@@ -150,7 +170,7 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
   }
   const v = last ? s?.verified : null;
   // A long turn shows its newest 600 lines; earlier blocks are a click away (2,000 lines a click).
-  const [extra, setExtra] = useState(0);
+  const { extra, more, box } = useShowEarlier();
   const budget = FIRST_CHUNKS * CHUNK_LINES + extra * MORE_CHUNKS * CHUNK_LINES;
   let firstBlock = blocks.length;
   let hiddenLines = 0;
@@ -166,7 +186,7 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
     if (b.kind === "text") hiddenLines += b.lines;
   }
   return (
-    <div className="cell">
+    <div className="cell" ref={box} tabIndex={-1}>
       <div className="bubble">{cell.prompt}</div>
       <div className="agent-line">
         <AgentChip label={agent} />
@@ -174,7 +194,7 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
         <span className="muted">{model ?? ""}{cell.promptAt ? ` · ${clock(cell.promptAt)}` : ""}</span>
       </div>
       {firstBlock > 0 && (
-        <button className="btn small quiet show-earlier" onClick={() => setExtra(extra + 1)}>
+        <button className="btn small quiet show-earlier" onClick={more}>
           Show earlier lines of this reply ({hiddenLines.toLocaleString()} hidden)
         </button>
       )}
@@ -524,7 +544,7 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
   // Ctrl F looks in the diff: only the rows on screen are drawn, so the page's own find would miss the rest.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         findBox.current?.focus();
         findBox.current?.select();
@@ -602,6 +622,7 @@ function DiffPane({ id, s, ui }: { id: string; s: Session; ui: TaskUi | null }) 
     if (r.kind === "comment") {
       return (
         <div
+          key="comment"
           {...common}
           className="dr comment"
           ref={(el) => {

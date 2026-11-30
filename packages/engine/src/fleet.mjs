@@ -839,7 +839,7 @@ export class AgentSession extends EventEmitter {
       this.endedAt = now();
     }
     this.driver.close();
-    this.recorder?.flush();
+    this.recorder?.close();
     this.changed();
   }
 

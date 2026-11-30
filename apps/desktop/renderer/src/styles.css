@@ -602,3 +602,6 @@ button.fchip:hover { background: var(--hover); }
   .page { padding: 18px 20px; }
 }
 .run-row .reason { max-width: 280px; }
+
+/* Focus lands here after the last "show earlier" click; no ring unless from the keyboard. */
+.cell:focus:not(:focus-visible), .reply-chunks:focus:not(:focus-visible) { outline: none; }

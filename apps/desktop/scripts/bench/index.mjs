@@ -89,6 +89,19 @@ const limits = flag("no-limits")
       root: o.root,
       disk: APP,
     });
+// The swap file and cgroups are undone however the run ends: normally, on a throw, or on Ctrl C.
+let limitsUndone = false;
+function undoLimits() {
+  if (limitsUndone) return;
+  limitsUndone = true;
+  try {
+    limits?.cleanup();
+  } catch (err) {
+    console.error(`[bench] could not undo the limits: ${err.message}`);
+  }
+}
+process.on("exit", undoLimits);
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => process.exit(130));
 o.cgroups = limits?.procs ?? [];
 for (const note of limits?.notes ?? []) o.log(note);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -178,7 +191,7 @@ for (let round = 0; round < repeat; round++) {
     writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2));
   }
 }
-limits?.cleanup();
+undoLimits();
 report.finishedAt = new Date().toISOString();
 writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2));
 writeFileSync(join(out, "results.md"), markdown(report));

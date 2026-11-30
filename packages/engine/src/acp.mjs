@@ -14,6 +14,7 @@
  * routing a personal subscription through someone else's app.
  */
 import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -98,9 +99,10 @@ export class Recorder {
     this.pending = [];
     this.bytes = 0;
     this.timer = null;
-    this.chain = appendFile(file, JSON.stringify(header) + "\n").catch(
-      () => {},
-    );
+    this.inflight = 1;
+    this.chain = appendFile(file, JSON.stringify(header) + "\n")
+      .catch(() => {})
+      .finally(() => this.inflight--);
   }
   /**
    * Frames are written together every 100 ms (or each 64 KB), not one
@@ -126,9 +128,33 @@ export class Recorder {
       this.pending = [];
       this.bytes = 0;
       // Serialize appends so frames keep their order on disk.
+      this.inflight++;
       this.chain = this.chain.then(() =>
-        appendFile(this.file, chunk).catch(() => {}),
+        appendFile(this.file, chunk)
+          .catch(() => {})
+          .finally(() => this.inflight--),
       );
+    }
+    return this.chain;
+  }
+  /**
+   * At the end of a session: what is waiting is written before this
+   * returns, so a crash or quit right after loses nothing. When an earlier
+   * batch is still being written, this one follows it instead, to keep
+   * the frames in order.
+   */
+  close() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    if (!this.pending.length) return this.chain;
+    if (this.inflight > 0) return this.flush();
+    const chunk = this.pending.join("");
+    this.pending = [];
+    this.bytes = 0;
+    try {
+      appendFileSync(this.file, chunk);
+    } catch {
+      // A failed write loses the recording, never the work.
     }
     return this.chain;
   }

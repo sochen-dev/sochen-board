@@ -5,6 +5,7 @@
  * unsent comments) is kept in the store and put back when you return.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { drawPacer } from "../../../shared/draw-pace.mjs";
 import { applyThread } from "../../../shared/thread-ops.mjs";
 import { api, clock, folderName, isError, stepLine, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadLog, type ThreadMessage } from "../api";
 import { useConfirm } from "../Confirm";
@@ -291,12 +292,21 @@ function useThread(id: string) {
       });
     };
     // Messages are folded in as they come, but the page is drawn again at most once a frame:
-    // on a slow machine a frame takes longer than the 16 ms between messages.
-    let frame = 0;
-    const draw = () => {
-      frame = 0;
+    // on a slow machine a frame takes longer than the 16 ms between messages. Where draws are
+    // measured slow, the pacer also leaves a gap between them, so the page keeps time for keys.
+    // Each draw shows the newest thread, so nothing is lost or put out of order.
+    const pacer = drawPacer(() => {
       if (live && current) setThread(current);
-    };
+    }, {
+      now: () => performance.now(),
+      frame: (f) => requestAnimationFrame(f),
+      cancelFrame: (n) => cancelAnimationFrame(n),
+      later: (f, ms) => window.setTimeout(f, ms),
+      cancelLater: (n) => window.clearTimeout(n),
+      hidden: () => document.hidden,
+    });
+    const onVisibility = () => pacer.visibility();
+    document.addEventListener("visibilitychange", onVisibility);
     const off = api().onThread((msg) => {
       if (!live || msg.id !== id) return;
       if (!current) {
@@ -306,12 +316,13 @@ function useThread(id: string) {
       const next = applyThread(current, msg);
       if (!next) return open();
       current = next;
-      if (!frame) frame = requestAnimationFrame(draw);
+      pacer.changed();
     });
     open();
     return () => {
       live = false;
-      cancelAnimationFrame(frame);
+      pacer.stop();
+      document.removeEventListener("visibilitychange", onVisibility);
       off();
       api().threadClose(id);
     };

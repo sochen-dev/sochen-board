@@ -255,3 +255,16 @@ export function needsQueue({ sessions = [], runs = [], stored = [] }) {
 export function boundNeeds(needs, limit = 50) {
   return { items: needs.slice(0, limit), total: needs.length };
 }
+
+/**
+ * What the merge confirmation says first when the task's tests are not
+ * green: merging stays possible (the person may know better), but never
+ * without being told. Null when the last run was green.
+ */
+export function mergeWarning(verified) {
+  const reason = verified?.reason ? ` (${String(verified.reason).slice(0, 160)})` : "";
+  if (verified?.verdict === "green") return null;
+  if (verified?.verdict === "red") return `The last test run was red${reason}. Merging puts failing code into your branch.`;
+  if (verified) return `The last test run was unclear${reason}: it did not show the tests passing.`;
+  return "No test run has checked this task, so nothing shows that it works.";
+}

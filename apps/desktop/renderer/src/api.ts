@@ -710,6 +710,8 @@ export interface Challenge {
   mode: "register" | "assert";
   credentials: string[];
   typedAllowed: boolean;
+  /** Said first, before the key or the typed name: a merge whose last test run was not green. */
+  warning?: string | null;
   expected: string;
   describe: string;
 }

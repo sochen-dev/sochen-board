@@ -4,7 +4,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CODEX_NOTE, failingLines, leadsToMerge, needsQueue, stepLine, taskItem } from "../main/needs.mjs";
+import { readFileSync } from "node:fs";
+import { CODEX_NOTE, failingLines, leadsToMerge, mergeWarning, needsQueue, stepLine, taskItem } from "../main/needs.mjs";
 
 const live = (over = {}) => ({
   id: "t1",
@@ -115,4 +116,16 @@ test("one queue: blocked first, then the longest waiting; stored rows only for t
   });
   assert.deepEqual(items.map((i) => i.key), ["stored:old", "task:b", "task:a"]);
   assert.deepEqual(items[0].actions.map((a) => a.id), ["dismiss"]);
+});
+
+test("merging with red or unclear tests stays possible, but the confirmation says so first", () => {
+  assert.equal(mergeWarning({ verdict: "green", reason: "12 passed" }), null);
+  assert.equal(mergeWarning({ verdict: "red", reason: "2 failed" }), "The last test run was red (2 failed). Merging puts failing code into your branch.");
+  assert.match(mergeWarning({ verdict: "unknown", reason: "no tests ran" }), /^The last test run was unclear \(no tests ran\)/);
+  assert.match(mergeWarning(null), /^No test run has checked this task/);
+  const main = readFileSync(new URL("../main/index.mjs", import.meta.url), "utf8");
+  assert.match(main, /const warning = mergeWarning\(s\.snapshot\(\)\.verified\);/);
+  assert.match(main, /return \{ \.\.\.passkeys\.begin\(purpose\), expected, describe, warning \};/);
+  const dialog = readFileSync(new URL("../renderer/src/Confirm.tsx", import.meta.url), "utf8");
+  assert.ok(dialog.indexOf("c.warning") > 0 && dialog.indexOf("c.warning") < dialog.indexOf('phase === "typed"'), "shown before the key or the typed name");
 });

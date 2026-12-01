@@ -56,7 +56,7 @@ import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
 import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
 import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
-import { boundNeeds, leadsToMerge, needsQueue, repoOf, stepLine } from "./needs.mjs";
+import { boundNeeds, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine } from "./needs.mjs";
 import { createNotifier } from "./notify.mjs";
 import { NotificationGate } from "./notify-policy.mjs";
 import { Passkeys } from "./passkey.mjs";
@@ -925,7 +925,9 @@ function promptOrQueue(id, text, extra = {}) {
 function riskyPurpose({ action, id, step }) {
   if (action === "merge") {
     const s = ownTask(id);
-    return { purpose: `merge:${id}`, expected: s.name, describe: `Merge "${s.name}" into ${basename(repoOf(s))} as one commit, as ${displayName() ?? "you"}.` };
+    // Red or unclear tests do not stop a merge, but the confirmation says so before the key or the typed name.
+    const warning = mergeWarning(s.snapshot().verified);
+    return { purpose: `merge:${id}`, expected: s.name, warning, describe: `Merge "${s.name}" into ${basename(repoOf(s))} as one commit, as ${displayName() ?? "you"}.` };
   }
   if (action === "runApprove") {
     const run = orchestrator?.get(id);
@@ -1382,8 +1384,8 @@ function registerIpc() {
     clipboard.writeText(fileDiffText(file));
   });
   handle("confirm:begin", (request) => {
-    const { purpose, expected, describe } = riskyPurpose(request ?? {});
-    return { ...passkeys.begin(purpose), expected, describe };
+    const { purpose, expected, describe, warning = null } = riskyPurpose(request ?? {});
+    return { ...passkeys.begin(purpose), expected, describe, warning };
   });
   // Adding another passkey (Settings): an assertion from a registered key first.
   handle("passkey:addBegin", () => ({ ...passkeys.beginAdd(), expected: "", describe: "Add a passkey or security key on this computer." }));

@@ -110,7 +110,9 @@ export const REGISTRY = [
     vendor: "Anthropic (adapter from the ACP project)",
     kind: "acp",
     driver: "acp",
-    // Pinned, so a launch is the version that was reviewed.
+    // Pinned, so a launch is the version that was reviewed. Held at 0.90.0: from 0.101.0 it
+    // starts sessions in Auto mode, where Claude decides permissions instead of asking, and
+    // the ACP driver sets no mode.
     launch: { command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp@0.90.0"] },
     acpRegistry: "claude-acp",
     install: { linux: "curl -fsSL https://claude.ai/install.sh | bash", windows: "irm https://claude.ai/install.ps1 | iex", docs: "https://github.com/agentclientprotocol/claude-agent-acp" },
@@ -128,7 +130,7 @@ export const REGISTRY = [
     vendor: "OpenAI (adapter from the ACP project)",
     kind: "acp",
     driver: "acp",
-    launch: { command: "npx", args: ["-y", "@agentclientprotocol/codex-acp@2.2.2"] },
+    launch: { command: "npx", args: ["-y", "@agentclientprotocol/codex-acp@2.12.1"] },
     acpRegistry: "codex-acp",
     install: { linux: "curl -fsSL https://chatgpt.com/codex/install.sh | sh", windows: "npm install -g @openai/codex", docs: "https://github.com/agentclientprotocol/codex-acp" },
     signIn: { command: null, description: "Set OPENAI_API_KEY (or CODEX_API_KEY) in the environment Sochen Board starts with. For your subscription, use the plain Codex entry.", docs: "https://learn.chatgpt.com/docs/auth" },

@@ -98,6 +98,19 @@ test("every ACP preset launches its maker's official command, or says why not an
   }
 });
 
+test("the API-key adapters are pinned: Codex at the registry's version, Claude held back from Auto mode", () => {
+  const codex = matchOfficial(agentEntry("codex-acp"), SNAPSHOT);
+  assert.deepEqual([codex.ok, codex.how, codex.note], [true, "npx", null]);
+  assert.deepEqual(agentEntry("codex-acp").launch.args, ["-y", "@agentclientprotocol/codex-acp@2.12.1"]);
+  // 0.101.0 and later start in Auto mode, where Claude decides permissions instead of asking.
+  const claude = matchOfficial(agentEntry("claude-acp"), SNAPSHOT);
+  assert.deepEqual([claude.ok, claude.how], [true, "npx"]);
+  assert.match(claude.note, /^pinned 0\.90\.0; the registry has /);
+  for (const e of REGISTRY.filter((x) => x.launch.command === "npx")) {
+    assert.match(e.launch.args[1], /@\d+\.\d+\.\d+$/, `${e.id} pins an exact version`);
+  }
+});
+
 test("the snapshot is the registry's own data, trimmed", () => {
   assert.match(SNAPSHOT.source, /^https:\/\/cdn\.agentclientprotocol\.com\/registry\//);
   assert.ok(SNAPSHOT.agents.length > 10);

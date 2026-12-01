@@ -30,7 +30,10 @@ const SET_UP_IN_ITS_OWN = "Set its provider keys up in its own settings: vendor 
 
 /** The day the research notes and the docs checks behind these entries were made. */
 const REVIEWED = "2026-11-29";
-const terms = (...urls) => urls.map((url) => ({ url, reviewed: REVIEWED }));
+const termsReadOn = (reviewed) => (...urls) => urls.map((url) => ({ url, reviewed }));
+const terms = termsReadOn(REVIEWED);
+/** Devin CLI, Grok Build, Auggie and Qoder: their docs and terms were read on this day. */
+const terms20261201 = termsReadOn("2026-12-01");
 
 /**
  * The entries, in the order the app lists them.
@@ -390,6 +393,92 @@ export const REGISTRY = [
     // No override swaps it for an unofficial adapter.
     fixed: true,
     terms: terms("https://antigravity.google/terms", "https://antigravity.google/docs/faq/", "https://antigravity.google/docs/ide/extensions/acp/"),
+  },
+  {
+    id: "devin",
+    acpKey: "devin",
+    label: "Devin CLI",
+    vendor: "Cognition",
+    kind: "acp",
+    driver: "acp",
+    launch: { command: "devin", args: ["acp"] },
+    acpRegistry: "devin",
+    install: { linux: "curl -fsSL https://cli.devin.ai/install.sh | bash", windows: "irm https://static.devin.ai/cli/setup.ps1 | iex", docs: "https://docs.devin.ai/cli" },
+    signIn: { command: "devin auth login", description: "Run devin auth login; devin auth status says whether you are signed in.", docs: "https://docs.devin.ai/cli/reference/commands" },
+    policy: { plan: ANY, apiKey: null, billing: "Your Devin plan", why: OWN_LOGIN, note: "Its terms ask you to keep to your plan's usage limits." },
+    // The token devin auth login stores, billed to the account: a login, not pay per use.
+    apiKeyEnv: [],
+    loginEnv: ["WINDSURF_API_KEY"],
+    detect: null,
+    terms: terms20261201("https://cognition.com/legal/acceptable-use-policy", "https://cognition.com/legal/platform-terms-of-service", "https://docs.devin.ai/cli/reference/commands"),
+  },
+  {
+    id: "grok",
+    acpKey: "grok",
+    // The npm package its command comes from.
+    package: "@xai-official/grok",
+    label: "Grok Build",
+    vendor: "xAI",
+    kind: "acp",
+    driver: "acp",
+    launch: { command: "grok", args: ["agent", "stdio"] },
+    acpRegistry: "grok-build",
+    install: { linux: "curl -fsSL https://x.ai/cli/install.sh | bash", windows: "irm https://x.ai/cli/install.ps1 | iex", docs: "https://docs.grok.com/build/overview" },
+    signIn: { command: "grok", description: "Run grok once to sign in through your browser (grok login --device-auth on a computer without a browser), or set XAI_API_KEY for an API key.", docs: "https://docs.grok.com/build/overview" },
+    policy: {
+      plan: INTERACTIVE,
+      apiKey: ANY,
+      billing: "Your Grok plan",
+      why: "Its docs pair scripts and CI with an API key, so on a plan login it runs only when you drive it. Signed in with an API key, it may run on its own.",
+      keyBilling: PAY_PER_USE,
+      keyWhy: KEY_WHY,
+    },
+    apiKeyEnv: ["XAI_API_KEY"],
+    loginEnv: [],
+    // A stored sign-in wins over the key, so its presence does not decide.
+    detect: null,
+    manualApiKey: true,
+    terms: terms20261201("https://docs.grok.com/build/overview", "https://docs.grok.com/build/cli/headless-scripting"),
+  },
+  {
+    id: "auggie",
+    acpKey: "auggie",
+    // The npm package its command comes from.
+    package: "@augmentcode/auggie",
+    label: "Auggie",
+    vendor: "Augment Code",
+    kind: "acp",
+    driver: "acp",
+    launch: { command: "auggie", args: ["--acp"] },
+    acpRegistry: "auggie",
+    install: { linux: "npm install -g @augmentcode/auggie", windows: "npm install -g @augmentcode/auggie", docs: "https://docs.augmentcode.com/cli/overview" },
+    signIn: { command: "auggie auth login", description: "Run auggie auth login; auggie auth status says whether you are signed in.", docs: "https://docs.augmentcode.com/cli/reference" },
+    policy: { plan: ANY, apiKey: null, billing: "Your Augment plan", why: OWN_LOGIN, note: "An enterprise agreement may turn its non-interactive mode off." },
+    // Its session JSON (auggie token print) is your own sign-in.
+    apiKeyEnv: [],
+    loginEnv: ["AUGMENT_SESSION_AUTH"],
+    detect: null,
+    terms: terms20261201("https://docs.augmentcode.com/cli/automation", "https://www.augmentcode.com/legal/professional-terms-of-service"),
+  },
+  {
+    id: "qoder",
+    acpKey: "qoder",
+    // The npm package its command comes from.
+    package: "@qoder-ai/qodercli",
+    label: "Qoder CLI",
+    vendor: "Qoder",
+    kind: "acp",
+    driver: "acp",
+    launch: { command: "qoder", args: ["--acp"] },
+    acpRegistry: "qoder",
+    install: { linux: "curl -fsSL https://qoder.com/install | bash", windows: "irm https://qoder.com/install.ps1 | iex", docs: "https://docs.qoder.com/cli/installation" },
+    signIn: { command: "qoder login", description: "Run qoder login, or qoder and then /login.", docs: "https://docs.qoder.com/cli/acp" },
+    policy: { plan: ANY, apiKey: null, billing: "Your Qoder plan", why: OWN_LOGIN, note: "Its account is for your own individual use." },
+    // Its personal access token signs in to your account: a login, not pay per use.
+    apiKeyEnv: [],
+    loginEnv: ["QODER_PERSONAL_ACCESS_TOKEN"],
+    detect: null,
+    terms: terms20261201("https://docs.qoder.com/cli/run-in-scripts", "https://qoder.com/product-service?lang=en"),
   },
 ];
 

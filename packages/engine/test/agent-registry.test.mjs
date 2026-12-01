@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AGENTS } from "../src/acp.mjs";
-import { launchEnv, scopedEnv } from "../src/agent-bin.mjs";
+import { launchEnv, ownEnvOf, scopedEnv } from "../src/agent-bin.mjs";
 import { AGENT_POLICY, policyFor } from "../src/agent-policy.mjs";
 import { FLEET_AGENTS, Fleet } from "../src/fleet.mjs";
 import { REGISTRY, VENDOR_KEY_ENV, agentEntry, installFor, keysSet, knownKeyEnv, launchFor, loginKeyEnv } from "../src/agents/registry.mjs";
@@ -95,6 +95,37 @@ test("every ACP preset launches its maker's official command, or says why not an
     assert.ok(a.reason.length > 20, id);
     // The allowlist stays small: an entry that matches anyway is taken off it.
     assert.equal(matchOfficial(entry, SNAPSHOT, { allowlist: {} }).ok, false, `${id} matches the registry; drop it from the allowlist`);
+  }
+});
+
+test("Devin CLI, Grok Build, Auggie and Qoder launch their makers' own ACP servers", () => {
+  const want = {
+    devin: { command: "devin", args: ["acp"], how: "binary", registry: "devin" },
+    grok: { command: "grok", args: ["agent", "stdio"], how: "package", registry: "grok-build" },
+    auggie: { command: "auggie", args: ["--acp"], how: "package", registry: "auggie" },
+    qoder: { command: "qoder", args: ["--acp"], how: "package", registry: "qoder" },
+  };
+  for (const [id, w] of Object.entries(want)) {
+    const e = agentEntry(id);
+    assert.deepEqual(launchFor(e, "linux"), { command: w.command, args: w.args }, id);
+    assert.deepEqual(launchFor(e, "win32"), { command: w.command, args: w.args }, `${id} on Windows`);
+    assert.deepEqual([AGENTS[e.acpKey].command, AGENTS[e.acpKey].args], [w.command, w.args], id);
+    assert.equal(e.acpRegistry, w.registry, id);
+    assert.equal(matchOfficial(e, SNAPSHOT, { allowlist: {} }).how, w.how, `${id} matches the registry without the allowlist`);
+    assert.equal(Object.hasOwn(OFFICIAL_ALLOWLIST, id), false, id);
+    assert.equal(e.fixed, undefined, `${id} takes a SOCHEN_ACP_ override like other presets`);
+    assert.ok(e.signIn.command && e.install.windows, id);
+    for (const t of e.terms) assert.equal(t.reviewed, "2026-12-01", `${id}: ${t.url}`);
+  }
+  // The npm package each registry entry runs is the one the installed command comes from.
+  for (const id of ["grok", "auggie", "qoder"]) {
+    const official = SNAPSHOT.agents.find((a) => a.id === agentEntry(id).acpRegistry);
+    assert.match(official.npx.package, new RegExp(`^${agentEntry(id).package}@`), id);
+  }
+  assert.equal(installFor(agentEntry("devin"), "win32").command, "irm https://static.devin.ai/cli/setup.ps1 | iex");
+  assert.equal(installFor(agentEntry("qoder"), "linux").command, "curl -fsSL https://qoder.com/install | bash");
+  for (const flag of ["--from-devin", "--from-grok", "--from-auggie", "--from-qoder"]) {
+    assert.match(launchRefusal({ command: "some-agent", args: [flag] }) ?? "", /copies another CLI's login/, flag);
   }
 });
 
@@ -183,9 +214,26 @@ test("each agent's environment holds only its own key variables", () => {
   assert.deepEqual(of("antigravity", "api-key"), ["GEMINI_API_KEY"]);
   assert.deepEqual(of("vibe"), [], "a plan login does not get its key");
   assert.deepEqual(of("vibe", "api-key"), ["MISTRAL_API_KEY"]);
+  // Account tokens are logins: always their own agent's, never another's.
+  assert.deepEqual(of("devin"), ["WINDSURF_API_KEY"]);
+  assert.deepEqual(of("auggie"), ["AUGMENT_SESSION_AUTH"]);
+  assert.deepEqual(of("qoder"), ["QODER_PERSONAL_ACCESS_TOKEN"]);
+  for (const id of ["devin", "auggie", "qoder"]) assert.deepEqual(of(id, "api-key"), of(id), `${id}: no API-key mode to switch to`);
+  assert.deepEqual(of("grok"), [], "a Grok plan login does not get XAI_API_KEY");
+  assert.deepEqual(of("grok", "api-key"), ["XAI_API_KEY"]);
+  assert.deepEqual(ownEnvOf("grok", ["XAI_API_KEY", "OPENAI_API_KEY"]), ["XAI_API_KEY"], "only its own key passes");
+  assert.deepEqual(ownEnvOf("devin", ["XAI_API_KEY"]), ["WINDSURF_API_KEY"]);
+  for (const k of ["WINDSURF_API_KEY", "AUGMENT_SESSION_AUTH", "QODER_PERSONAL_ACCESS_TOKEN"]) assert.ok(loginKeyEnv().includes(k), `${k} is a sign-in`);
+  for (const id of ["claude", "claude-acp", "antigravity", "copilot", "vibe", "kiro"]) {
+    for (const signIn of ["plan", "api-key"]) {
+      const got = of(id, signIn);
+      for (const k of ["WINDSURF_API_KEY", "AUGMENT_SESSION_AUTH", "QODER_PERSONAL_ACCESS_TOKEN", "XAI_API_KEY"]) assert.ok(!got.includes(k), `${id} as ${signIn} got ${k}`);
+    }
+  }
   const oc = of("opencode");
   assert.ok(oc.includes("OPENAI_API_KEY") && oc.includes("ANTHROPIC_API_KEY"), "a harness on its own keys gets them");
-  for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "COPILOT_GITHUB_TOKEN", "KIRO_API_KEY", "CURSOR_API_KEY", "AMP_API_KEY"]) assert.ok(!oc.includes(k), `opencode never gets ${k}`);
+  for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "COPILOT_GITHUB_TOKEN", "KIRO_API_KEY", "CURSOR_API_KEY", "AMP_API_KEY", "WINDSURF_API_KEY", "AUGMENT_SESSION_AUTH", "QODER_PERSONAL_ACCESS_TOKEN"]) assert.ok(!oc.includes(k), `opencode never gets ${k}`);
+  assert.ok(oc.includes("XAI_API_KEY"), "a pay-per-use key is not a sign-in");
   // Everything that is not a key variable passes through, compared case-insensitively.
   const mixed = scopedEnv({ Path: "p", openai_api_key: VALUE, OTHER: "1", CLAUDECODE: "1" }, { PORT: "3000" }, []);
   assert.deepEqual(mixed, { Path: "p", OTHER: "1", PORT: "3000" });
@@ -247,6 +295,30 @@ test("agents on a personal plan are marked, so automation can default to one at 
   assert.equal(policyFor("antigravity", { signIn: "enterprise" }).onPlan, false);
   assert.equal(policyFor("qwen", { signIn: "api-key" }).onPlan, false);
   assert.equal(policyFor("node my-agent.mjs").onPlan, undefined, "a named command is the person's to judge");
+  for (const id of ["devin", "auggie", "qoder"]) {
+    assert.equal(policyFor(id).onPlan, true, id);
+    assert.equal(policyFor(id, { signIn: "api-key" }).onPlan, true, `${id}: its token is its plan`);
+  }
+  assert.equal(policyFor("grok").onPlan, true);
+  assert.equal(policyFor("grok", { signIn: "api-key" }).onPlan, false);
+});
+
+test("Devin CLI, Auggie and Qoder may run on their own on your login; Grok Build only with an API key", () => {
+  for (const id of ["devin", "auggie", "qoder"]) {
+    for (const signIn of ["plan", "api-key", "enterprise"]) {
+      const p = policyFor(id, { signIn });
+      assert.deepEqual([p.use, p.signIn, p.keyChoice, p.passEnv], ["any", "plan", false, []], `${id} as ${signIn}`);
+    }
+    assert.ok(policyFor(id).note, `${id} says what its terms ask`);
+  }
+  assert.match(policyFor("devin").note, /usage limits/);
+  assert.match(policyFor("auggie").note, /enterprise agreement/);
+  assert.match(policyFor("qoder").note, /individual use/);
+  const plan = policyFor("grok");
+  assert.deepEqual([plan.use, plan.billing, plan.keyChoice, plan.detected, plan.passEnv], ["interactive", "Your Grok plan", true, false, []]);
+  const keyed = policyFor("grok", { signIn: "api-key" });
+  assert.deepEqual([keyed.use, keyed.billing, keyed.passEnv], ["any", "API key, pay per use", ["XAI_API_KEY"]]);
+  assert.equal(policyFor("grok", { signIn: "enterprise" }).use, "interactive", "only an API key counts");
 });
 
 test("terms reviews: old or missing dates are listed, as a warning only", (t) => {

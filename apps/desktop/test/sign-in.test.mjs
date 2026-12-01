@@ -63,6 +63,11 @@ test("detection comes from each agent's registry entry", () => {
   // Where the app cannot tell, the key alone does not decide: the tick does.
   assert.equal(signInOf("vibe", { env: { MISTRAL_API_KEY: "not-a-real-value" } }), "plan");
   assert.equal(signInOf("vibe", { env: {}, apiKeyAgents: ["vibe"] }), "api-key");
+  assert.equal(signInOf("grok", { env: { XAI_API_KEY: "not-a-real-value" } }), "plan", "a stored Grok sign-in wins over the key");
+  assert.equal(signInOf("grok", { env: {}, apiKeyAgents: ["grok"] }), "api-key");
+  for (const [id, name] of [["devin", "WINDSURF_API_KEY"], ["auggie", "AUGMENT_SESSION_AUTH"], ["qoder", "QODER_PERSONAL_ACCESS_TOKEN"]]) {
+    assert.equal(signInOf(id, { env: { [name]: "not-a-real-value" }, apiKeyAgents: [id] }), "plan", `${id}: its token is its plan login`);
+  }
   // An env rule: a set key of its own means an API key, an empty one does not.
   const entry = { apiKeyEnv: ["SOME_VENDOR_API_KEY"], detect: { env: true } };
   assert.equal(detectSignIn(entry, { env: { some_vendor_api_key: "not-a-real-value" } }), "api-key");
@@ -72,7 +77,7 @@ test("detection comes from each agent's registry entry", () => {
 
 test("the manual tick is offered exactly where detection cannot decide", () => {
   const ticks = REGISTRY.filter((e) => e.manualApiKey).map((e) => e.id);
-  assert.deepEqual(ticks, ["qwen", "kimi", "vibe"]);
+  assert.deepEqual(ticks, ["qwen", "kimi", "vibe", "grok"]);
   for (const e of REGISTRY.filter((x) => x.manualApiKey)) assert.equal(e.detect, null, `${e.id}: a tick and a rule would disagree`);
   assert.deepEqual(cleanApiKeyAgents(REGISTRY.map((e) => e.id)), ticks);
 });

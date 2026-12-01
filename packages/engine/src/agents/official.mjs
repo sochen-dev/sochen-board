@@ -66,7 +66,7 @@ export const DENIED_PROGRAMS = {
 
 /** Options that copy another program's login. */
 export const DENIED_OPTIONS = [
-  { pattern: /^--from-(codex|claude|chatgpt|openai|gemini|antigravity|copilot|cursor|kiro|qwen|kimi)\b/i, why: "it copies another CLI's login" },
+  { pattern: /^--from-(codex|claude|chatgpt|openai|gemini|antigravity|copilot|cursor|kiro|qwen|kimi|devin|grok|xai|auggie|augment|qoder)\b/i, why: "it copies another CLI's login" },
   { pattern: /^--(import|reuse|copy|borrow)-(login|auth|token|credentials|session)\b/i, why: "it copies another program's login" },
 ];
 

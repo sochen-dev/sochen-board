@@ -11,7 +11,7 @@
  *                   in its settings.json *and* GEMINI_API_KEY (its docs say
  *                   the key alone does nothing); `AGY_ADC_AUTH=true` is an
  *                   enterprise account
- *   manual tick     where the app cannot tell (Qwen, Kimi, Mistral Vibe):
+ *   manual tick     where the app cannot tell (Qwen, Kimi, Mistral Vibe, Grok):
  *                   the person's own setting, "I sign in to this agent
  *                   with an API key (pay per use)"
  *

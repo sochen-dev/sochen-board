@@ -23,7 +23,8 @@ integrations, teams, privacy and troubleshooting.
 - **Many agents, one board.** Claude Code and Codex run natively, through
   the CLIs you already have. Any agent that speaks
   [ACP](https://agentclientprotocol.com) (OpenCode, Goose,
-  Qwen Code, Kimi Code, GitHub Copilot CLI, Kiro, and others) works too.
+  Qwen Code, Kimi Code, GitHub Copilot CLI, Kiro, Devin CLI, Grok Build,
+  Auggie, Qoder CLI, and others) works too.
 - **Approvals in one place.** When an agent asks to edit a file or run a
   command, answer from Needs you (J, K, A, D, R), the tray, the pill or
   the notification: Approve, Deny, or type a reply. Only "your move"
@@ -242,8 +243,11 @@ you from your subscription to pay-per-token billing. Tools that run on your own 
 Codex ACP adapters authenticate through SDKs whose terms do not cover
 routing a personal subscription through another app, so they are listed
 for API keys only and get only Anthropic's or OpenAI's key. An agent with
-a plan and an API-key mode (Antigravity, Qwen Code, Mistral Vibe) gets its
-key only once it is signed in with it.
+a plan and an API-key mode (Antigravity, Qwen Code, Mistral Vibe, Grok
+Build) gets its key only once it is signed in with it. An account token
+(Devin CLI's `WINDSURF_API_KEY`, Auggie's `AUGMENT_SESSION_AUTH`, Qoder's
+`QODER_PERSONAL_ACCESS_TOKEN`) is a sign-in billed to your plan, and
+reaches only its own agent.
 
 By default Claude Code starts with your own settings and `CLAUDE.md`. Turn
 off **Use my Claude Code settings** to start it with only the repo's.

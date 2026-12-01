@@ -71,7 +71,7 @@ test("signed in with an API key, or an enterprise account, Antigravity may run o
 });
 
 test("agents with unclear plan terms run only when you drive them, until you say you use an API key", () => {
-  for (const id of ["qwen", "kimi", "vibe"]) {
+  for (const id of ["qwen", "kimi", "vibe", "grok"]) {
     assert.equal(policyFor(id).use, "interactive", id);
     assert.equal(policyFor(id).keyChoice, true, id);
     assert.equal(policyFor(id, { signIn: "api-key" }).use, "any", id);

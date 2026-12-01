@@ -52,7 +52,7 @@ export type SpawnLike = (
 ) => import("node:child_process").ChildProcess;
 
 export interface StartOptions {
-  /** A path from settings, `{ command, args }`, or null to search PATH. */
+  /** A path from settings, `{ command, args }`, or null for the app's own copy, then PATH. */
   binary?: string | { command: string; args?: string[] } | null;
   /** The app's data folder; the database goes in `context/` inside it. */
   dataDir: string;
@@ -86,12 +86,27 @@ export declare function createClient(options: {
 
 export declare function notAvailable(reason: unknown): NotAvailable;
 
+/** Where a binary was found: the settings path, the app's own copy, a cargo build from source, or PATH. */
+export type BinaryVia = "settings" | "bundled" | "build" | "path";
+
+export type BinaryCandidate = { path: string; via: "bundled" | "build" };
+
+export declare const BUNDLED_NAME: "pagefault-server";
+
+/** The app's own copy: `<resources>/pagefault/pagefault-server[.exe]`, then cargo's release and debug builds in this checkout. */
+export declare function bundledCandidates(options?: {
+  platform?: NodeJS.Platform;
+  resourcesPath?: string | undefined;
+  repoRoot?: string | null;
+}): BinaryCandidate[];
+
 export declare function findBinary(options?: {
   path?: string | null;
   env?: Record<string, string | undefined>;
   platform?: NodeJS.Platform;
   exists?: (path: string) => boolean;
-}): { command: string; via: "settings" | "path" } | { command: null; reason: string };
+  bundled?: BinaryCandidate[];
+}): { command: string; via: BinaryVia } | { command: null; reason: string };
 
 export declare function databasePath(dataDir: string): string;
 

@@ -50,7 +50,6 @@ export function serverEnv(base, { port, token, db, parentPid }) {
     PAGEFAULT_API_KEY: token,
     PAGEFAULT_STORE: "sqlite",
     PAGEFAULT_DB: db,
-    PAGEFAULT_DASHBOARD: "0",
     ...(parentPid ? { PAGEFAULT_PARENT_PID: String(parentPid) } : {}),
   };
 }
@@ -145,8 +144,8 @@ async function stop(child, state, graceMs = 5_000) {
  * Start the context server and resolve to a context, available or not.
  *
  * `binary` is a path from settings, `{ command, args }` for a program that
- * needs arguments in front, or empty to search PATH. `dataDir` is the app's
- * data folder.
+ * needs arguments in front, or empty for the app's own copy, then PATH.
+ * `dataDir` is the app's data folder.
  */
 export async function startContext({
   binary = null,

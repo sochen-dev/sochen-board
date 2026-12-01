@@ -1219,6 +1219,8 @@ function applySettings() {
   fleet.defaults.settingSources = s.useMySettings ? null : "project,local";
   fleet.defaults.codexModel = s.codexModel || null;
   // Started at login, the app waits in the tray instead of opening its window.
+  // Linux trays keep the menu they were given: its ticks (pill, notifications) follow Settings only when rebuilt.
+  if (tray && process.platform === "linux") tray.setContextMenu(trayMenu());
   if (appliedLogin !== Boolean(s.openAtLogin)) {
     appliedLogin = Boolean(s.openAtLogin);
     // On Windows the registry value is named after the app's id; the uninstaller removes it by that name.

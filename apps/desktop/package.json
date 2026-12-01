@@ -103,8 +103,7 @@
       {
         "provider": "github",
         "owner": "sochen-dev",
-        "repo": "sochen-board",
-        "releaseType": "draft"
+        "repo": "sochen-board"
       }
     ],
     "win": {
@@ -189,7 +188,8 @@
       "packageCategory": "devel",
       "artifactName": "sochen-board_${version}_${arch}.${ext}",
       "recommends": [
-        "libnotify-bin"
+        "libnotify-bin",
+        "git"
       ]
     },
     "rpm": {

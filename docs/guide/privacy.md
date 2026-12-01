@@ -88,6 +88,10 @@ nothing; the Windows uninstaller takes them out, and
 - The Codex (API key) adapter's own Codex folder, `~/.sochen/codex-acp`,
   readable by you only, where Codex saves the API key it was signed in
   with (`auth.json`) until the adapter's next launch removes it.
+- A `Crashpad` folder in the data folder, made by Chromium itself. No
+  crash reporter is started, so nothing in it is ever sent; it may hold a
+  random `client_id` Chromium writes there, which never leaves the
+  computer.
 - Recordings of the sessions it ran under `~/.sochen/acp`; task worktrees
   under `~/.local/share/sochen/wt` or `%LOCALAPPDATA%\sochen\wt`; hidden
   checkpoint refs `refs/sochen/checkpoints/` in your repos.

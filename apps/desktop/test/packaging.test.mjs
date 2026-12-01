@@ -81,6 +81,10 @@ test("installers: per-user NSIS and a portable zip on Windows; AppImage, deb and
 
 test("updates come from the project's own GitHub Releases, and builds never publish by themselves", () => {
   assert.deepEqual(build.publish.map((p) => [p.provider, p.owner, p.repo]), [["github", "sochen-dev", "sochen-board"]]);
+  // app-update.yml copies these; the app follows published releases, never drafts.
+  assert.ok(build.publish.every((p) => p.releaseType === undefined));
+  // Tasks run in git worktrees.
+  assert.ok(build.deb.recommends.includes("git"));
   for (const name of ["dist", "dist:win", "dist:linux"]) assert.match(pkg.scripts[name], /--publish never/);
 });
 

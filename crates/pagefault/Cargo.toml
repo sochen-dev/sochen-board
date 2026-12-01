@@ -1,0 +1,21 @@
+[package]
+name = "pagefault"
+version = "0.1.0"
+edition = "2021"
+description = "Local compaction server for Sochen Board's context help: pages old agent history out to a per-repo memory graph and back in when the next step needs it."
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "pagefault-server"
+path = "src/bin/pagefault-server.rs"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "query", "tokio"] }
+clap = { version = "4", features = ["derive", "env"] }
+regex = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }

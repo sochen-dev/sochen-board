@@ -5,8 +5,9 @@
  *   - where its binary is (agent-bin's lookup, the same one a launch uses);
  *   - its version (`<cli> --version`);
  *   - whether it is signed in, only where the CLI itself reports that
- *     (`codex login status`). Claude Code has no status command to ask, so
- *     the page says so rather than guess, and never looks at its files.
+ *     (`codex login status`, `claude auth status`). A version too old to
+ *     have the command reads as not reported; the page never guesses and
+ *     never looks at the agent's files.
  *
  * For an agent that is not installed: its maker's install command and docs
  * (from the agent registry), for the person to run. Nothing is installed.
@@ -95,6 +96,27 @@ export function parseCodexLogin(code, text) {
   return { state: "unknown", detail: "codex did not say", source: "codex login status" };
 }
 
+/**
+ * `claude auth status`: JSON with `loggedIn`, and exit code 0 only when
+ * signed in (Claude Code's CLI reference). Only the yes or no and the
+ * kind of sign-in are kept; nothing else it prints is read.
+ */
+export function parseClaudeAuth(code, text) {
+  let status = null;
+  try {
+    const out = String(text ?? "");
+    status = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+  } catch {
+    status = null;
+  }
+  if (typeof status?.loggedIn !== "boolean") {
+    return { state: "unknown", detail: "This version of Claude Code does not report its sign-in; if a task asks you to log in, run claude and sign in there.", source: null };
+  }
+  if (!status.loggedIn || code !== 0) return { state: "signed-out", detail: "Not signed in", source: "claude auth status" };
+  const how = { "claude.ai": "with your Claude account", oauth_token: "with a Claude sign-in token", api_key: "with an API key" }[status.authMethod];
+  return { state: "signed-in", detail: how ? `Signed in ${how}` : "Signed in", source: "claude auth status" };
+}
+
 function run(command, args, { timeout = 6_000 } = {}) {
   return new Promise((resolve) => {
     execFile(command, args, { timeout, windowsHide: true, env: agentEnv(process.env), maxBuffer: 256 * 1024 }, (err, stdout, stderr) => {
@@ -140,6 +162,11 @@ export async function describeAgents(catalog, { env = process.env, exec = run, p
         permissionNote: perms.note,
       };
       if (!a.available) return info;
+      // An adapter that only runs on an API key from the environment is not
+      // ready until one is set; the page says which, never its value.
+      if (entry && entry.policy.plan === null && !entry.signIn.command && entry.apiKeyEnv.length && !info.keysSet.length) {
+        info.signIn = { state: "signed-out", detail: `No API key: set ${entry.apiKeyEnv.join(" or ")}`, source: null };
+      }
       const bin = binaryOf(a.id, env);
       if (!bin) return info;
       info.path = bin.args?.length ? `${bin.command} ${bin.args.join(" ")}` : bin.command;
@@ -149,7 +176,8 @@ export async function describeAgents(catalog, { env = process.env, exec = run, p
         const status = await exec(bin.command, [...(bin.args ?? []), "login", "status"]);
         info.signIn = parseCodexLogin(status.code, status.out);
       } else if (a.id === "claude") {
-        info.signIn = { state: "unknown", detail: "Claude Code has no command that reports its sign-in; if it asks, run claude and sign in there.", source: null };
+        const status = await exec(bin.command, [...(bin.args ?? []), "auth", "status"]);
+        info.signIn = parseClaudeAuth(status.code, status.out);
       }
       return info;
     }),

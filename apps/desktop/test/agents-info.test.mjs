@@ -21,6 +21,9 @@ test("Codex never offers Ask: headless, it cannot ask mid-run", () => {
   assert.match(permissionsFor("codex").note, /can't ask mid-run/);
   assert.deepEqual(permissionsFor("claude").modes.map((m) => m.id), ["ask", "edits", "read-only"]);
   assert.deepEqual(permissionsFor("an-acp-agent").modes.map((m) => m.id), ["ask"]);
+  // The Codex adapter's Ask is its read-only mode: the card says commands that only read do not ask.
+  assert.deepEqual(permissionsFor("codex-acp").modes.map((m) => m.id), ["ask"]);
+  assert.match(permissionsFor("codex-acp").modes[0].hint, /commands run in its read-only sandbox without asking/);
 });
 
 test("installed agents get their path, version and sign-in; missing ones run nothing", async () => {

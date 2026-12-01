@@ -43,6 +43,11 @@ export const PERMISSIONS = {
     modes: [{ id: "ask", label: "Ask before edits", hint: "It asks through the protocol, and you answer here." }],
     note: "Agents over ACP run with Ask only: the protocol has no common way to set a mode.",
   },
+  // Kept in its read-only mode by the ACP driver (the registry's askMode).
+  "codex-acp": {
+    modes: [{ id: "ask", label: "Ask before edits", hint: "Edits ask you; commands run in its read-only sandbox without asking, and ask before they write or reach the network." }],
+    note: "Kept in Codex's read-only mode: it asks before every edit, not before a command that only reads.",
+  },
 };
 
 export const permissionsFor = (id) => PERMISSIONS[id] ?? PERMISSIONS[FLEET_AGENTS[id]?.driver === "acp" ? "acp" : id] ?? PERMISSIONS.acp;

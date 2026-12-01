@@ -244,8 +244,10 @@ Codex ACP adapters authenticate through SDKs whose terms do not cover
 routing a personal subscription through another app, so they are listed
 for API keys only and get only Anthropic's or OpenAI's key. The Codex
 adapter keeps its own Codex folder (`~/.sochen/codex-acp`), where Codex
-saves the key it signs in with, so your own Codex CLI keeps its ChatGPT
-sign-in. An agent with
+saves the key it signs in with until its next launch, so your own Codex
+CLI keeps its ChatGPT sign-in. Both adapters are kept in the mode that
+asks before edits (in Codex's read-only mode, commands that only read run
+without asking). An agent with
 a plan and an API-key mode (Antigravity, Qwen Code, Mistral Vibe, Grok
 Build) gets its key only once it is signed in with it. An account
 credential (Devin CLI's `WINDSURF_API_KEY`, Auggie's

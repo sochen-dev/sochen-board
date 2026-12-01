@@ -99,15 +99,23 @@ agent are refused, in the presets, in overrides (`SOCHEN_CLAUDE` and
 the name, whether npx is given the package with `--package=`/`-p`, or a
 script is run from the adapter's folder. These rules are about what the
 app offers, not a sandbox: a command you name is still yours to run. A
-command in `SOCHEN_CLAUDE` or `SOCHEN_CODEX` is not given Claude Code's
-login variable.
+command in `SOCHEN_CLAUDE`, `SOCHEN_CODEX` or a `SOCHEN_ACP_` variable is
+not given the agent's login token (its API key, where it has one, still
+reaches it).
 
 An ACP agent asks before every edit or command, and you answer in Sochen
-Board. Some start a session in a mode that acts without asking: the
-Claude Code adapter in Auto, the Codex adapter in Auto review. Sochen
-Board switches those to their asking mode (Manual, Read-only) before the
-first prompt, and the task's log says so. An agent can still offer a
-choice that changes its mode when it asks; that choice is yours. If a CLI is installed somewhere unusual, set its launch command in
+Board, with one exception below. The Claude Code and Codex adapters start
+a session in a mode that acts without asking (Auto, Auto review), so
+Sochen Board keeps each in one mode, Manual and Read-only, whatever the
+adapter, your settings or the repo's chose: it switches the session
+before the first prompt, switches it back if it leaves that mode later
+(an option you pick when it asks may do that), and stops it if it cannot.
+One that does not offer that mode does not start. The task's log says
+each switch. The exception: in Read-only, the Codex adapter asks before
+every edit, but runs commands in its read-only sandbox without asking,
+and asks before a command writes or reaches the network.
+
+If a CLI is installed somewhere unusual, set its launch command in
 an environment variable before starting the app, such as
 `SOCHEN_ACP_OPENCODE="/opt/opencode/bin/opencode acp"`.
 
@@ -139,10 +147,21 @@ entries for your subscription.
 The Codex adapter asks to be signed in before its first session. With
 `OPENAI_API_KEY` or `CODEX_API_KEY` set, Sochen Board answers with the
 adapter's own API-key sign-in, once; Codex then saves that key in the
-adapter's own Codex folder, `~/.sochen/codex-acp`, and never in
-`~/.codex`, so your own Codex CLI keeps its ChatGPT sign-in and the
-adapter never uses it. Your `~/.codex` settings do not apply to the
+adapter's own Codex folder, `~/.sochen/codex-acp` (readable by you only),
+and never in `~/.codex`, so your own Codex CLI keeps its ChatGPT sign-in
+and the adapter never uses it. That saved sign-in is removed before every
+launch, so each start signs in from the key set then, and none is used
+once you remove the key. Your `~/.codex` settings do not apply to the
 adapter. Without a key, it stops and says how to sign in.
+
+The Codex adapter marks the folder it works in as trusted, so a repo's own
+`.codex` settings would apply without asking, commands they start (such
+as MCP servers) included. So it does not start in a folder that has a
+`.codex` folder, or under one in the same repo: use the plain Codex entry
+there, or remove the folder. The adapters' own variables for a starting
+mode or sign-in (`INITIAL_AGENT_MODE`, `DEFAULT_AUTH_REQUEST`,
+`CODEX_CONFIG`; `IS_SANDBOX` for Claude Code's) are removed before they
+start.
 
 The app signs an ACP agent in itself only like that: with the agent's own
 API key, set in the environment it starts with, through the sign-in its

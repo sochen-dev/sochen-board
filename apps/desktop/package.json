@@ -28,6 +28,7 @@
     "dist:win": "pnpm build && electron-builder --win --publish never",
     "dist:linux": "pnpm build && electron-builder --linux --publish never",
     "icons": "node scripts/icons.mjs",
+    "pagefault": "node scripts/pagefault.mjs",
     "bench": "node scripts/bench/index.mjs"
   },
   "dependencies": {
@@ -94,6 +95,18 @@
       "main/context-watchdog.mjs",
       "main/sochen-claude-hook.mjs"
     ],
+    "extraResources": [
+      {
+        "from": "dist/pagefault/${os}-${arch}",
+        "to": "pagefault",
+        "filter": [
+          "pagefault-server",
+          "pagefault-server.exe",
+          "THIRD-PARTY-NOTICES.txt"
+        ]
+      }
+    ],
+    "afterPack": "./scripts/after-pack.mjs",
     "publish": [
       {
         "provider": "github",

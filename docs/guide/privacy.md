@@ -54,7 +54,7 @@ yourself starts with the environment as it is, all but `GEMINI_API_KEY`.
 ## What listens on your computer
 
 Only on `127.0.0.1`, each with its own secret: the permission relay agents
-ask through, the window's own pages, the context help server if installed,
+ask through, the window's own pages, the context help server once you turn it on,
 and, only if you turn on terminal sessions, a hook listener on a random
 port.
 

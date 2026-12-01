@@ -30,7 +30,8 @@ agent. Read them before your first change.
   server as a child process (`127.0.0.1`, random port and token, SQLite
   under the app's data folder) and fails open: every call resolves to
   `{ available: false, reason }` when it cannot help, and never throws.
-  It never downloads the binary. The session core feeds it through
+  It never downloads the binary: the app ships its own (`crates/pagefault`),
+  found by `findBinary` in `src/binary.mjs`. The session core feeds it through
   `packages/engine/src/context-link.mjs` (duck-typed, so the engine does
   not depend on it); the desktop starts it lazily in
   `apps/desktop/main/context-help.mjs`, under `context-watchdog.mjs`.
@@ -54,6 +55,16 @@ agent. Read them before your first change.
   (the radar) and `team-board.mjs` (Needs you, notifications, prompts). The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
   icons` writes every icon file from it.
 
+- `crates/pagefault` (Rust, the root `Cargo.toml` workspace with a
+  committed `Cargo.lock`): `pagefault-server`, the context server the app
+  ships. Loopback only, a bearer token on every `/v1` call, one SQLite
+  file, no outbound connections. Its HTTP API is what
+  `packages/context/src/client.mjs` calls; change both together, and
+  `packages/context/test/real-server.test.mjs` runs the two against each
+  other. Releases build it per installer arch and stage it with
+  `apps/desktop/scripts/pagefault.mjs` (binary plus
+  `THIRD-PARTY-NOTICES.txt`, from `scripts/pagefault-notices.mjs`).
+
 - `apps/sync` (`@sochen/sync`): the team relay (node:http, node:sqlite),
   run by teams themselves. It stores and forwards ciphertext only;
   `src/protocol.mjs` is the request signature both sides share. See
@@ -70,10 +81,12 @@ pnpm --filter orchestrator test
 pnpm --filter context test
 pnpm --filter integrations test
 pnpm --filter sync test
+cargo test                      # crates/pagefault (cargo clippy --all-targets -- -D warnings too)
+cargo build --release           # target/release/pagefault-server, which the context tests and pnpm dev use
 pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
 pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source
-pnpm --filter desktop dist:linux     # AppImage, .deb, .rpm into apps/desktop/release (dist:win on Windows)
+pnpm --filter desktop dist:linux     # AppImage, .deb, .rpm into apps/desktop/release (dist:win on Windows); stage pagefault first (scripts/pagefault.mjs)
 node apps/desktop/scripts/demo.mjs   # the app on invented repos, with stand-in agents
 pnpm agents:check               # agents whose terms are due a re-read; presets against the ACP registry
 pnpm docs:agents                # the guide's policy table, from the agent registry

@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["crates/pagefault"]
+
+# The release binary ships inside the desktop app: keep it small.
+[profile.release]
+debug = false
+strip = true
+lto = true
+codegen-units = 1

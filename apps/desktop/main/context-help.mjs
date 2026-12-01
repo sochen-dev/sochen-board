@@ -1,10 +1,12 @@
 /**
  * Context help in the main process: the local context server, started the
- * first time a task asks for a context session, never before.
+ * first time a task asks for a context session, never before, and only once
+ * the person has turned context help on in settings.
  *
- * The binary is the path in settings or one on PATH, found by
- * @sochen/context; nothing is ever downloaded. Its data is SQLite in the
- * app's data folder. It runs under context-watchdog.mjs, so it stops when
+ * The binary is pagefault-server, shipped inside the app (built from
+ * crates/pagefault), unless settings name another; @sochen/context finds
+ * it, and nothing is ever downloaded. Its data is SQLite in the app's data
+ * folder. It runs under context-watchdog.mjs, so it stops when
  * the app quits and also when the app is killed.
  *
  * If it exits while running it is started again once, after a short wait;
@@ -25,6 +27,7 @@ export const WATCHDOG = fileURLToPath(new URL("./context-watchdog.mjs", import.m
   .replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
 
 const CALLS = ["startSession", "addEvents", "compact", "recall", "check", "endSession"];
+const OFF_REASON = "context help is off (Settings → Context help)";
 const FOUND_TTL_MS = 10_000;
 
 /**
@@ -70,10 +73,12 @@ export async function probeVersion(command, { env = process.env, timeoutMs = 3_0
  * @param {object} options
  * @param {string} options.dataDir the app's data folder
  * @param {() => string | null} [options.binaryPath] the path from settings, read at each start
+ * @param {() => boolean} [options.enabled] whether the person turned context help on, read at each ask
  */
 export function createContextHelp({
   dataDir,
   binaryPath = () => null,
+  enabled = () => true,
   start = startContext,
   spawn = watchdogSpawn(),
   probe = probeVersion,
@@ -197,14 +202,15 @@ export function createContextHelp({
 
   /** The running context, starting it if this is the first ask. */
   function ensure() {
-    if (closed) return Promise.resolve(null);
+    if (closed || !enabled()) return Promise.resolve(null);
     if (ctx?.available) return Promise.resolve(ctx);
     if (starting) return starting;
     if (state === "idle" || state === "missing") return launch();
     return Promise.resolve(null);
   }
 
-  const why = () => reason ?? (state === "idle" ? "context help has not started" : "context help is not running");
+  const why = () =>
+    !enabled() ? OFF_REASON : (reason ?? (state === "idle" ? "context help has not started" : "context help is not running"));
 
   const client = Object.fromEntries(
     CALLS.map((name) => [
@@ -216,6 +222,25 @@ export function createContextHelp({
       },
     ]),
   );
+
+  /** Stop what runs and forget what was found; the next task starts afresh. */
+  async function reset() {
+    generation += 1;
+    clearTimeout(restartTimer);
+    restartTimer = null;
+    const old = ctx;
+    ctx = null;
+    starting = null;
+    state = "idle";
+    reason = null;
+    crashes = 0;
+    command = null;
+    via = null;
+    version = null;
+    found = null;
+    changed();
+    await old?.close();
+  }
 
   async function stop(old, waitFor, graceMs) {
     if (waitFor) await Promise.race([Promise.resolve(waitFor).catch(() => {}), new Promise((r) => setTimeout(r, graceMs))]);
@@ -230,6 +255,18 @@ export function createContextHelp({
     status() {
       let shown = state;
       let shownReason = reason;
+      if (!enabled() && (state === "idle" || state === "missing")) {
+        // Off: say which binary it would run, so the person knows it is there.
+        if (!found || Date.now() - found.at > FOUND_TTL_MS) found = { at: Date.now(), result: look() };
+        return {
+          state: "disabled",
+          reason: found.result.command ? OFF_REASON : found.result.reason,
+          command: found.result.command ?? null,
+          via: found.result.via ?? null,
+          version: null,
+          path: binaryPath() || null,
+        };
+      }
       if (state === "idle") {
         if (!found || Date.now() - found.at > FOUND_TTL_MS) found = { at: Date.now(), result: look() };
         if (!found.result.command) {
@@ -247,24 +284,11 @@ export function createContextHelp({
       };
     },
 
-    /** The path in settings changed: stop what runs; the next task starts the new one. */
-    async setPath() {
-      generation += 1;
-      clearTimeout(restartTimer);
-      restartTimer = null;
-      const old = ctx;
-      ctx = null;
-      starting = null;
-      state = "idle";
-      reason = null;
-      crashes = 0;
-      command = null;
-      via = null;
-      version = null;
-      found = null;
-      changed();
-      await old?.close();
-    },
+    /** Context help was turned on or off, or the path in settings changed: stop what runs; the next task starts what is chosen now. */
+    reset,
+
+    /** The path in settings changed (the same as `reset`). */
+    setPath: reset,
 
     /**
      * Stop the server. `waitFor` (sessions ending, say) gets up to

@@ -268,6 +268,7 @@ export interface Settings {
   defaultPermission: Record<string, Permission>;
   zoom: "1h" | "today" | "since";
   collapsedAgents: string[];
+  contextHelp: boolean;
   contextServerPath: string | null;
   teamSharedRepos: string[];
   teamPlainVault: boolean;
@@ -293,10 +294,10 @@ export interface UpdateStatus {
 
 /** The local context server, as the main process sees it. */
 export interface ContextStatus {
-  state: "idle" | "missing" | "starting" | "running" | "restarting" | "failed" | "off";
+  state: "disabled" | "idle" | "missing" | "starting" | "running" | "restarting" | "failed" | "off";
   reason: string | null;
   command: string | null;
-  via: "settings" | "path" | null;
+  via: "settings" | "bundled" | "build" | "path" | null;
   version: string | null;
   path: string | null;
 }

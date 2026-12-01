@@ -48,3 +48,38 @@ jobs:
         run: pnpm --filter desktop typecheck
       - name: Renderer build
         run: pnpm --filter desktop build
+
+  # pagefault-server (crates/pagefault), the context server the app ships: its
+  # own checks and tests, then the context package's tests against its release
+  # build (they are skipped where no build exists).
+  pagefault:
+    name: pagefault (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      # rustup is on the runner; this pins the toolchain it runs.
+      RUSTUP_TOOLCHAIN: "1.97.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Rust tests
+        run: cargo test --locked
+      - name: Release build
+        run: cargo build --locked --release
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Context tests against the real server
+        run: pnpm --filter context test

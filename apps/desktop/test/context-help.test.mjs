@@ -178,6 +178,38 @@ test("a changed path stops the running server; the next task starts again", asyn
   assert.equal(spawned.length, 2);
 });
 
+test("turned off, nothing starts and every call says so; turning it off stops a running server", async () => {
+  let on = false;
+  const { help, report, spawned } = await helpWith({ enabled: () => on });
+  const off = help.status();
+  assert.equal(off.state, "disabled");
+  assert.equal(off.command, FAKE, "the settings page still shows which binary it would run");
+  const r = await help.client.startSession({ repo: "r" });
+  assert.equal(r.available, false);
+  assert.match(r.reason, /context help is off/);
+  assert.equal(spawned.length, 0);
+
+  on = true;
+  await help.reset();
+  assert.equal(help.status().state, "idle");
+  assert.ok((await help.client.startSession({ repo: "r" })).available);
+  const pid = await serverPid(report);
+
+  on = false;
+  await help.reset();
+  await until(() => !alive(pid));
+  assert.equal(help.status().state, "disabled");
+  assert.match((await help.client.compact("s1")).reason, /context help is off/);
+  assert.equal(spawned.length, 1);
+});
+
+test("turned off and nothing found, the reason is the lookup's", async () => {
+  const { help } = await helpWith({ enabled: () => false, path: join(tmpdir(), "no-such-context-server") });
+  assert.equal(help.status().state, "disabled");
+  assert.equal(help.status().command, null);
+  assert.match(help.status().reason, /no context server at/);
+});
+
 test("the version comes from --version when the binary prints one", async () => {
   assert.match(await probeVersion(process.execPath), /^\d+\.\d+\.\d+/);
   assert.equal(await probeVersion(join(tmpdir(), "no-such-binary")), null);

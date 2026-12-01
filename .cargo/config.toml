@@ -1,0 +1,4 @@
+# pagefault-server ships inside the Windows app: link the C runtime in, so it
+# starts on a machine without the Visual C++ Redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

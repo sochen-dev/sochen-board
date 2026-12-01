@@ -1,2 +1,8 @@
 Sochen Board
 Copyright 2026 N Divij
+
+pagefault-server, the local server behind context help, is built from
+crates/pagefault in this repository and is licensed the same way
+(Apache-2.0). The packaged app carries it in resources/pagefault/, next to
+THIRD-PARTY-NOTICES.txt, which lists the Rust crates it is built from and
+their licences.

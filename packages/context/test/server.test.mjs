@@ -75,7 +75,6 @@ test("starts on 127.0.0.1 with a fresh port and token, sqlite under the data fol
   assert.match(seen.env.PAGEFAULT_API_KEY, /^[0-9a-f]{64}$/);
   assert.equal(seen.env.PAGEFAULT_STORE, "sqlite");
   assert.equal(seen.env.PAGEFAULT_DB, databasePath(dataDir));
-  assert.equal(seen.env.PAGEFAULT_DASHBOARD, "0");
   assert.equal(seen.env.SOME_API_KEY, undefined);
   // The token is never on the command line, where other processes can read it.
   assert.ok(!seen.argv.some((a) => a.includes(seen.env.PAGEFAULT_API_KEY)));
@@ -149,7 +148,7 @@ test("no data folder is not available", async () => {
 
 test("the server environment keeps only what it needs, in any case", () => {
   const env = serverEnv(
-    { Path: "/bin", SystemRoot: "C:\\Windows", VENDOR_API_KEY: "x", REMOTE_URL: "http://far.example", PAGEFAULT_DASHBOARD: "1" },
+    { Path: "/bin", SystemRoot: "C:\\Windows", VENDOR_API_KEY: "x", REMOTE_URL: "http://far.example", PAGEFAULT_STORE: "memory" },
     { port: 4321, token: "tok", db: "/data/context/context.db" },
   );
   assert.deepEqual(env, {
@@ -160,7 +159,6 @@ test("the server environment keeps only what it needs, in any case", () => {
     PAGEFAULT_API_KEY: "tok",
     PAGEFAULT_STORE: "sqlite",
     PAGEFAULT_DB: "/data/context/context.db",
-    PAGEFAULT_DASHBOARD: "0",
   });
 });
 

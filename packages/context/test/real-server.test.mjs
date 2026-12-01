@@ -41,11 +41,24 @@ const fixed = [
   { tool: "bash", args: { command: "pytest tests/test_auth.py" }, output: "1 passed" },
 ];
 
+/**
+ * A data folder for one test. Servers passed to `own` are closed first, then
+ * the folder goes, in one hook, even when an assertion failed: Windows will
+ * not delete a database a running server still holds, and a server left
+ * running keeps the test process alive.
+ */
+const owned = new WeakMap();
 async function tempDir(t) {
   const dir = await mkdtemp(join(tmpdir(), "sochen-context-real-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const servers = [];
+  owned.set(t, servers);
+  t.after(async () => {
+    for (const ctx of servers) await ctx.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
   return dir;
 }
+const own = (t, ctx) => (owned.get(t).push(ctx), ctx);
 
 test("the real server reports its version", { skip }, () => {
   const out = execFileSync(built, ["--version"], { encoding: "utf8" });
@@ -54,8 +67,7 @@ test("the real server reports its version", { skip }, () => {
 
 test("a compaction round trip against the real server", { skip }, async (t) => {
   const dataDir = await tempDir(t);
-  const ctx = await startContext({ dataDir, binary: built });
-  t.after(() => ctx.close());
+  const ctx = own(t, await startContext({ dataDir, binary: built }));
   assert.equal(ctx.available, true, ctx.reason);
 
   const s = await ctx.startSession({ repo: "acme/widgets", harness: "test", root: ROOT });
@@ -104,13 +116,12 @@ test("what the real server learned survives a restart", { skip }, async (t) => {
     assert.equal((await ctx.endSession(s.sessionId, { resolved: true })).available, true);
   };
 
-  const first = await startContext({ dataDir, binary: built });
+  const first = own(t, await startContext({ dataDir, binary: built }));
   assert.equal(first.available, true, first.reason);
   await session(first);
   await first.close();
 
-  const second = await startContext({ dataDir, binary: built });
-  t.after(() => second.close());
+  const second = own(t, await startContext({ dataDir, binary: built }));
   assert.equal(second.available, true, second.reason);
   await session(second);
   // Both sessions saw the same command fail: the second server only knows

@@ -68,7 +68,7 @@ Sochen Board is one window for all of it:
 | **Factories** | Optional. Turn labelled issues, new errors or a schedule into merged fixes. Limits, quiet hours, a person approves every merge, and it pauses itself when too many merges are reverted. |
 | **Integrations** | Optional. GitHub, Linear, Sentry, PostHog, HubSpot and Slack: start a task from an issue or an error, post when a run ends. |
 | **Teams** | Optional. See teammates' tasks, get warned when two tasks touch the same files, ask for a review. End-to-end encrypted through a small relay you run yourself. |
-| **Context help** | Optional. With [pagefault](docs/guide/context-help.md) installed, long sessions keep the file views, output and errors they still need when their history is compacted. |
+| **Context help** | Off until you turn it on. Long sessions keep the file views, output and errors they still need when their history is compacted, through [pagefault](docs/guide/context-help.md), a local server that ships with the app. |
 
 ## Screenshots
 
@@ -161,6 +161,9 @@ yourself, and the dev server **Run** starts, add a `.sochen.json`:
 ## Build from source
 
 You need Node.js 22.13 or later and Git. pnpm comes through Corepack.
+Context help's server is Rust: build it with `cargo build --release`
+([rustup](https://rustup.rs)) and `pnpm dev` picks it up; without it the
+app runs with context help unavailable.
 
 ```bash
 git clone https://github.com/sochen-dev/sochen-board.git
@@ -172,6 +175,8 @@ pnpm dev
 
 ```bash
 pnpm test                              # every package's tests (no network, no keys, no real agents)
+cargo test                             # pagefault-server's tests
+node apps/desktop/scripts/pagefault.mjs   # stage that build for the installers (docs/guide/context-help.md)
 pnpm --filter desktop dist:linux       # AppImage, .deb, .rpm into apps/desktop/release (dist:win on Windows)
 node apps/desktop/scripts/demo.mjs     # try the app on invented repos with stand-in agents
 ```
@@ -210,7 +215,8 @@ packages/engine   agent drivers, the test gate, worktrees, ports, the agent regi
 packages/store    the local store: an append-only event log on Node's SQLite
 packages/orchestrator   durable workflow runs and factories
 packages/integrations   GitHub, Linear, Sentry, PostHog, HubSpot, Slack
-packages/context  optional context help through a local pagefault server
+packages/context  context help: runs the local pagefault server, fails open
+crates/pagefault  pagefault-server, the local compaction server (Rust)
 ```
 
 [AGENTS.md](AGENTS.md) has the conventions and the rules that keep it

@@ -33,6 +33,10 @@ export const OFFICIAL_ALLOWLIST = {
     reason: "The registry adds --experimental-skills, an experimental feature; Qwen Code's own docs launch `qwen --acp`.",
     source: "https://qwenlm.github.io/qwen-code-docs/en/users/integration-zed/",
   },
+  grok: {
+    reason: "The registry runs `grok agent stdio`; Grok Build's docs add `--no-auto-update` when ACP runs in scripts, CI or other automated environments, which a queued or workflow task is.",
+    source: "https://docs.grok.com/build/cli/headless-scripting",
+  },
   hermes: {
     reason: "Not in the ACP registry; Hermes Agent's docs start its ACP mode with `hermes acp`.",
     source: "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp",

@@ -12,6 +12,8 @@
  *       "slow"  the turn takes a while (for cancel tests)
  *       "port"  the reply says which PORT and SOCHEN_PORTS it was given
  *       "held"  the reply says whether GEMINI_API_KEY reached it (never its value)
+ *       "env NAME"  the reply gives NAME's value, for a variable that is not
+ *               a key
  *       "keys"  the reply names the known vendor key variables that reached
  *               it, never their values
  *   session/cancel  → the in-flight prompt ends with "cancelled"
@@ -57,7 +59,7 @@ async function runTurn(req) {
 
   update(sessionId, {
     sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text: text.includes("mode") ? `mode: ${modes?.currentModeId ?? "none"} ` : text.includes("port") ? `PORT=${process.env.PORT} SOCHEN_PORTS=${process.env.SOCHEN_PORTS} ` : text.includes("held") ? `held key ${process.env.GEMINI_API_KEY ? "present" : "absent"} ` : text.includes("keys") ? `keys: ${keyNames().join(",") || "none"} ` : "working on it" },
+    content: { type: "text", text: /^env [A-Z_]+$/.test(text) && !knownKeyEnv().includes(text.slice(4)) ? `${text.slice(4)}=${process.env[text.slice(4)] ?? ""} ` : text.includes("mode") ? `mode: ${modes?.currentModeId ?? "none"} ` : text.includes("port") ? `PORT=${process.env.PORT} SOCHEN_PORTS=${process.env.SOCHEN_PORTS} ` : text.includes("held") ? `held key ${process.env.GEMINI_API_KEY ? "present" : "absent"} ` : text.includes("keys") ? `keys: ${keyNames().join(",") || "none"} ` : "working on it" },
   });
   await sleep(text.includes("slow") ? 1500 : 30);
   if (inflight?.cancelled) return;

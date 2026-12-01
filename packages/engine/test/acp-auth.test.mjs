@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askModeFor, authMethodFor, createAcpDriver, ownHomeEnv, signInHint } from "../src/drivers/acp.mjs";
-import { agentEntry } from "../src/agents/registry.mjs";
+import { agentEntry, launchFor } from "../src/agents/registry.mjs";
 
 const FAKE = join(import.meta.dirname, "fake-acp-agent.mjs");
 const VALUE = "set-in-test";
@@ -244,4 +244,28 @@ test("the mode rule, case by case", () => {
   assert.equal(askModeFor(claude, null), null);
   assert.equal(askModeFor(agentEntry("opencode"), offer("auto")), null);
   assert.equal(askModeFor(null, offer("auto")), null);
+});
+
+test("Auggie's launch env keeps it from updating itself mid-session", async () => {
+  const home = mkdtempSync(join(tmpdir(), "sochen-acp-home-"));
+  const frames = [];
+  const { env } = launchFor(agentEntry("auggie"));
+  const driver = createAcpDriver({
+    spec: { command: process.execPath, args: [FAKE], env },
+    cwd: process.cwd(),
+    id: "auggie",
+    home,
+    log: () => {},
+    onFrame: (dir, msg) => frames.push({ dir, msg }),
+    onPermission: () => {},
+  });
+  try {
+    await driver.start({ onExit: () => {} });
+    await driver.prompt("env AUGMENT_DISABLE_AUTO_UPDATE");
+    const text = frames.filter((f) => f.msg.params?.update?.sessionUpdate === "agent_message_chunk").map((f) => f.msg.params.update.content.text).join("");
+    assert.match(text, /^AUGMENT_DISABLE_AUTO_UPDATE=1 /);
+  } finally {
+    driver.close();
+    rmSync(home, { recursive: true, force: true });
+  }
 });

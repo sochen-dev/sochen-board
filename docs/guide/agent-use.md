@@ -43,8 +43,8 @@ An agent is one of two kinds:
 | Hermes Agent | n/a: use your own API keys | May run on its own | Your own API keys | [2026-11-29](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp) |
 | OpenClaw | n/a: use your own API keys | May run on its own | Your own API keys | [2026-11-29](https://docs.openclaw.ai/cli/acp) |
 | Antigravity | Only when you drive it | May run on its own (read from its settings); an enterprise account too | Your Google plan, or Gemini API key, pay per use | [2026-11-29](https://antigravity.google/terms) |
-| Devin CLI | May run on its own | n/a: its sign-in is the plan | Your Devin plan | [2026-12-01](https://cognition.com/legal/acceptable-use-policy) |
-| Grok Build | Only when you drive it | May run on its own (you say so) | Your Grok plan, or an API key, pay per use | [2026-12-01](https://docs.grok.com/build/overview) |
+| Devin CLI | May run on its own | n/a: its sign-in is the plan | Your Devin account | [2026-12-01](https://cognition.com/legal/acceptable-use-policy) |
+| Grok Build | Only when you drive it | May run on its own (you say so) | Your xAI account, or an API key, pay per use | [2026-12-01](https://docs.grok.com/build/overview) |
 | Auggie | May run on its own | n/a: its sign-in is the plan | Your Augment plan | [2026-12-01](https://docs.augmentcode.com/cli/automation) |
 | Qoder CLI | May run on its own | n/a: its sign-in is the plan | Your Qoder plan | [2026-12-01](https://docs.qoder.com/cli/run-in-scripts) |
 | A command you named yourself | May run on its own; its terms are your responsibility | | Whatever it signs in with | |
@@ -102,34 +102,37 @@ and [Mistral Vibe in other editors](https://docs.mistral.ai/vibe/code/use-vibe-i
 
 ## Grok Build
 
-Grok Build signs in with your Grok plan through the browser, or with an
-`XAI_API_KEY` from the xAI console, billed per use. Its docs pair "CI and
-scripts" with the API key ([Grok Build](https://docs.grok.com/build/overview)),
-and xAI's usage policy bars unauthorized automated use, so on a plan login
-it runs only when you drive it. If you sign in with an API key, tick
+Grok Build signs in with your xAI account through the browser, or with an
+`XAI_API_KEY` from the xAI console, billed per use. xAI's terms pages could
+not be checked, and its docs pair "CI and scripts" with the API key
+([Grok Build](https://docs.grok.com/build/overview)), so signed in through
+the browser it runs only when you drive it. If you sign in with an API key, tick
 **I sign in to this agent with an API key (pay per use)** on its card and
 it may run on its own; only then does `XAI_API_KEY` reach it. The app
 cannot tell by itself: a stored browser sign-in wins over the key. Its ACP
-server is `grok agent stdio`
-([headless and ACP](https://docs.grok.com/build/cli/headless-scripting)).
+server is `grok agent stdio`, started with `--no-auto-update` as its
+[headless and ACP](https://docs.grok.com/build/cli/headless-scripting)
+docs advise for automated use.
 
 ## Copilot, Cursor, Kiro, Devin CLI, Auggie and Qoder
 
 Each documents running its CLI in scripts and CI on your own plan:
 [Cursor headless](https://cursor.com/docs/cli/headless),
 [Kiro headless](https://kiro.dev/docs/cli/headless),
-[Devin CLI commands](https://docs.devin.ai/cli/reference/commands) (`-p`
-"in scripts and CI"),
+[Devin CLI commands](https://docs.devin.ai/cli/reference/commands) (`-p`,
+its non-interactive mode, with `--respect-workspace-trust false` "to skip
+the check in scripts and CI"),
 [Auggie automation](https://docs.augmentcode.com/cli/automation) and
 [Qoder in scripts](https://docs.qoder.com/cli/run-in-scripts). Their ACP
 servers are `copilot --acp`, `agent acp` ([Cursor and ACP](https://cursor.com/docs/cli/acp)),
 `kiro-cli acp`, `devin acp`, `auggie --acp` and `qoder --acp`.
 
-Each is billed to your plan with that maker, including its token variable
-(`WINDSURF_API_KEY` for Devin CLI, `AUGMENT_SESSION_AUTH` for Auggie,
-`QODER_PERSONAL_ACCESS_TOKEN` for Qoder): those sign in to your own
-account, they are not pay-per-use keys, and each reaches only its own
-agent. Their terms add a condition each, shown on the card:
+Each runs on your own account with that maker, including through its
+token variable: `AUGMENT_SESSION_AUTH` is Auggie's session, and
+`QODER_PERSONAL_ACCESS_TOKEN` signs Qoder in to your account. Devin CLI's
+docs only say its ACP server "reads credentials from `WINDSURF_API_KEY`
+if set"; the app treats it as your Devin account's credential, which
+spends that account's usage. Each reaches only its own agent. Their terms add a condition each, shown on the card:
 
 - **Devin CLI:** keep to your plan's usage limits
   ([acceptable use policy](https://cognition.com/legal/acceptable-use-policy)).

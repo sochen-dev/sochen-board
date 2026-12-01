@@ -423,8 +423,9 @@ export const REGISTRY = [
     acpRegistry: "devin",
     install: { linux: "curl -fsSL https://cli.devin.ai/install.sh | bash", windows: "irm https://static.devin.ai/cli/setup.ps1 | iex", docs: "https://docs.devin.ai/cli" },
     signIn: { command: "devin auth login", description: "Run devin auth login; devin auth status says whether you are signed in.", docs: "https://docs.devin.ai/cli/reference/commands" },
-    policy: { plan: ANY, apiKey: null, billing: "Your Devin plan", why: OWN_LOGIN, note: "Its terms ask you to keep to your plan's usage limits." },
-    // The token devin auth login stores, billed to the account: a login, not pay per use.
+    policy: { plan: ANY, apiKey: null, billing: "Your Devin account", why: OWN_LOGIN, note: "Its terms ask you to keep to your plan's usage limits." },
+    // Its ACP server "reads credentials from WINDSURF_API_KEY if set": your Devin account's own
+    // credential, spending that account's usage, so it is kept as a login.
     apiKeyEnv: [],
     loginEnv: ["WINDSURF_API_KEY"],
     detect: null,
@@ -439,14 +440,15 @@ export const REGISTRY = [
     vendor: "xAI",
     kind: "acp",
     driver: "acp",
-    launch: { command: "grok", args: ["agent", "stdio"] },
+    // --no-auto-update: its docs' advice for ACP in automated use; a flag of grok itself.
+    launch: { command: "grok", args: ["--no-auto-update", "agent", "stdio"] },
     acpRegistry: "grok-build",
     install: { linux: "curl -fsSL https://x.ai/cli/install.sh | bash", windows: "irm https://x.ai/cli/install.ps1 | iex", docs: "https://docs.grok.com/build/overview" },
     signIn: { command: "grok", description: "Run grok once to sign in through your browser (grok login --device-auth on a computer without a browser), or set XAI_API_KEY for an API key.", docs: "https://docs.grok.com/build/overview" },
     policy: {
       plan: INTERACTIVE,
       apiKey: ANY,
-      billing: "Your Grok plan",
+      billing: "Your xAI account",
       why: "Its docs pair scripts and CI with an API key, so on a plan login it runs only when you drive it. Signed in with an API key, it may run on its own.",
       keyBilling: PAY_PER_USE,
       keyWhy: KEY_WHY,
@@ -469,7 +471,8 @@ export const REGISTRY = [
     vendor: "Augment Code",
     kind: "acp",
     driver: "acp",
-    launch: { command: "auggie", args: ["--acp"] },
+    // No update in the middle of a session, as the official registry launches it.
+    launch: { command: "auggie", args: ["--acp"], env: { AUGMENT_DISABLE_AUTO_UPDATE: "1" } },
     acpRegistry: "auggie",
     install: { linux: "npm install -g @augmentcode/auggie", windows: "npm install -g @augmentcode/auggie", docs: "https://docs.augmentcode.com/cli/overview" },
     signIn: { command: "auggie auth login", description: "Run auggie auth login; auggie auth status says whether you are signed in.", docs: "https://docs.augmentcode.com/cli/reference" },

@@ -84,7 +84,8 @@ the app's environment are not passed to them.
 Devin CLI, Auggie and Qoder CLI can also sign in from a token variable for
 headless use: `WINDSURF_API_KEY`, `AUGMENT_SESSION_AUTH` (printed by
 `auggie token print`) and `QODER_PERSONAL_ACCESS_TOKEN`. Each is your own
-account's sign-in, billed to your plan, so it reaches only its own agent.
+account's credential and spends that account's usage, so it reaches only
+its own agent.
 Grok Build gets `XAI_API_KEY` only once you tick **I sign in to this agent
 with an API key (pay per use)** on its card. `devin auth status` and
 `auggie auth status` tell you whether you are signed in.

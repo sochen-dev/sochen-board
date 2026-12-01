@@ -247,10 +247,11 @@ adapter keeps its own Codex folder (`~/.sochen/codex-acp`), where Codex
 saves the key it signs in with, so your own Codex CLI keeps its ChatGPT
 sign-in. An agent with
 a plan and an API-key mode (Antigravity, Qwen Code, Mistral Vibe, Grok
-Build) gets its key only once it is signed in with it. An account token
-(Devin CLI's `WINDSURF_API_KEY`, Auggie's `AUGMENT_SESSION_AUTH`, Qoder's
-`QODER_PERSONAL_ACCESS_TOKEN`) is a sign-in billed to your plan, and
-reaches only its own agent.
+Build) gets its key only once it is signed in with it. An account
+credential (Devin CLI's `WINDSURF_API_KEY`, Auggie's
+`AUGMENT_SESSION_AUTH`, Qoder's `QODER_PERSONAL_ACCESS_TOKEN`) signs in
+to your own account and spends its usage, so it reaches only its own
+agent.
 
 By default Claude Code starts with your own settings and `CLAUDE.md`. Turn
 off **Use my Claude Code settings** to start it with only the repo's.

@@ -1,0 +1,48 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please don't open a public issue for a security problem. Report it
+privately through **Report a vulnerability** on this repository's
+[Security tab](https://github.com/sochen-dev/sochen-board/security).
+
+Include what you found, how to reproduce it, and what an attacker could
+do with it. We'll reply as soon as we can, keep you posted while we fix
+it, and credit you in the release notes unless you'd rather we didn't.
+
+## Supported versions
+
+Sochen Board is in early releases. Security fixes go into the newest
+release; please update before reporting.
+
+## What Sochen Board protects, in short
+
+- **Your agent logins.** Agents run as your own, unmodified CLIs. Sochen
+  Board never reads, stores or forwards their tokens, and each agent gets
+  only its own key variables; every other vendor's key is removed before
+  it starts.
+- **What agents may do.** Edits and commands an agent asks for wait for
+  your answer in Needs you. The API-key adapters are held in the mode
+  that asks, and a repo's own settings can't switch that off.
+- **Risky steps.** A merge needs a passkey or security key, checked in
+  the app's main process, never a one-click button in a notification.
+- **Local only.** Everything the app listens on binds to `127.0.0.1`
+  with a per-run secret. The windows load only the app's own pages
+  and a task's own local dev server, for its preview.
+- **Secrets at rest.** Integration tokens and team keys are encrypted
+  with your system keyring (on Linux, where
+  one is running; see [Teams](docs/guide/teams.md)).
+- **Teams.** Updates are end-to-end encrypted on your computer; the relay
+  stores and forwards ciphertext only. See [the threat model](docs/teams.md).
+- **No telemetry.** The app makes no connections of its own except the
+  ones you turn on. See [Privacy](docs/guide/privacy.md).
+
+## Known limits
+
+- Builds are not yet code-signed, so Windows SmartScreen warns on
+  install. Check downloads against `SHA256SUMS` on the release page ([Install](docs/guide/install.md)).
+- On Windows, the Claude Code hook can be read (but never answered) by
+  another program that takes over its port after the app crashed; see
+  [Privacy](docs/guide/privacy.md).
+- A command you set in place of an agent runs as you, with your
+  environment: Sochen Board doesn't sandbox it.

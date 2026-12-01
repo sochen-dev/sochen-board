@@ -931,8 +931,10 @@ async function merge(id, proof) {
   const s = ownTask(id);
   const { purpose, expected } = riskyPurpose({ action: "merge", id });
   passkeys.confirm(proof, purpose, { expected });
+  const changes = s.snapshot().changes;
   const sha = await s.merge();
-  journal.add({ type: "merged", id, sha, confirmedBy: proof.kind === "typed" ? "typed" : "passkey" });
+  // The one record of this merge: the session's own "merged" event is not journaled again.
+  journal.add({ type: "merged", id, sha, name: s.name, ...(changes ?? {}), confirmedBy: proof.kind === "typed" ? "typed" : "passkey" });
   fleet.close(id);
   return { sha };
 }
@@ -1847,7 +1849,8 @@ if (!app.requestSingleInstanceLock()) {
       if (event.type === "turn") {
         const s = fleet.get(event.id)?.snapshot();
         journal.add({ ...event, reply: s?.lastReply ?? undefined, counts: s?.verified?.counts ?? undefined });
-      } else journal.add(event);
+      } else if (event.type !== "merged") journal.add(event);
+      // A merge is journaled once, by merge(), with how it was confirmed.
     });
     for (const source of [fleet, external]) {
       source.on("change", (s) => {

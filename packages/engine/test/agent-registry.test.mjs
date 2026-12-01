@@ -141,11 +141,14 @@ test("the API-key adapters are pinned at the registry's versions, and start in m
     assert.deepEqual([m.ok, m.how, m.note], [true, "npx", null], id);
     assert.match(agentEntry(id).launch.args[1], new RegExp(`@${version.replace(/\./g, "\\.")}$`), id);
   }
-  // Both start sessions in a mode that acts without asking; the driver switches them.
-  assert.deepEqual(agentEntry("claude-acp").askMode, { mode: "default", skips: ["auto", "acceptEdits", "bypassPermissions", "dontAsk"] });
-  assert.equal(agentEntry("codex-acp").askMode.mode, "read-only");
-  assert.ok(agentEntry("codex-acp").askMode.skips.includes("agent"));
-  for (const e of REGISTRY) if (e.askMode) assert.ok(!e.askMode.skips.includes(e.askMode.mode), e.id);
+  // Both start sessions in a mode that acts without asking; the driver keeps them in the one that asks.
+  assert.deepEqual(agentEntry("claude-acp").askMode, { mode: "default" });
+  assert.deepEqual(agentEntry("codex-acp").askMode, { mode: "read-only" });
+  assert.deepEqual(agentEntry("codex-acp").stripEnv, ["INITIAL_AGENT_MODE", "DEFAULT_AUTH_REQUEST", "CODEX_CONFIG"]);
+  assert.deepEqual(agentEntry("claude-acp").stripEnv, ["IS_SANDBOX"]);
+  assert.equal(agentEntry("codex-acp").refuseDir, ".codex");
+  assert.deepEqual(agentEntry("codex-acp").ownHome.fresh, ["auth.json"]);
+  for (const e of REGISTRY) for (const k of e.stripEnv ?? []) assert.ok(![...e.apiKeyEnv, ...e.loginEnv].includes(k), `${e.id} strips its own key ${k}`);
   for (const e of REGISTRY.filter((x) => x.launch.command === "npx")) {
     assert.match(e.launch.args[1], /@\d+\.\d+\.\d+$/, `${e.id} pins an exact version`);
   }
@@ -273,7 +276,8 @@ test("launched presets see only their own keys", async () => {
   try {
     const fleet = new Fleet({ record: false, policy: (id) => policyFor(id, { signIn: keyed[id] ?? "plan" }) });
     fleets.push(fleet);
-    const expect = { opencode: null, vibe: "MISTRAL_API_KEY", copilot: "COPILOT_GITHUB_TOKEN", kiro: "KIRO_API_KEY" };
+    // Each runs the fake through SOCHEN_ACP_*: a command in place of the agent's own gets no login token.
+    const expect = { opencode: null, vibe: "MISTRAL_API_KEY", copilot: "none", kiro: "none" };
     for (const [id, said] of Object.entries(expect)) {
       const s = fleet.get(fleet.launch({ agent: id, cwd: process.cwd(), by: "person" }).id);
       await until(() => s.status === "idle");

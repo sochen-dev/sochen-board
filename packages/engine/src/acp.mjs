@@ -49,7 +49,8 @@ export function resolveAgent(agent) {
     const override = AGENTS[agent].fixed ? null : process.env[`SOCHEN_ACP_${agent.toUpperCase()}`];
     if (override) {
       const parts = override.trim().split(/\s+/);
-      return { label: AGENTS[agent].label, command: parts[0], args: parts.slice(1) };
+      // Not the agent's own launch: it gets no login token of the agent's (agent-bin's launchEnv).
+      return { label: AGENTS[agent].label, command: parts[0], args: parts.slice(1), overridden: true };
     }
     return AGENTS[agent];
   }

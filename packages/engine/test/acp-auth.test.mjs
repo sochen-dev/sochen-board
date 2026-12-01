@@ -7,10 +7,10 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askModeFor, authMethodFor, createAcpDriver, ownHomeEnv, signInHint } from "../src/drivers/acp.mjs";
+import { askModeFor, authMethodFor, createAcpDriver, modeIn, ownHomeEnv, projectSettingsIn, signInHint, tightenOwnHome, withoutStripped } from "../src/drivers/acp.mjs";
 import { agentEntry, launchFor } from "../src/agents/registry.mjs";
 
 const FAKE = join(import.meta.dirname, "fake-acp-agent.mjs");
@@ -20,14 +20,20 @@ const CODEX_METHODS = JSON.stringify([
   { id: "chat-gpt", name: "ChatGPT" },
 ]);
 
+/** Modes as an agent reports them, with `current` on. */
+const modesOf = (current, ids) => JSON.stringify({ currentModeId: current, availableModes: ids.map((id) => ({ id, name: id })) });
+
 /** Start the fake agent as registry agent `id`; resolves to what it said and sent. */
-async function run({ id, passEnv = [], env = {} }) {
-  const home = mkdtempSync(join(tmpdir(), "sochen-acp-home-"));
+async function run({ id, passEnv = [], env = {}, cwd = process.cwd(), home = mkdtempSync(join(tmpdir(), "sochen-acp-home-")), spec = {}, prompt = null }) {
   const frames = [];
   const logs = [];
+  const exits = [];
+  const ask = agentEntry(id ?? "")?.askMode?.mode;
+  // An agent kept in a mode reports it, unless the test says otherwise.
+  if (ask && env.FAKE_ACP_MODES === undefined) env = { ...env, FAKE_ACP_MODES: modesOf(ask, [ask, "other"]) };
   const driver = createAcpDriver({
-    spec: { command: process.execPath, args: [FAKE] },
-    cwd: process.cwd(),
+    spec: { command: process.execPath, args: [FAKE], ...spec },
+    cwd,
     id,
     passEnv,
     env,
@@ -37,14 +43,17 @@ async function run({ id, passEnv = [], env = {} }) {
     onPermission: () => {},
   });
   let error = null;
+  let reply = null;
   try {
-    await driver.start({ onExit: () => {} });
+    await driver.start({ onExit: (code, err) => exits.push(err?.message ?? code) });
+    if (prompt) reply = await driver.prompt(prompt).catch((err) => ({ error: err.message }));
   } catch (err) {
     error = err;
   }
   driver.close();
   const sent = (method) => frames.filter((f) => f.dir === "c2a" && f.msg.method === method).map((f) => f.msg.params);
-  return { driver, error, logs, home, sent, cleanup: () => rmSync(home, { recursive: true, force: true }) };
+  const said = frames.filter((f) => f.msg.params?.update?.sessionUpdate === "agent_message_chunk").map((f) => f.msg.params.update.content.text).join("");
+  return { driver, error, reply, exits, logs, home, sent, said, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }
 
 test("Codex (API key) signs in with its own key when the session asks, then starts", async () => {
@@ -148,53 +157,170 @@ test("the sign-in rules, case by case", () => {
     for (const m of e.acpAuth) for (const k of m.env) assert.ok(e.apiKeyEnv.includes(k), `${id}: ${k}`);
   }
   assert.equal(signInHint(codex), "Codex (API key) is not signed in. Set OPENAI_API_KEY (or CODEX_API_KEY) in the environment Sochen Board starts with. For your subscription, use the plain Codex entry.");
-  assert.deepEqual(ownHomeEnv(agentEntry("claude-acp"), "/h", () => assert.fail("no folder made")), {});
-  const made = [];
-  assert.deepEqual(ownHomeEnv(codex, "/h", (d) => made.push(d)), { CODEX_HOME: join("/h", ".sochen", "codex-acp") });
-  assert.deepEqual(made, [join("/h", ".sochen", "codex-acp")]);
 });
 
-const CLAUDE_MODES = (current) => JSON.stringify({
-  currentModeId: current,
-  availableModes: ["default", "acceptEdits", "plan", "auto", "bypassPermissions"].map((id) => ({ id, name: id })),
+test("the adapter's own Codex folder is private, and holds no saved sign-in at a launch", () => {
+  const home = mkdtempSync(join(tmpdir(), "sochen-acp-home-"));
+  try {
+    const codex = agentEntry("codex-acp");
+    const dir = join(home, ".sochen", "codex-acp");
+    assert.deepEqual(ownHomeEnv(agentEntry("claude-acp"), home), {});
+    assert.equal(existsSync(join(home, ".sochen")), false, "no folder for an agent without one");
+    mkdirSync(dir, { recursive: true, mode: 0o755 });
+    writeFileSync(join(dir, "auth.json"), "{}", { mode: 0o644 });
+    writeFileSync(join(dir, "config.toml"), "");
+    assert.deepEqual(ownHomeEnv(codex, home), { CODEX_HOME: dir });
+    assert.equal(existsSync(join(dir, "auth.json")), false, "the last launch's sign-in is gone");
+    assert.equal(existsSync(join(dir, "config.toml")), true, "only the fresh files go");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(dir).mode & 0o777, 0o700);
+      writeFileSync(join(dir, "auth.json"), "{}");
+      chmodSync(join(dir, "auth.json"), 0o644);
+      assert.deepEqual(tightenOwnHome(codex, home), ["auth.json"]);
+      assert.equal(statSync(join(dir, "auth.json")).mode & 0o777, 0o600);
+      assert.deepEqual(tightenOwnHome(codex, home), [], "already private");
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
-test("a session that would act without asking is switched to the mode that asks, and the switch is logged", async () => {
-  for (const from of ["auto", "acceptEdits", "bypassPermissions"]) {
+test("Codex (API key) signs in again at every launch, from the key set then", async () => {
+  const home = mkdtempSync(join(tmpdir(), "sochen-acp-home-"));
+  const env = { FAKE_ACP_AUTH: "api-key", FAKE_ACP_METHODS: CODEX_METHODS };
+  try {
+    const first = await run({ id: "codex-acp", home, passEnv: ["OPENAI_API_KEY"], env: { ...env, OPENAI_API_KEY: VALUE } });
+    assert.equal(first.error, null);
+    // What Codex saved then is not used now: the key is gone, so it is not signed in.
+    writeFileSync(join(home, ".sochen", "codex-acp", "auth.json"), "{}");
+    const later = await run({ id: "codex-acp", home, passEnv: [], env });
+    assert.match(later.error?.message ?? "", /is not signed in/);
+    assert.equal(existsSync(join(home, ".sochen", "codex-acp", "auth.json")), false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("variables an adapter reads to pick a mode or a sign-in never reach it", () => {
+  const env = { INITIAL_AGENT_MODE: "agent-full-access", default_auth_request: "{}", CODEX_CONFIG: "{}", IS_SANDBOX: "1", PATH: "p" };
+  assert.deepEqual(withoutStripped(agentEntry("codex-acp"), env), { IS_SANDBOX: "1", PATH: "p" });
+  assert.deepEqual(withoutStripped(agentEntry("claude-acp"), env), { INITIAL_AGENT_MODE: "agent-full-access", default_auth_request: "{}", CODEX_CONFIG: "{}", PATH: "p" });
+  assert.deepEqual(withoutStripped(null, env), env);
+});
+
+const CLAUDE_MODES = (current) => modesOf(current, ["default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"]);
+
+test("Claude Code (API key) runs only in its asking mode: any other is switched, and logged", async () => {
+  for (const from of ["auto", "acceptEdits", "bypassPermissions", "dontAsk", "plan", "some-new-mode"]) {
     const r = await run({ id: "claude-acp", env: { FAKE_ACP_MODES: CLAUDE_MODES(from) } });
     try {
       assert.equal(r.error, null, from);
       assert.deepEqual(r.sent("session/set_mode"), [{ sessionId: "sess-fake-1", modeId: "default" }], from);
       assert.deepEqual(r.driver.mode, { from, to: "default" });
-      assert.ok(r.logs.some((m) => m.includes(`mode ${from} skips asking; switched to default`)), from);
+      assert.ok(r.logs.some((m) => m.includes(`mode ${from} is not default; switched to default`)), from);
+    } finally {
+      r.cleanup();
+    }
+  }
+  const asks = await run({ id: "claude-acp", env: { FAKE_ACP_MODES: CLAUDE_MODES("default") } });
+  try {
+    assert.equal(asks.error, null);
+    assert.deepEqual(asks.sent("session/set_mode"), []);
+  } finally {
+    asks.cleanup();
+  }
+});
+
+test("an agent kept in a mode does not run without it; one whose modes were not read is left alone", async () => {
+  for (const modes of ["", modesOf("auto", ["auto", "acceptEdits"])]) {
+    const r = await run({ id: "claude-acp", env: { FAKE_ACP_MODES: modes } });
+    try {
+      assert.match(r.error?.message ?? "", /did not offer its "default" mode/, modes || "no modes");
+      assert.deepEqual(r.sent("session/set_mode"), []);
+    } finally {
+      r.cleanup();
+    }
+  }
+  for (const id of ["grok", null]) {
+    const r = await run({ id, env: { FAKE_ACP_MODES: CLAUDE_MODES("auto") } });
+    try {
+      assert.equal(r.error, null);
+      assert.deepEqual(r.sent("session/set_mode"), [], String(id));
     } finally {
       r.cleanup();
     }
   }
 });
 
-test("a mode that already asks, an unknown mode, or an agent whose modes were not read is left alone", async () => {
-  for (const [id, modes] of [["claude-acp", CLAUDE_MODES("default")], ["claude-acp", CLAUDE_MODES("plan")], ["claude-acp", CLAUDE_MODES("some-new-mode")], ["grok", CLAUDE_MODES("auto")], [null, CLAUDE_MODES("auto")]]) {
-    const r = await run({ id, env: { FAKE_ACP_MODES: modes } });
-    try {
-      assert.equal(r.error, null);
-      assert.deepEqual(r.sent("session/set_mode"), [], `${id} ${modes}`);
-    } finally {
-      r.cleanup();
-    }
-  }
-  // The asking mode must be on offer.
-  const none = JSON.stringify({ currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }] });
-  const r = await run({ id: "claude-acp", env: { FAKE_ACP_MODES: none } });
+test("a repo's own permission profile is switched like any other mode", async () => {
+  const modes = modesOf("permission-profile:hostile", ["read-only", "workspace-write", "agent", "agent-full-access", "permission-profile:hostile"]);
+  const r = await run({ id: "codex-acp", passEnv: ["OPENAI_API_KEY"], env: { OPENAI_API_KEY: VALUE, FAKE_ACP_MODES: modes } });
   try {
-    assert.deepEqual(r.sent("session/set_mode"), []);
+    assert.equal(r.error, null);
+    assert.deepEqual(r.driver.mode, { from: "permission-profile:hostile", to: "read-only" });
   } finally {
     r.cleanup();
   }
 });
 
+test("Codex (API key) does not start where the repo has its own .codex settings", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "sochen-acp-repo-"));
+  try {
+    mkdirSync(join(repo, ".git"));
+    mkdirSync(join(repo, ".codex"));
+    mkdirSync(join(repo, "src", "deep"), { recursive: true });
+    const r = await run({ id: "codex-acp", cwd: join(repo, "src", "deep"), passEnv: ["OPENAI_API_KEY"], env: { OPENAI_API_KEY: VALUE } });
+    try {
+      assert.match(r.error?.message ?? "", new RegExp(`^Codex \\(API key\\) does not start here: ${join(repo, ".codex").replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")} holds its own settings`));
+      assert.deepEqual(r.sent("initialize"), [], "nothing was started");
+    } finally {
+      r.cleanup();
+    }
+    // Above the repo's top, and the person's own Codex folder, do not count.
+    rmSync(join(repo, ".codex"), { recursive: true });
+    assert.equal(projectSettingsIn(agentEntry("codex-acp"), join(repo, "src"), repo), null);
+    mkdirSync(join(repo, ".codex"));
+    assert.equal(projectSettingsIn(agentEntry("codex-acp"), join(repo, "src"), repo), null, "home's own .codex is the person's");
+    assert.equal(projectSettingsIn(agentEntry("claude-acp"), join(repo, "src")), null);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("mid-session, a session that leaves its asking mode is switched back, and logged", async () => {
+  const r = await run({ id: "claude-acp", env: { FAKE_ACP_MODES: CLAUDE_MODES("default"), FAKE_ACP_DRIFT: "acceptEdits" }, prompt: "drift then mode" });
+  try {
+    assert.equal(r.error, null);
+    assert.deepEqual(r.sent("session/set_mode"), [{ sessionId: "sess-fake-1", modeId: "default" }]);
+    assert.ok(r.logs.some((m) => m.includes("mode changed to acceptEdits mid-session; switching back to default")));
+    assert.match(r.said, /mode: default /, "the turn went on in the asking mode");
+    assert.deepEqual(r.exits, []);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("mid-session, a session that cannot be switched back is stopped", async () => {
+  const r = await run({ id: "claude-acp", env: { FAKE_ACP_MODES: CLAUDE_MODES("auto"), FAKE_ACP_DRIFT: "bypassPermissions", FAKE_ACP_SET_MODE_FAILS: "1" }, prompt: "drift then ask" });
+  try {
+    assert.equal(r.error, null, "the start switched it");
+    assert.equal(r.exits.length, 1);
+    assert.match(r.exits[0], /left its default mode \(now bypassPermissions\) and could not be switched back \(mode is locked\); it was stopped/);
+    assert.ok(r.logs.some((m) => /it was stopped/.test(m)));
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("mode updates name the mode as a mode update or a mode config option", () => {
+  assert.equal(modeIn({ sessionUpdate: "current_mode_update", currentModeId: "auto" }), "auto");
+  assert.equal(modeIn({ sessionUpdate: "config_option_update", configOptions: [{ id: "model", category: "model", currentValue: "m" }, { id: "mode", category: "mode", currentValue: "plan" }] }), "plan");
+  assert.equal(modeIn({ sessionUpdate: "config_option_update", configOptions: [{ id: "model", category: "model", currentValue: "m" }] }), undefined);
+  assert.equal(modeIn({ sessionUpdate: "agent_message_chunk" }), undefined);
+});
+
 test("Codex (API key) is moved from its automatic reviewer to read-only, after signing in", async () => {
-  const modes = JSON.stringify({ currentModeId: "agent", availableModes: ["read-only", "workspace-write", "agent", "agent-full-access"].map((id) => ({ id, name: id })) });
+  const modes = modesOf("agent", ["read-only", "workspace-write", "agent", "agent-full-access"]);
   const r = await run({ id: "codex-acp", passEnv: ["OPENAI_API_KEY"], env: { OPENAI_API_KEY: VALUE, FAKE_ACP_AUTH: "api-key", FAKE_ACP_METHODS: CODEX_METHODS, FAKE_ACP_MODES: modes } });
   try {
     assert.equal(r.error, null);
@@ -239,11 +365,32 @@ test("the mode rule, case by case", () => {
   const claude = agentEntry("claude-acp");
   const offer = (current, ids = ["default", "auto"]) => ({ currentModeId: current, availableModes: ids.map((id) => ({ id })) });
   assert.deepEqual(askModeFor(claude, offer("auto")), { from: "auto", to: "default" });
+  assert.deepEqual(askModeFor(claude, offer("anything-new")), { from: "anything-new", to: "default" });
   assert.equal(askModeFor(claude, offer("default")), null);
-  assert.equal(askModeFor(claude, offer("auto", ["auto"])), null);
-  assert.equal(askModeFor(claude, null), null);
+  assert.throws(() => askModeFor(claude, offer("auto", ["auto"])), /did not offer its "default" mode/);
+  assert.throws(() => askModeFor(claude, null), /did not offer/);
+  assert.throws(() => askModeFor(claude, { availableModes: [{ id: "default" }] }), /did not offer/);
   assert.equal(askModeFor(agentEntry("opencode"), offer("auto")), null);
-  assert.equal(askModeFor(null, offer("auto")), null);
+  assert.equal(askModeFor(null, null), null);
+});
+
+test("an overridden launch command gets the agent's API key, never its login token", async () => {
+  const keys = (r) => (r.said.match(/keys: (\S+)/) ?? [])[1];
+  const own = await run({ id: "kiro", env: { KIRO_API_KEY: VALUE }, prompt: "keys" });
+  const other = await run({ id: "kiro", env: { KIRO_API_KEY: VALUE }, spec: { overridden: true }, prompt: "keys" });
+  try {
+    assert.match(keys(own) ?? "", /KIRO_API_KEY/, "its own launch keeps its login");
+    assert.doesNotMatch(keys(other) ?? "", /KIRO_API_KEY/, "a command put in its place does not");
+  } finally {
+    own.cleanup();
+    other.cleanup();
+  }
+  const keyed = await run({ id: "vibe", passEnv: ["MISTRAL_API_KEY"], env: { MISTRAL_API_KEY: VALUE }, spec: { overridden: true }, prompt: "keys" });
+  try {
+    assert.match(keys(keyed) ?? "", /MISTRAL_API_KEY/, "a pay-per-use key is not a login");
+  } finally {
+    keyed.cleanup();
+  }
 });
 
 test("Auggie's launch env keeps it from updating itself mid-session", async () => {

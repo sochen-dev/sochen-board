@@ -7,9 +7,9 @@
  * requests into a driver-neutral "this agent is blocked on you". The
  * session core never sees JSON-RPC.
  */
-import { mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { spawnAgent } from "../acp.mjs";
 import { launchEnv } from "../agent-bin.mjs";
 import { agentEntry, isSet } from "../agents/registry.mjs";
@@ -44,26 +44,83 @@ export function signInHint(entry, label) {
 }
 
 /**
- * The mode to switch a new session to, or null: only when the agent's
- * registry entry names the modes it knows skip asking (read from the
- * adapter's source), the session is in one of them, and the asking mode
- * is on offer.
+ * The switch a session needs, or null. An agent whose entry names its
+ * asking mode is kept in exactly that mode: any other mode, whatever set
+ * it (a repo's settings included), is switched. A session that reports no
+ * modes, or does not offer the asking one, throws: it does not run.
  */
 export function askModeFor(entry, modes) {
   const rule = entry?.askMode;
+  if (!rule) return null;
   const current = modes?.currentModeId;
-  if (!rule || !current || !rule.skips.includes(current)) return null;
-  if (!(modes.availableModes ?? []).some((m) => m.id === rule.mode)) return null;
-  return { from: current, to: rule.mode };
+  if (!current || !(modes.availableModes ?? []).some((m) => m.id === rule.mode)) {
+    throw new Error(`${entry.label} did not offer its "${rule.mode}" mode, the one that asks before it acts, so it was not started.`);
+  }
+  return current === rule.mode ? null : { from: current, to: rule.mode };
 }
 
-/** The agent's own home folder, where its entry keeps it apart from the person's own CLI. */
-export function ownHomeEnv(entry, home = homedir(), make = (dir) => mkdirSync(dir, { recursive: true, mode: 0o700 })) {
+/** The mode a session update reports, or undefined when it says nothing about the mode. */
+export function modeIn(update) {
+  if (update?.sessionUpdate === "current_mode_update") return update.currentModeId;
+  if (update?.sessionUpdate === "config_option_update") {
+    const option = (update.configOptions ?? []).find((o) => o?.category === "mode" || o?.id === "mode");
+    return option?.currentValue;
+  }
+  return undefined;
+}
+
+/**
+ * The agent's own home folder, where its entry keeps it apart from the
+ * person's own CLI: made private, and without the `fresh` files a
+ * launch must not reuse (a saved sign-in).
+ */
+export function ownHomeEnv(entry, home = homedir(), platform = process.platform) {
   if (!entry?.ownHome) return {};
   const dir = join(home, ...entry.ownHome.path);
-  make(dir);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (platform !== "win32") chmodSync(dir, 0o700);
+  for (const name of entry.ownHome.fresh ?? []) rmSync(join(dir, name), { force: true });
   return { [entry.ownHome.env]: dir };
 }
+
+/** Its own home's `fresh` files made readable by the person only, where the agent left them looser. */
+export function tightenOwnHome(entry, home = homedir(), platform = process.platform) {
+  if (!entry?.ownHome || platform === "win32") return [];
+  const tightened = [];
+  for (const name of entry.ownHome.fresh ?? []) {
+    const file = join(home, ...entry.ownHome.path, name);
+    if (existsSync(file) && (statSync(file).mode & 0o077) !== 0) {
+      chmodSync(file, 0o600);
+      tightened.push(name);
+    }
+  }
+  return tightened;
+}
+
+/**
+ * The agent's own settings folder in the project, where its entry says
+ * it would apply one without asking: in `cwd` or a folder above it, up
+ * to the repo's top (the first with `.git`). Its own folder in the home
+ * folder is the person's, not the project's. Null when there is none.
+ */
+export function projectSettingsIn(entry, cwd, home = homedir()) {
+  if (!entry?.refuseDir) return null;
+  const own = resolve(home, entry.refuseDir);
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const found = join(dir, entry.refuseDir);
+    if (found !== own && existsSync(found)) return found;
+    if (existsSync(join(dir, ".git")) || dirname(dir) === dir) return null;
+  }
+}
+
+/** `env` without the variables the entry's adapter reads to pick a mode or a sign-in. */
+export function withoutStripped(entry, env) {
+  const drop = new Set((entry?.stripEnv ?? []).map((k) => k.toUpperCase()));
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !drop.has(k.toUpperCase())));
+}
+
+/** How many times in a row a session may leave its asking mode before it is stopped. */
+const MODE_RESETS = 3;
 
 /**
  * `id` is the agent's registry id, so it gets only its own key variables
@@ -74,6 +131,8 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
   let child = null;
   let buffered = "";
   let env = null;
+  let exited = null;
+  let resets = 0;
   let rpcId = 0;
   const pending = new Map();
   const driver = { kind: "acp", sessionId: null };
@@ -119,6 +178,8 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
       pending.delete(msg.id);
       if (msg.error) p.reject(Object.assign(new Error(msg.error.message ?? "agent error"), { code: msg.error.code, data: msg.error.data }));
       else p.resolve(msg.result);
+    } else if (msg.method === "session/update") {
+      keepAskMode(msg.params);
     } else if (msg.method && msg.id !== undefined) {
       if (msg.method === "session/request_permission") {
         onPermission({
@@ -138,8 +199,44 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
     // Notifications (session/update) are handled by the session via onFrame.
   }
 
+  /** Stops the agent with `why`, for the task to show. */
+  const stop = (why) => {
+    log(why);
+    exited?.(null, new Error(why));
+    exited = null;
+    terminateProcessTree(child);
+    failPending(why);
+  };
+
+  /** Mid-session, a mode other than the asking one is switched back, or the session stops. */
+  function keepAskMode(params) {
+    const rule = entry?.askMode;
+    const mode = modeIn(params?.update);
+    if (!rule || !driver.sessionId || params?.sessionId !== driver.sessionId || mode === undefined) return;
+    if (mode === rule.mode) {
+      resets = 0;
+      return;
+    }
+    if (++resets > MODE_RESETS) {
+      stop(`${entry.label} kept leaving its ${rule.mode} mode; it was stopped.`);
+      return;
+    }
+    log(`mode changed to ${mode} mid-session; switching back to ${rule.mode}`);
+    rpc("session/set_mode", { sessionId: driver.sessionId, modeId: rule.mode }).then(
+      () => {
+        driver.mode = { from: mode, to: rule.mode };
+      },
+      (err) => stop(`${entry.label} left its ${rule.mode} mode (now ${mode}) and could not be switched back (${err.message}); it was stopped.`),
+    );
+  }
+
   driver.start = async ({ onExit }) => {
-    env = launchEnv(id, { extra: { ...spec.env, ...ownHomeEnv(entry, home), ...extraEnv }, passEnv });
+    const settings = projectSettingsIn(entry, cwd, home);
+    if (settings) {
+      throw new Error(`${entry.label} does not start here: ${settings} holds its own settings, which it would apply without asking, commands it starts included. Use the plain entry for this agent here, or remove that folder.`);
+    }
+    exited = onExit;
+    env = withoutStripped(entry, launchEnv(id, { extra: { ...spec.env, ...ownHomeEnv(entry, home), ...extraEnv }, passEnv, withLogin: !spec.overridden }));
     child = spawnAgent(spec, cwd, env);
     child.stdout.on("data", (chunk) => {
       buffered += chunk.toString("utf8");
@@ -158,11 +255,13 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
     child.stderr.on("data", (c) => log(c.toString().trim()));
     child.on("error", (err) => {
       failPending(err.message);
-      onExit(null, err);
+      exited?.(null, err);
+      exited = null;
     });
     child.on("exit", (code) => {
       failPending("agent exited");
-      onExit(code);
+      exited?.(code);
+      exited = null;
     });
 
     const init = await rpc("initialize", {
@@ -181,6 +280,7 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
       if (!method) throw new Error(signInHint(entry, label));
       log(`signing in with ${method.methodId}, from its own API key`);
       await rpc("authenticate", { methodId: method.methodId, ...(method.meta ? { _meta: method.meta } : {}) });
+      for (const name of tightenOwnHome(entry, home)) log(`${name} in its own folder made readable by you only`);
       try {
         r = await rpc("session/new", { cwd, mcpServers: [] });
       } catch (again) {
@@ -189,12 +289,12 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
       }
     }
     driver.sessionId = r?.sessionId ?? null;
-    // A session that would act without asking is put in its asking mode.
+    // An agent with an asking mode runs in that mode, and only in that mode.
     const change = askModeFor(entry, r?.modes);
     if (change) {
       await rpc("session/set_mode", { sessionId: driver.sessionId, modeId: change.to });
       driver.mode = change;
-      log(`mode ${change.from} skips asking; switched to ${change.to}, which asks before edits and commands`);
+      log(`mode ${change.from} is not ${change.to}; switched to ${change.to}, the mode that asks`);
     } else {
       driver.mode = r?.modes?.currentModeId ? { from: r.modes.currentModeId, to: r.modes.currentModeId } : null;
     }

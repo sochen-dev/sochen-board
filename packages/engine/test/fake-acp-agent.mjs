@@ -24,6 +24,9 @@
  *   FAKE_ACP_METHODS   the authMethods initialize offers (JSON)
  *   FAKE_ACP_MODES     the modes session/new reports (JSON); session/set_mode
  *                      changes the current one, and a "mode" prompt says it
+ *   FAKE_ACP_DRIFT     a "drift" prompt moves the session to this mode itself
+ *                      and says so (current_mode_update), before it asks
+ *   FAKE_ACP_SET_MODE_FAILS  every session/set_mode after the first fails
  *   Every authenticate and set_mode is listed on stderr, never a key's value.
  *
  * It also emits a line of noise on stderr and a non-JSON line on stdout,
@@ -50,12 +53,19 @@ const keyNames = () => {
 let inflight = null; // { id, cancelled }
 let signedIn = !process.env.FAKE_ACP_AUTH;
 const modes = process.env.FAKE_ACP_MODES ? JSON.parse(process.env.FAKE_ACP_MODES) : null;
+let setModes = 0;
 const waiting = new Map(); // permission request id → resolver
 
 async function runTurn(req) {
   const sessionId = req.params?.sessionId;
   const text = (req.params?.prompt ?? []).map((b) => b.text ?? "").join(" ");
   inflight = { id: req.id, cancelled: false };
+
+  if (text.includes("drift") && modes && process.env.FAKE_ACP_DRIFT) {
+    modes.currentModeId = process.env.FAKE_ACP_DRIFT;
+    update(sessionId, { sessionUpdate: "current_mode_update", currentModeId: modes.currentModeId });
+    await sleep(100);
+  }
 
   update(sessionId, {
     sessionUpdate: "agent_message_chunk",
@@ -163,6 +173,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
   if (req.method === "session/set_mode") {
     process.stderr.write(`fake-acp-agent: set_mode ${req.params?.modeId}\n`);
+    setModes += 1;
+    if (process.env.FAKE_ACP_SET_MODE_FAILS && setModes > 1) {
+      send({ jsonrpc: "2.0", id: req.id, error: { code: -32603, message: "mode is locked" } });
+      return;
+    }
     if (modes) modes.currentModeId = req.params?.modeId;
     send({ jsonrpc: "2.0", id: req.id, result: {} });
     return;

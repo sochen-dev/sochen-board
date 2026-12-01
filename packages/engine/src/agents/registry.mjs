@@ -65,13 +65,19 @@ const terms20261201 = termsReadOn("2026-12-01");
  *                own API key variables in `env` sign in with; `documented`
  *                (the maker's page) when the agent uses it without
  *                offering it. Only ever sent with one of those keys set.
- *   askMode      { mode, skips }: modes its adapter's source shows act
- *                without asking, and the mode that asks before edits and
- *                commands; a new session in one of `skips` is switched to
- *                `mode`. Agents whose modes were not read have none.
- *   ownHome      { env, path }: its own folder under the home folder, set
- *                in `env`, so it keeps its sign-in apart from the
- *                person's own CLI
+ *   askMode      { mode }: the one mode, read from its adapter's source,
+ *                it is kept in. A session in any other mode, at the start
+ *                or later, is switched back; one without it does not run.
+ *                Agents whose modes were not read have none.
+ *   ownHome      { env, path, fresh }: its own folder under the home
+ *                folder, set in `env`, so it keeps its sign-in apart from
+ *                the person's own CLI; the files in `fresh` are removed
+ *                before each launch
+ *   stripEnv     variables its adapter reads to pick a mode or a sign-in:
+ *                removed from its environment
+ *   refuseDir    a folder of its own settings that it would apply from
+ *                the project without asking: it does not start where the
+ *                working folder, or one above it in the repo, has one
  *   assistant    a personal assistant rather than a coding agent
  *   fixed        no `SOCHEN_ACP_*` override may replace its launch
  *   terms        [{ url, reviewed: "YYYY-MM-DD" | null }]
@@ -133,8 +139,11 @@ export const REGISTRY = [
     policy: { plan: null, apiKey: ANY, billing: PAY_PER_USE, why: ADAPTER },
     apiKeyEnv: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
     loginEnv: [],
-    // From 0.101.0 a session starts in "auto", where Claude decides instead of asking (its session-mode.js).
-    askMode: { mode: "default", skips: ["auto", "acceptEdits", "bypassPermissions", "dontAsk"] },
+    // "default" is "Always ask before making changes"; from 0.101.0 a session starts in "auto",
+    // where Claude decides instead (its session-mode.js).
+    askMode: { mode: "default" },
+    // IS_SANDBOX offers bypassPermissions to a root user (its permissions/modes.js).
+    stripEnv: ["IS_SANDBOX"],
     detect: { env: true },
     terms: terms("https://code.claude.com/docs/en/legal-and-compliance", "https://www.anthropic.com/legal/consumer-terms"),
   },
@@ -155,9 +164,16 @@ export const REGISTRY = [
     // Its "api-key" sign-in reads CODEX_API_KEY or OPENAI_API_KEY, and Codex saves it to its home's auth.json.
     acpAuth: [{ methodId: "api-key", env: ["CODEX_API_KEY", "OPENAI_API_KEY"] }],
     // So it never replaces, or runs on, the ChatGPT sign-in of the person's own Codex CLI.
-    ownHome: { env: "CODEX_HOME", path: [".sochen", "codex-acp"] },
-    // Its default "agent" has an automatic reviewer approve; only "read-only" asks before edits (its AgentMode).
-    askMode: { mode: "read-only", skips: ["agent", "agent-full-access", "workspace-write"] },
+    // A fresh sign-in at each launch, from the key set now; none once the key is gone.
+    ownHome: { env: "CODEX_HOME", path: [".sochen", "codex-acp"], fresh: ["auth.json"] },
+    // Read by its index.js: a starting mode, a sign-in, and config overrides.
+    stripEnv: ["INITIAL_AGENT_MODE", "DEFAULT_AUTH_REQUEST", "CODEX_CONFIG"],
+    // It marks the session's folder trusted, so a repo's .codex/config.toml applies, MCP server commands and all.
+    refuseDir: ".codex",
+    // Its default "agent" has an automatic reviewer approve. "read-only" sends on-request approval, the
+    // person as reviewer and a read-only sandbox with every turn (its AgentMode): edits ask; commands run
+    // in the read-only sandbox, and ask to go beyond it.
+    askMode: { mode: "read-only" },
     detect: { env: true },
     terms: terms("https://learn.chatgpt.com/docs/auth", "https://openai.com/policies/row-terms-of-use"),
   },

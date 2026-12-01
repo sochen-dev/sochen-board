@@ -56,10 +56,14 @@ export interface RegistryEntry {
   manualApiKey?: boolean;
   /** ACP sign-ins sent for its own API key when a session asks for one. */
   acpAuth?: { methodId: string; env: string[]; meta?: Record<string, unknown>; documented?: string }[];
-  /** Its own folder under the home folder, set in `env`. */
-  ownHome?: { env: string; path: string[] };
-  /** Modes known to skip asking, and the mode that asks before edits and commands. */
-  askMode?: { mode: string; skips: string[] };
+  /** Its own folder under the home folder, set in `env`; `fresh` files are removed before each launch. */
+  ownHome?: { env: string; path: string[]; fresh?: string[] };
+  /** The one mode it is kept in. */
+  askMode?: { mode: string };
+  /** Variables its adapter reads to pick a mode or a sign-in: removed from its environment. */
+  stripEnv?: string[];
+  /** A project settings folder it would apply without asking: it does not start where one is found. */
+  refuseDir?: string;
   /** Runs on the person's own keys: gets every pay-per-use key variable, never a sign-in token. */
   anyApiKey?: boolean;
   assistant?: boolean;

@@ -136,7 +136,9 @@ command.
    zip), or the Linux AppImage, `.deb` or `.rpm` (x64 and arm64), from the
    [releases page](https://github.com/sochen-dev/sochen-board/releases).
    See [Install](docs/guide/install.md) for checksums and unsigned-build
-   warnings.
+   warnings. You need [Git](https://git-scm.com/downloads) too: every
+   task runs in its own git worktree, branched from a repo with at least
+   one commit.
 2. **Install and sign in to at least one agent** in a terminal, for
    example `claude` or `codex login`. Sochen Board uses that login as it is.
 3. **Open Sochen Board.** The first-run setup finds your agents, adds a

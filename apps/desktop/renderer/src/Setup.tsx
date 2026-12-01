@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { api, isError, type AgentInfo, type AppState } from "./api";
 import { Check, Folder, Mark } from "./icons";
 import type { Navigate } from "./Shell";
-import { AgentChip, AgentUseNote, CopyLine, InstallHelp, useAction } from "./ui";
+import { AgentChip, AgentUseNote, CopyLine, GitMissing, InstallHelp, useAction } from "./ui";
 
 const BASE_STEPS = ["Your agents", "A repo", "Your name", "A first task"] as const;
 const UPDATES_STEP = "Updates";
@@ -110,6 +110,7 @@ function Repo({ state }: { state: AppState }) {
     <>
       <h2 id="setup-step">A repo to work in</h2>
       <p className="setup-lead">Pick a folder with a git repository in it. Each task gets its own worktree, so your checkout stays as it is until you merge.</p>
+      <GitMissing git={state.git} />
       <div className="setup-list">
         {repos.map((r) => (
           <div key={r.path} className="setup-row">

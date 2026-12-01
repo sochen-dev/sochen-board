@@ -43,6 +43,17 @@ desktops other than GNOME and KDE), tell it which to use when starting
 it: `sochen-board --password-store=gnome-libsecret`, or
 `--password-store=kwallet6` (`kwallet5` on Plasma 5).
 
+## "Git is not installed"
+
+Every task runs in its own git worktree, so Sochen Board needs the `git`
+program. Install it ([downloads](https://git-scm.com/downloads), or
+`sudo apt install git` / `sudo dnf install git`), then add the repo
+again. If it is installed but not found, it is not on the `PATH` the app
+was started with: start the app again after signing out and in.
+
+"This repo has no commits yet" means the folder was just `git init`-ed:
+make a first commit there, since each task branches from it.
+
 ## An agent shows "Not installed"
 
 The app looks for the CLI on the `PATH` it was started with, plus the

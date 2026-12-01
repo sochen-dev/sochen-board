@@ -37,7 +37,7 @@ import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
 import { testCommandFor } from "@sochen/engine/verify.mjs";
-import { git, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
+import { GIT_INSTALL_URL, GIT_MISSING, git, gitVersion, hasCommits, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
 import { Journal, digest } from "@sochen/engine/journal.mjs";
 import { FleetRunner, Orchestrator, formatError } from "@sochen/orchestrator";
 import { openStore } from "@sochen/store";
@@ -134,6 +134,7 @@ let team = null; // this computer's team, if any (team.mjs)
 let updates = null; // the update check, off until the person says yes (updates.mjs)
 let askedAboutUpdates = false;
 let loginItem = { kind: null, reason: null }; // how this copy starts at login (autostart.mjs)
+let gitInfo = { installed: true, version: null }; // git --version, read at start and when a repo is added
 let appliedLogin = null; // the start-at-login choice last applied, so a save of another setting leaves it alone
 let trayHasRestart = false;
 const repoTags = new Map(); // "<team id>|<repo path>" → the repo's tag, once git has said its remote
@@ -365,6 +366,7 @@ function sliceValues(names) {
       context: contextHelp?.status() ?? null,
       updates: updates?.view() ?? null,
       loginItem: { supported: Boolean(loginItem.kind), reason: loginItem.reason },
+      git: gitInfo,
       me: { name: displayName(), suggested: SUGGESTED_NAME },
       passkeys: passkeyCount(),
       platform: process.platform,
@@ -1435,8 +1437,14 @@ function registerIpc() {
     const pick = await dialog.showOpenDialog(dialogParent(), { title: "Add a repo", properties: ["openDirectory"] });
     if (pick.canceled || !pick.filePaths[0]) return { picked: null };
     // Tasks get their own git worktrees, so only a git repo is added; a folder inside one adds the repo.
-    const root = await repoRoot(pick.filePaths[0]).catch(() => null);
-    if (!root) throw new Error(`${basename(pick.filePaths[0])} is not a git repository. Pick a folder with a .git in it, or run git init there first.`);
+    gitInfo = await gitVersion();
+    if (!gitInfo.installed) throw new Error(GIT_MISSING);
+    const root = await repoRoot(pick.filePaths[0]).catch((err) => {
+      if (err.code === "GIT_MISSING") throw err;
+      return null;
+    });
+    if (!root) throw new Error(`${basename(pick.filePaths[0])} is not a git repository. Pick a folder with a .git in it, or run git init there and make a first commit.`);
+    if (!(await hasCommits(root))) throw new Error(`${basename(root)} has no commits yet. Make a first commit there (tasks branch from it), then add it.`);
     await settings.addRepo(root);
     factoryHost?.reload();
     return { picked: root };
@@ -1576,6 +1584,8 @@ function registerIpc() {
     if (!url || !url.startsWith("https://")) throw new Error("no docs for that agent");
     return shell.openExternal(url);
   });
+  // Where to get Git, in the browser: one fixed page.
+  handle("git:openInstall", () => shell.openExternal(GIT_INSTALL_URL));
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
   // The third-party notices the build wrote (scripts/notices.mjs), in the system's text viewer.
   handle("app:openLicences", async () => {
@@ -1779,6 +1789,8 @@ if (process.argv.includes("--remove-claude-hooks")) {
     lockNetwork(ses);
 
     await mkdir(app.getPath("userData"), { recursive: true });
+    gitInfo = await gitVersion();
+    if (!gitInfo.installed) log("git: not found on PATH; tasks need it");
     settings = new Settings(join(app.getPath("userData"), "settings.json"));
     await settings.load();
     store = openLocalStore(join(app.getPath("userData"), "board.db"));

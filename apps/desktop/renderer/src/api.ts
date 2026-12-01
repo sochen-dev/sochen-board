@@ -546,6 +546,8 @@ export interface AppState {
   updates: UpdateStatus | null;
   /** Whether this copy can start at login (autostart.mjs): not the portable zip, not from source. */
   loginItem: { supported: boolean; reason: string | null };
+  /** Whether git runs here (git --version at start and when a repo is added). */
+  git: { installed: boolean; version: string | null };
   today: Digest;
   usage: { agentMs: number; turns: number; green: number; merged: number; costUsd: number | null };
   runs: Run[];
@@ -778,6 +780,8 @@ export interface Bridge {
   copy(text: string): Result;
   /** Opens THIRD-PARTY-NOTICES.txt from the app's resources. */
   openLicences(): Result;
+  /** Opens the Git download page in the browser. */
+  openGitInstall(): Result;
   /** One file of a task's diff, to the clipboard. */
   copyFileDiff(id: string, path: string): Result;
   hooksPlan(): Result<{ plan: { file: string; adds: unknown } }>;

@@ -1,7 +1,7 @@
 /** Repos: the folders tasks run in, with what is live in each and whether it is muted. */
 import { api, type AppState } from "../api";
 import type { Navigate } from "../Shell";
-import { useAction } from "../ui";
+import { GitMissing, useAction } from "../ui";
 
 export function Repos({ state, go }: { state: AppState; go: Navigate }) {
   const { error, run, busy } = useAction();
@@ -18,6 +18,7 @@ export function Repos({ state, go }: { state: AppState; go: Navigate }) {
         <span className="grow" />
         {state.repos.length > 0 && <button className="btn" disabled={busy} onClick={() => run(api().pickRepo())}>Add a repo…</button>}
       </div>
+      <GitMissing git={state.git} />
       {error && <p className="error" role="alert" style={{ marginTop: 0 }}>{error}</p>}
       {state.repos.length > 0 && <div className="card">
         {state.repos.map((r) => (

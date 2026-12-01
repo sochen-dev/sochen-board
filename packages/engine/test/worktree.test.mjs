@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileDiffText, gitCapped, taskDiff, parseDiff } from "../src/diff.mjs";
-import { checkBranchName, createWorktree, git, mergeWorktree, removeWorktree, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
+import { GIT_INSTALL_URL, GIT_MISSING, NO_COMMITS, checkBranchName, createWorktree, git, gitVersion, hasCommits, mergeWorktree, removeWorktree, repoRoot, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
 
 async function repo() {
   const dir = await mkdtemp(join(tmpdir(), "sochen-repo-"));
@@ -244,4 +244,42 @@ test("worktree changes on one repo wait for each other; eight tasks starting tog
   for (const w of made) assert.ok(listedPaths.includes(plain(w.path)), `${w.path} in ${listed}`);
   await Promise.all(made.map((w) => removeWorktree(w)));
   assert.doesNotMatch(await git(dir, ["worktree", "list", "--porcelain"]), /together-/);
+});
+
+test("a repo with no commits says to make a first commit, instead of git's usage text", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-unborn-"));
+  await git(dir, ["init", "-q", "-b", "main"]);
+  assert.equal(await hasCommits(dir), false);
+  assert.equal(await repoRoot(dir) !== null, true, "still a repo");
+  const root = await mkdtemp(join(tmpdir(), "sochen-wt-"));
+  await assert.rejects(createWorktree({ cwd: dir, id: "unborn", root }), { message: NO_COMMITS });
+  assert.equal(existsSync(join(root, "unborn")), false);
+  const { dir: made } = await repo();
+  assert.equal(await hasCommits(made), true);
+});
+
+test("git's version is read once at start; a missing git is reported as such, never as 'not a git repository'", async () => {
+  assert.deepEqual(await gitVersion({ run: (_f, _a, _o, cb) => cb(null, "git version 2.47.1\n") }), { installed: true, version: "2.47.1" });
+  const enoent = Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT" });
+  assert.deepEqual(await gitVersion({ run: (_f, _a, _o, cb) => cb(enoent, "") }), { installed: false, version: null });
+  assert.match(GIT_MISSING, /Git is not installed/);
+  assert.ok(GIT_MISSING.includes(GIT_INSTALL_URL));
+
+  // A process whose PATH has no git at all.
+  const empty = await mkdtemp(join(tmpdir(), "sochen-nogit-"));
+  const probe = [
+    `const w = await import(${JSON.stringify(new URL("../src/worktree.mjs", import.meta.url).href)});`,
+    `const out = { version: await w.gitVersion() };`,
+    `for (const [k, f] of [["root", () => w.repoRoot(".")], ["commits", () => w.hasCommits(".")], ["wt", () => w.createWorktree({ cwd: ".", id: "x", root: ${JSON.stringify(empty)} })]]) {`,
+    `  try { out[k] = await f(); } catch (e) { out[k] = { code: e.code, message: e.message }; }`,
+    `}`,
+    `process.stdout.write(JSON.stringify(out));`,
+  ].join("\n");
+  const child = spawn(process.execPath, ["--input-type=module", "-e", probe], { cwd: empty, env: { ...process.env, PATH: empty, Path: empty } });
+  let stdout = "";
+  child.stdout.on("data", (d) => (stdout += d));
+  await new Promise((resolve) => child.on("close", resolve));
+  const out = JSON.parse(stdout);
+  assert.deepEqual(out.version, { installed: false, version: null });
+  for (const k of ["root", "commits", "wt"]) assert.deepEqual(out[k], { code: "GIT_MISSING", message: GIT_MISSING }, k);
 });

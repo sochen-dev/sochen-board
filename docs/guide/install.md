@@ -10,8 +10,17 @@ Pick the file for your system:
 | Debian, Ubuntu and relatives | `sochen-board_<version>_amd64.deb` or `_arm64.deb` |
 | Fedora, openSUSE, RHEL and relatives | `sochen-board-<version>.x86_64.rpm` or `.aarch64.rpm` |
 
-Sochen Board runs the agent CLIs you already have, so install and sign in
-to at least one of them too: see [Sign in to your agents](agents.md).
+You also need:
+
+- **Git.** Every task runs in its own git worktree. On Windows, install
+  [Git for Windows](https://git-scm.com/downloads); on Linux, your
+  package manager has it (`sudo apt install git`, `sudo dnf install git`).
+  Without it, Setup and Repos say "Git is not installed" with a link to
+  the download page. A repo needs at least one commit, since each task
+  branches from it: after `git init`, make a first commit.
+- **At least one agent.** Sochen Board runs the agent CLIs you already
+  have, so install and sign in to at least one of them: see
+  [Sign in to your agents](agents.md).
 
 ## Windows
 

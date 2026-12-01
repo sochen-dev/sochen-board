@@ -57,10 +57,15 @@ make a first commit there, since each task branches from it.
 ## An agent shows "Not installed"
 
 The app looks for the CLI on the `PATH` it was started with, plus the
-usual install folders. A CLI you installed after starting the app, or one
-only your shell's startup file adds to `PATH`, may not be found: click
-**Refresh** in Agents and settings, or quit and start the app again (from a
-terminal, it inherits that terminal's `PATH`).
+usual install folders. On Linux it also asks your login shell for its
+`PATH` once when it starts (`$SHELL -ilc`, for at most 3 seconds), so
+CLIs installed through nvm, fnm, volta, asdf, npm's global prefix or
+`~/.local/bin` are found even when you start it from the applications
+menu. A CLI you installed after starting the app may not be found: click
+**Refresh** in Agents and settings, or quit and start the app again. If
+your shell's startup files set `PATH` only for interactive terminals in
+a way the app cannot see, start it from a terminal: it then inherits that
+terminal's `PATH`.
 
 ## Claude Code asks to log in, or bills per token
 

@@ -39,6 +39,7 @@ import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
 import { testCommandFor } from "@sochen/engine/verify.mjs";
 import { GIT_INSTALL_URL, GIT_MISSING, git, gitVersion, hasCommits, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
 import { Journal, digest } from "@sochen/engine/journal.mjs";
+import { adoptLoginPath } from "@sochen/engine/login-path.mjs";
 import { FleetRunner, Orchestrator, formatError } from "@sochen/orchestrator";
 import { openStore } from "@sochen/store";
 import { describeAgents, permissionsFor } from "./agents-info.mjs";
@@ -1781,6 +1782,13 @@ if (process.argv.includes("--remove-claude-hooks")) {
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
+    // Started from the desktop menu, the app lacks the PATH the person's
+    // shell sets up (nvm, volta, ~/.local/bin...): read it once, in the
+    // background, before agents are looked for. Never on Windows.
+    const loginPath = adoptLoginPath({ env: process.env, platform: process.platform }).then(
+      ({ added }) => added.length && log(`PATH: ${added.length} folder(s) from the login shell`),
+      () => {},
+    );
     const ses = electronSession.defaultSession;
     // The pages need no camera, microphone, location or anything else.
     ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -1872,6 +1880,8 @@ if (process.argv.includes("--remove-claude-hooks")) {
     for (const kind of ["request", "answer", "result"]) {
       team.on(kind, (r) => notifier.team(teamNote(kind, { ...r, peerName: team.nameOf(r.peer) ?? r.peerName })));
     }
+    // Resumed runs launch agents: the login shell's PATH first.
+    await loginPath;
     startOrchestrator();
     agents = catalog();
     editors = installedEditors();

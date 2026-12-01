@@ -130,3 +130,19 @@ subscription through another app. They get only Anthropic's
 (`ANTHROPIC_API_KEY`) or OpenAI's (`OPENAI_API_KEY`, `CODEX_API_KEY`) key,
 never `CLAUDE_CODE_OAUTH_TOKEN`. Use the plain Claude Code and Codex
 entries for your subscription.
+
+The Codex adapter asks to be signed in before its first session. With
+`OPENAI_API_KEY` or `CODEX_API_KEY` set, Sochen Board answers with the
+adapter's own API-key sign-in, once; Codex then saves that key in the
+adapter's own Codex folder, `~/.sochen/codex-acp`, and never in
+`~/.codex`, so your own Codex CLI keeps its ChatGPT sign-in and the
+adapter never uses it. Your `~/.codex` settings do not apply to the
+adapter. Without a key, it stops and says how to sign in.
+
+The app signs an ACP agent in itself only like that: with the agent's own
+API key, set in the environment it starts with, through the sign-in its
+entry names. It never picks a browser sign-in or another program's login
+for you. Grok Build, signed in with an API key, is signed in with
+`XAI_API_KEY` the way its [docs](https://docs.grok.com/build/cli/headless-scripting)
+show. Any other agent that asks to be signed in stops with its own
+sign-in command.

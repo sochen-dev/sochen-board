@@ -16,6 +16,14 @@
  *               it, never their values
  *   session/cancel  → the in-flight prompt ends with "cancelled"
  *
+ * Sign-in and modes, set by the test through the environment:
+ *   FAKE_ACP_AUTH      a method id session/new requires `authenticate` with
+ *                      first (auth required, -32000, until then)
+ *   FAKE_ACP_METHODS   the authMethods initialize offers (JSON)
+ *   FAKE_ACP_MODES     the modes session/new reports (JSON); session/set_mode
+ *                      changes the current one, and a "mode" prompt says it
+ *   Every authenticate and set_mode is listed on stderr, never a key's value.
+ *
  * It also emits a line of noise on stderr and a non-JSON line on stdout,
  * so the tests can pin that neither reaches the wire.
  */
@@ -28,6 +36,7 @@ const update = (sessionId, update) =>
   send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
 
 process.stderr.write("fake-acp-agent: starting\n");
+if (process.env.CODEX_HOME) process.stderr.write(`fake-acp-agent: CODEX_HOME ${process.env.CODEX_HOME}\n`);
 process.stdout.write("this line is not json and must be dropped\n");
 
 /** The known vendor key variables set in this process: names only. */
@@ -37,6 +46,8 @@ const keyNames = () => {
 };
 
 let inflight = null; // { id, cancelled }
+let signedIn = !process.env.FAKE_ACP_AUTH;
+const modes = process.env.FAKE_ACP_MODES ? JSON.parse(process.env.FAKE_ACP_MODES) : null;
 const waiting = new Map(); // permission request id → resolver
 
 async function runTurn(req) {
@@ -46,7 +57,7 @@ async function runTurn(req) {
 
   update(sessionId, {
     sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text: text.includes("port") ? `PORT=${process.env.PORT} SOCHEN_PORTS=${process.env.SOCHEN_PORTS} ` : text.includes("held") ? `held key ${process.env.GEMINI_API_KEY ? "present" : "absent"} ` : text.includes("keys") ? `keys: ${keyNames().join(",") || "none"} ` : "working on it" },
+    content: { type: "text", text: text.includes("mode") ? `mode: ${modes?.currentModeId ?? "none"} ` : text.includes("port") ? `PORT=${process.env.PORT} SOCHEN_PORTS=${process.env.SOCHEN_PORTS} ` : text.includes("held") ? `held key ${process.env.GEMINI_API_KEY ? "present" : "absent"} ` : text.includes("keys") ? `keys: ${keyNames().join(",") || "none"} ` : "working on it" },
   });
   await sleep(text.includes("slow") ? 1500 : 30);
   if (inflight?.cancelled) return;
@@ -126,14 +137,32 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         protocolVersion: 1,
         agentCapabilities: { loadSession: false },
         agentInfo: { name: "fake-acp-agent", version: "1.0.0" },
-        authMethods: [],
+        authMethods: process.env.FAKE_ACP_METHODS ? JSON.parse(process.env.FAKE_ACP_METHODS) : [],
       },
     });
     return;
   }
 
+  if (req.method === "authenticate") {
+    process.stderr.write(`fake-acp-agent: authenticate ${req.params?.methodId} ${JSON.stringify(req.params?._meta ?? {})}\n`);
+    signedIn = signedIn || req.params?.methodId === process.env.FAKE_ACP_AUTH;
+    send({ jsonrpc: "2.0", id: req.id, result: {} });
+    return;
+  }
+
   if (req.method === "session/new") {
-    send({ jsonrpc: "2.0", id: req.id, result: { sessionId: "sess-fake-1" } });
+    if (!signedIn) {
+      send({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "Authentication required" } });
+      return;
+    }
+    send({ jsonrpc: "2.0", id: req.id, result: { sessionId: "sess-fake-1", ...(modes ? { modes } : {}) } });
+    return;
+  }
+
+  if (req.method === "session/set_mode") {
+    process.stderr.write(`fake-acp-agent: set_mode ${req.params?.modeId}\n`);
+    if (modes) modes.currentModeId = req.params?.modeId;
+    send({ jsonrpc: "2.0", id: req.id, result: {} });
     return;
   }
 

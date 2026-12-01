@@ -82,6 +82,8 @@ hook's input, but its answer is never used, since it cannot sign one.
   `%APPDATA%\Sochen Board` on Windows.
 - Integration tokens in `integrations.secrets.json` and team keys in
   `team.bin` there, encrypted with your keyring.
+- The Codex (API key) adapter's own Codex folder, `~/.sochen/codex-acp`,
+  where Codex saves the API key it was signed in with (`auth.json`).
 - Recordings of the sessions it ran under `~/.sochen/acp`; task worktrees
   under `~/.local/share/sochen/wt` or `%LOCALAPPDATA%\sochen\wt`; hidden
   checkpoint refs `refs/sochen/checkpoints/` in your repos.

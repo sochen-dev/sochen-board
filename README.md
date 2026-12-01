@@ -242,7 +242,10 @@ Code and Codex get none, so a key left in your shell cannot quietly move
 you from your subscription to pay-per-token billing. Tools that run on your own keys (OpenCode, Goose, Cline, Hermes, OpenClaw) get your pay-per-use API keys, never another agent's sign-in token. The Claude Code and
 Codex ACP adapters authenticate through SDKs whose terms do not cover
 routing a personal subscription through another app, so they are listed
-for API keys only and get only Anthropic's or OpenAI's key. An agent with
+for API keys only and get only Anthropic's or OpenAI's key. The Codex
+adapter keeps its own Codex folder (`~/.sochen/codex-acp`), where Codex
+saves the key it signs in with, so your own Codex CLI keeps its ChatGPT
+sign-in. An agent with
 a plan and an API-key mode (Antigravity, Qwen Code, Mistral Vibe, Grok
 Build) gets its key only once it is signed in with it. An account token
 (Devin CLI's `WINDSURF_API_KEY`, Auggie's `AUGMENT_SESSION_AUTH`, Qoder's

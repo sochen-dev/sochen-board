@@ -54,6 +54,12 @@ export interface RegistryEntry {
   loginEnv: string[];
   detect: Detect | null;
   manualApiKey?: boolean;
+  /** ACP sign-ins sent for its own API key when a session asks for one. */
+  acpAuth?: { methodId: string; env: string[]; meta?: Record<string, unknown>; documented?: string }[];
+  /** Its own folder under the home folder, set in `env`. */
+  ownHome?: { env: string; path: string[] };
+  /** Modes known to skip asking, and the mode that asks before edits and commands. */
+  askMode?: { mode: string; skips: string[] };
   /** Runs on the person's own keys: gets every pay-per-use key variable, never a sign-in token. */
   anyApiKey?: boolean;
   assistant?: boolean;

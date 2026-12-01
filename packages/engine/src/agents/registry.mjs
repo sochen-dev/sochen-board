@@ -60,6 +60,14 @@ const terms20261201 = termsReadOn("2026-12-01");
  *                { env: true } (a key variable is set), or a settings file
  *                rule; null when the app cannot tell
  *   manualApiKey the person may tick "I sign in with an API key"
+ *   acpAuth      ACP sign-ins sent for it when a session asks for one:
+ *                [{ methodId, env, meta?, documented? }], the method its
+ *                own API key variables in `env` sign in with; `documented`
+ *                (the maker's page) when the agent uses it without
+ *                offering it. Only ever sent with one of those keys set.
+ *   ownHome      { env, path }: its own folder under the home folder, set
+ *                in `env`, so it keeps its sign-in apart from the
+ *                person's own CLI
  *   assistant    a personal assistant rather than a coding agent
  *   fixed        no `SOCHEN_ACP_*` override may replace its launch
  *   terms        [{ url, reviewed: "YYYY-MM-DD" | null }]
@@ -140,6 +148,10 @@ export const REGISTRY = [
     policy: { plan: null, apiKey: ANY, billing: PAY_PER_USE, why: ADAPTER },
     apiKeyEnv: ["OPENAI_API_KEY", "CODEX_API_KEY"],
     loginEnv: [],
+    // Its "api-key" sign-in reads CODEX_API_KEY or OPENAI_API_KEY, and Codex saves it to its home's auth.json.
+    acpAuth: [{ methodId: "api-key", env: ["CODEX_API_KEY", "OPENAI_API_KEY"] }],
+    // So it never replaces, or runs on, the ChatGPT sign-in of the person's own Codex CLI.
+    ownHome: { env: "CODEX_HOME", path: [".sochen", "codex-acp"] },
     detect: { env: true },
     terms: terms("https://learn.chatgpt.com/docs/auth", "https://openai.com/policies/row-terms-of-use"),
   },
@@ -435,6 +447,8 @@ export const REGISTRY = [
     },
     apiKeyEnv: ["XAI_API_KEY"],
     loginEnv: [],
+    // Its docs' ACP client signs in with xai.api_key when XAI_API_KEY is set; the agent accepts it unoffered.
+    acpAuth: [{ methodId: "xai.api_key", env: ["XAI_API_KEY"], meta: { headless: true }, documented: "https://docs.grok.com/build/cli/headless-scripting" }],
     // A stored sign-in wins over the key, so its presence does not decide.
     detect: null,
     manualApiKey: true,

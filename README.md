@@ -153,7 +153,8 @@ Then read [Your first task](docs/guide/first-task.md) and
 
 The test gate finds your test command on its own: the `package.json`
 test script (with npm, pnpm, yarn or bun, from your lockfile), then
-`cargo test`, `go test ./...` or `python -m pytest -q`. To choose it
+`cargo test`, `go test ./...` or `python3 -m pytest -q` (`python` or
+`py` when that is the one on your `PATH`). To choose it
 yourself, and the dev server **Run** starts, add a `.sochen.json`:
 
 ```json

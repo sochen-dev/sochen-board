@@ -37,7 +37,8 @@ at least one test that ran. Red or unclear holds the queue and says why.
 It finds the test command in this order: `.sochen.json` with
 `{ "test": "…" }`; the `package.json` test script, with the package
 manager its lockfile names; `cargo test`, `go test ./...` or
-`python -m pytest -q`. `.sochen.json` can also name the dev server **Run**
+`python3 -m pytest -q` (`python`, or `py` on Windows, when that is the
+one on your `PATH`). `.sochen.json` can also name the dev server **Run**
 starts: `{ "test": "pnpm test", "run": "pnpm dev --port $PORT" }`.
 
 ## Finishing

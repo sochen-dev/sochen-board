@@ -46,9 +46,13 @@
 !macroend
 
 ; Uninstalling asks whether to keep the person's data. An update, or a
-; silent uninstall, always keeps it.
+; silent uninstall, always keeps it. Start at login goes either way: it
+; would point at the program being removed (the value name is the app's
+; id, as main/index.mjs registers it).
 !macro customUnInstall
   ${ifNot} ${isUpdated}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "dev.sochen.board"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "dev.sochen.board"
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also remove your Sochen Board data?$\r$\n$\r$\nYes removes your settings, the local history of tasks and runs, connected-service tokens, team keys and session recordings from this computer.$\r$\n$\r$\nNo keeps them for a later install.$\r$\n$\r$\nTask worktrees in %LOCALAPPDATA%\sochen\wt stay either way: they may hold work you have not merged." /SD IDNO IDNO sochenKeepData
       SetShellVarContext current
       RMDir /r "$APPDATA\${PRODUCT_NAME}"

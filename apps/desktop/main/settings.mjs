@@ -18,7 +18,8 @@ export const DEFAULTS = {
   // ~/.claude/CLAUDE.md and rules (see userMemoryExcludes).
   useMySettings: true,
   codexModel: null, // null: whatever ~/.codex/config.toml says
-  openAtLogin: true,
+  // Off until the person turns it on in Settings (autostart.mjs applies it).
+  openAtLogin: false,
   notify: true,
   theme: "system", // system | dark | light
   shortcut: "CommandOrControl+Shift+Space",

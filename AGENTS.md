@@ -40,7 +40,8 @@ agent. Read them before your first change.
   with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
   `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
   `context-help.mjs`, `integrations.mjs`, `secrets.mjs`, `factories.mjs`,
-  `me.mjs`, `updates.mjs`, `effects.mjs` (Slack, the tray and the team
+  `me.mjs`, `updates.mjs`, `autostart.mjs` (start at login: an XDG
+  autostart entry on Linux), `effects.mjs` (Slack, the tray and the team
   list on their own change signal, never on the windows' push),
   `throttle.mjs`, `slices.mjs` (the state in versioned slices: each
   window subscribes to the slices it draws and is sent only those that

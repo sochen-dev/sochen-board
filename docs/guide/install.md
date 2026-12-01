@@ -71,6 +71,20 @@ it already; elsewhere install "AppIndicator and KStatusNotifierItem
 Support"). Without it, open the window from the applications menu, or
 press `Ctrl Shift Space` for the popup.
 
+## Start at login
+
+Off until you turn it on in **Agents and settings → Settings → Start at
+login**. Then Sochen Board starts in the tray when you log in, without
+opening its window.
+
+- **Windows installer:** it is registered as a Windows startup app.
+- **Linux:** it writes `~/.config/autostart/sochen-board.desktop`
+  (`$XDG_CONFIG_HOME/autostart` when that is set), pointing at the
+  AppImage you started it from or at the installed program, and deletes
+  it when you turn it off. If you move the AppImage, turn it off and on
+  again.
+- **Portable zip:** not offered, because the folder can be moved.
+
 ## Updates
 
 The last step of the first-run setup asks whether to check for updates;
@@ -119,3 +133,4 @@ stays in these folders; delete them to remove it:
 | Recordings and per-task agent files | `~/.sochen` | `%USERPROFILE%\.sochen` |
 | Task worktrees | `~/.local/share/sochen/wt` | `%LOCALAPPDATA%\sochen\wt` |
 | A downloaded update | `~/.cache/sochen-board-updater` | `%LOCALAPPDATA%\sochen-board-updater` |
+| Start at login (if you turned it on) | `~/.config/autostart/sochen-board.desktop` | removed by the uninstaller |

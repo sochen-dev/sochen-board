@@ -544,6 +544,8 @@ export interface AppState {
   hooks: { on: boolean; error: string | null };
   context: ContextStatus | null;
   updates: UpdateStatus | null;
+  /** Whether this copy can start at login (autostart.mjs): not the portable zip, not from source. */
+  loginItem: { supported: boolean; reason: string | null };
   today: Digest;
   usage: { agentMs: number; turns: number; green: number; merged: number; costUsd: number | null };
   runs: Run[];

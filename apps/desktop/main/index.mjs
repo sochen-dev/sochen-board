@@ -74,6 +74,7 @@ import { trayPixels } from "./tray-icon.mjs";
 import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
 import { UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
+import { applyLoginItem, loginItemSupport } from "./autostart.mjs";
 
 const APP_ID = "dev.sochen.board";
 // Windows routes notification button clicks to the app through this COM id.
@@ -132,6 +133,8 @@ let integrations = null; // connected services; their tokens never leave this pr
 let team = null; // this computer's team, if any (team.mjs)
 let updates = null; // the update check, off until the person says yes (updates.mjs)
 let askedAboutUpdates = false;
+let loginItem = { kind: null, reason: null }; // how this copy starts at login (autostart.mjs)
+let appliedLogin = null; // the start-at-login choice last applied, so a save of another setting leaves it alone
 let trayHasRestart = false;
 const repoTags = new Map(); // "<team id>|<repo path>" → the repo's tag, once git has said its remote
 let tray = null;
@@ -361,6 +364,7 @@ function sliceValues(names) {
       hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
       context: contextHelp?.status() ?? null,
       updates: updates?.view() ?? null,
+      loginItem: { supported: Boolean(loginItem.kind), reason: loginItem.reason },
       me: { name: displayName(), suggested: SUGGESTED_NAME },
       passkeys: passkeyCount(),
       platform: process.platform,
@@ -1207,7 +1211,11 @@ function applySettings() {
   fleet.defaults.settingSources = s.useMySettings ? null : "project,local";
   fleet.defaults.codexModel = s.codexModel || null;
   // Started at login, the app waits in the tray instead of opening its window.
-  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: Boolean(s.openAtLogin), args: ["--hidden"] });
+  if (appliedLogin !== Boolean(s.openAtLogin)) {
+    appliedLogin = Boolean(s.openAtLogin);
+    // On Windows the registry value is named after the app's id; the uninstaller removes it by that name.
+    applyLoginItem(appliedLogin, { support: loginItem, electronLogin: (o) => app.setLoginItemSettings({ ...o, name: APP_ID }), log });
+  }
   globalShortcut.unregisterAll();
   if (s.shortcut) {
     try {
@@ -1781,9 +1789,11 @@ if (!app.requestSingleInstanceLock()) {
     // Teams: secrets in a safeStorage-encrypted file; nothing connects until the person creates or joins one.
     if (process.platform === "linux" && settings.get().teamPlainVault) safeStorage.setUsePlainTextEncryption?.(true);
     // Updates: nothing loads or connects until the person turns checks on.
+    const install = updateSupport({ packaged: app.isPackaged, platform: process.platform, env: process.env, execPath: process.execPath, productName: app.getName() });
+    loginItem = loginItemSupport({ packaged: app.isPackaged, platform: process.platform, support: install });
     updates = createUpdates({
       settings,
-      support: updateSupport({ packaged: app.isPackaged, platform: process.platform, env: process.env, execPath: process.execPath, productName: app.getName() }),
+      support: install,
       load: async () => {
         guardUpdaterSession(electronSession.fromPartition(UPDATER_PARTITION, { cache: false }), { log });
         const { default: updater } = await import("electron-updater");

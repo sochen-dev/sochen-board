@@ -14,6 +14,12 @@
  * runtime. The command finds the app through an owner-only file the app
  * writes when it listens, so nothing in these settings names a port or
  * holds a secret, and with the app closed the hooks do nothing at all.
+ * With the app uninstalled (or the AppImage deleted) they do nothing
+ * either: each command first checks that the program and script are
+ * still there. The Windows uninstaller takes them out
+ * (`--remove-claude-hooks`, removeInstalled()); on Linux a package's
+ * removal script runs as root and cannot know whose settings to edit, so
+ * the guard is what keeps a leftover entry harmless there.
  */
 import { randomBytes } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -57,12 +63,19 @@ const psQuote = (text) => `'${String(text).replace(/['\u2018\u2019\u201A\u201B]/
  * Node only when ELECTRON_RUN_AS_NODE is set) on the helper script.
  * Claude Code runs a command through sh on Linux and macOS; on Windows
  * PowerShell is asked for by name, since Git Bash may not be installed.
+ * When the program or the script is gone (uninstalled, a deleted
+ * AppImage), the command does nothing and succeeds, instead of failing on
+ * every prompt.
  */
 export function hookHandler({ runner, script, platform = process.platform, timeout }) {
   if (platform === "win32") {
-    return { type: "command", shell: "powershell", command: `$env:ELECTRON_RUN_AS_NODE='1'; & ${psQuote(runner)} ${psQuote(script)}`, timeout };
+    const r = psQuote(runner);
+    const s = psQuote(script);
+    return { type: "command", shell: "powershell", command: `if ((Test-Path -LiteralPath ${r}) -and (Test-Path -LiteralPath ${s})) { $env:ELECTRON_RUN_AS_NODE='1'; & ${r} ${s} }`, timeout };
   }
-  return { type: "command", command: `ELECTRON_RUN_AS_NODE=1 ${shQuote(runner)} ${shQuote(script)}`, timeout };
+  const r = shQuote(runner);
+  const s = shQuote(script);
+  return { type: "command", command: `if [ -x ${r} ] && [ -f ${s} ]; then ELECTRON_RUN_AS_NODE=1 ${r} ${s}; fi`, timeout };
 }
 
 /**
@@ -180,6 +193,18 @@ export async function install(launch, file = claudeSettingsFile(), platform = pr
 
 export async function uninstall(file = claudeSettingsFile()) {
   await save(file, withoutOurs(await readSettings(file)));
+}
+
+/**
+ * For the uninstaller: take Sochen Board's hooks out if they are there,
+ * and leave the file alone (no backup, no rewrite, no new file) if not.
+ * Resolves to whether the file changed.
+ */
+export async function removeInstalled(file = claudeSettingsFile()) {
+  const settings = await readSettings(file);
+  if (!ourHandlers(settings).length) return false;
+  await save(file, withoutOurs(settings));
+  return true;
 }
 
 /**

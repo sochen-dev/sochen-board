@@ -124,6 +124,23 @@ and compare the hash with the line for that file in `SHA256SUMS`.
 - **.deb:** `sudo apt remove sochen-board`. **.rpm:** `sudo dnf remove sochen-board`.
 - **AppImage or zip:** delete the file or folder.
 
+**Claude Code hooks.** If you turned on **Claude Code sessions from my
+terminal**, Sochen Board added hooks to `~/.claude/settings.json`. The
+Windows uninstaller takes them out (only Sochen Board's, keeping a
+backup in `settings.json.sochen-backup`). On Linux and with the portable
+zip, turn that setting off before you uninstall, or take them out from a
+terminal before you remove the program:
+
+```sh
+sochen-board --remove-claude-hooks                              # .deb, .rpm
+./sochen-board-<version>-x86_64.AppImage --remove-claude-hooks  # AppImage
+& '.\Sochen Board.exe' --remove-claude-hooks                    # portable zip, PowerShell
+```
+
+A package's removal script runs as root and cannot know whose settings
+to edit, so it leaves them. Hooks left behind are harmless: each one
+checks that Sochen Board is still installed and otherwise does nothing.
+
 On Linux, and after a Windows uninstall where you kept your data, it
 stays in these folders; delete them to remove it:
 

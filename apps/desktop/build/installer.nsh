@@ -51,6 +51,10 @@
 ; id, as main/index.mjs registers it).
 !macro customUnInstall
   ${ifNot} ${isUpdated}
+    ; Sochen Board's Claude Code hooks, if the person turned them on: the
+    ; app takes out its own entries (JSON, backed up, written atomically),
+    ; which NSIS cannot do soundly. It runs before the files are removed.
+    ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --remove-claude-hooks'
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "dev.sochen.board"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "dev.sochen.board"
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also remove your Sochen Board data?$\r$\n$\r$\nYes removes your settings, the local history of tasks and runs, connected-service tokens, team keys and session recordings from this computer.$\r$\n$\r$\nNo keeps them for a later install.$\r$\n$\r$\nTask worktrees in %LOCALAPPDATA%\sochen\wt stay either way: they may hold work you have not merged." /SD IDNO IDNO sochenKeepData

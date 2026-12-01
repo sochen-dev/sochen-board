@@ -1744,7 +1744,15 @@ function lockNetwork(ses) {
   });
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (process.argv.includes("--remove-claude-hooks")) {
+  // Run by the Windows uninstaller before the files go (and by hand on
+  // Linux, see docs/guide/install.md): take Sochen Board's hooks out of
+  // Claude Code's settings, if it added them, and exit. No window, no lock.
+  claudeHooks.removeInstalled().then(
+    (removed) => log(removed ? "Claude Code hooks: removed Sochen Board's entries" : "Claude Code hooks: none of Sochen Board's to remove"),
+    (err) => log(`Claude Code hooks: ${err.message}`),
+  ).finally(() => app.exit(0));
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.setAppUserModelId(APP_ID);

@@ -83,6 +83,15 @@ test("updates come from the project's own GitHub Releases, and builds never publ
   for (const name of ["dist", "dist:win", "dist:linux"]) assert.match(pkg.scripts[name], /--publish never/);
 });
 
+test("the Windows uninstaller has the app take its Claude Code hooks out before its files go, and the app knows the switch", () => {
+  const nsis = readFileSync(join(DESKTOP, "build", "installer.nsh"), "utf8");
+  const uninstall = nsis.slice(nsis.indexOf("!macro customUnInstall"));
+  assert.match(uninstall, /ExecWait '"\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}" --remove-claude-hooks'/);
+  assert.ok(uninstall.indexOf("--remove-claude-hooks") < uninstall.indexOf("!macroend"));
+  const main = readFileSync(join(DESKTOP, "main", "index.mjs"), "utf8");
+  assert.match(main, /process\.argv\.includes\("--remove-claude-hooks"\)\) \{\s*(\/\/.*\s*)*claudeHooks\.removeInstalled\(\)/);
+});
+
 test("the app ships its LICENSE and NOTICE, and third-party notices the build writes fresh each time", () => {
   const resources = Object.fromEntries(build.extraResources.map((r) => [r.to, r.from]));
   assert.equal(resources.LICENSE, "../../LICENSE");

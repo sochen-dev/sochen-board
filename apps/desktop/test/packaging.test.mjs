@@ -142,6 +142,13 @@ test("every module the app ships is one it loads: nothing dead, no repo scripts,
   assert.ok(!excluded("node_modules/@sochen/sync/src/protocol.mjs"), "the request signature the team client needs");
 });
 
+test("the Linux menu entry's Comment is the short one: electron-builder writes linux.description there", () => {
+  // app-builder-lib's LinuxTargetHelper sets Comment from the target's description, over desktop.entry.Comment.
+  assert.equal(build.linux.description, build.linux.desktop.entry.Comment);
+  assert.ok(build.linux.description.length <= 80, "a tooltip, not a paragraph");
+  for (const target of ["deb", "rpm", "appImage"]) assert.equal(build[target]?.description, undefined, `${target} keeps the same Comment`);
+});
+
 test("the Windows uninstaller has the app take its Claude Code hooks out before its files go, and the app knows the switch", () => {
   const nsis = readFileSync(join(DESKTOP, "build", "installer.nsh"), "utf8");
   const uninstall = nsis.slice(nsis.indexOf("!macro customUnInstall"));

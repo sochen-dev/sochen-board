@@ -75,6 +75,20 @@
       "!**/node_modules/@sochen/*/test/**",
       "!**/*.map"
     ],
+    "extraFiles": [
+      {
+        "from": "../../LICENSE",
+        "to": "LICENSE"
+      },
+      {
+        "from": "../../NOTICE",
+        "to": "NOTICE"
+      },
+      {
+        "from": "dist/renderer/THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
+      }
+    ],
     "asarUnpack": [
       "**/node_modules/@sochen/engine/src/permission-mcp.mjs",
       "main/context-watchdog.mjs",

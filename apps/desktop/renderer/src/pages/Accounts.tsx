@@ -21,6 +21,7 @@ const DETECTED: Record<AgentInfo["auth"], string> = {
 
 function AgentCard({ a, apiKey, onApiKey }: { a: AgentInfo; apiKey: boolean; onApiKey: (on: boolean) => void }) {
   const ready = a.available;
+  const signedOut = ready && a.signIn?.state === "signed-out";
   return (
     <div className="card card-pad" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div className="row" style={{ alignItems: "flex-start" }}>
@@ -31,7 +32,9 @@ function AgentCard({ a, apiKey, onApiKey }: { a: AgentInfo; apiKey: boolean; onA
             {ready ? `${a.path ?? "found"}${a.version ? ` · ${a.version}` : ""}` : (a.reason ?? "not installed")}
           </span>
         </span>
-        {ready ? (
+        {signedOut ? (
+          <span className="muted">{a.login ? "Not signed in" : "No API key"}</span>
+        ) : ready ? (
           <span className="row" style={{ gap: 6 }}><span className="status-dot" aria-hidden="true" />Ready</span>
         ) : (
           <span className="muted">Not installed</span>
@@ -50,14 +53,16 @@ function AgentCard({ a, apiKey, onApiKey }: { a: AgentInfo; apiKey: boolean; onA
       {ready && a.signIn && (
         <div className="row wrap" style={{ justifyContent: "space-between", padding: "8px 12px", borderRadius: 6, background: "var(--raised)" }}>
           <span>
-            {a.signIn.state === "signed-in" ? a.signIn.detail : a.signIn.state === "signed-out" ? "Not signed in" : "Sign-in: not reported"}
+            {a.signIn.state === "signed-in" ? a.signIn.detail : a.signIn.state === "signed-out" ? (a.login ? "Not signed in" : a.signIn.detail) : "Sign-in: not reported"}
             <span className="muted">{a.signIn.source ? ` · as ${a.signIn.source} reports it` : ""}</span>
           </span>
           {a.login && a.signIn.state !== "signed-in" && <CopyLine text={a.login} />}
         </div>
       )}
       {ready && a.signIn?.state === "unknown" && a.id === "claude" && <span className="hint">{a.signIn.detail}</span>}
-      {ready && a.signIn?.state === "signed-out" && <span className="hint">Run it in a terminal. The CLI opens its own sign-in and keeps the login; this page shows it when you refresh.</span>}
+      {signedOut && (
+        <span className="hint">{a.login ? "Run it in a terminal. The CLI opens its own sign-in and keeps the login; this page shows it when you refresh." : a.signInHow}</span>
+      )}
       {!ready && <InstallHelp a={a} />}
       {!ready && <span className="hint">Install it yourself{a.login ? <>, sign in with <code className="mono">{a.login}</code> in a terminal,</> : ","} then refresh.</span>}
     </div>
@@ -334,6 +339,9 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               </Row>
               <Row label="Show the pill above the taskbar"><Toggle label="Show the pill" checked={s.pill} onChange={(v) => set({ pill: v })} /></Row>
               <Row label="Start at login"><Toggle label="Start at login" checked={s.openAtLogin} onChange={(v) => set({ openAtLogin: v })} /></Row>
+              <Row label="Version" hint="Apache-2.0. LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt are in the app's folder.">
+                <span className="mono muted">Sochen Board {state.appVersion}</span>
+              </Row>
               <UpdatesRow updates={state.updates} />
               <Row label="Hold workflow runs on battery" hint="No run starts or resumes until the computer is plugged in."><Toggle label="Hold workflow runs on battery" checked={s.pauseRunsOnBattery} onChange={(v) => set({ pauseRunsOnBattery: v })} /></Row>
               <Row label="Draw with the graphics card" hint="Turn off if the window flickers or goes blank: drawing is then done in software. Applies the next time Sochen Board starts."><Toggle label="Draw with the graphics card" checked={s.hardwareAcceleration !== false} onChange={(v) => set({ hardwareAcceleration: v })} /></Row>

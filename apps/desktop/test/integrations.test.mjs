@@ -72,6 +72,9 @@ test("tokens are encrypted on disk, readable only by this user, and refused with
 
   const plain = new SecretBox({ file: join(dir, "p.json"), safeStorage: fakeSafeStorage("basic_text"), platform: "linux" });
   await assert.rejects(plain.set("github", TOKEN), /No keyring is running/);
+  // Linux with no keyring at all: Electron reports no encryption; the page still says what to start.
+  const bare = new SecretBox({ file: join(dir, "b.json"), safeStorage: fakeSafeStorage("unknown", false), platform: "linux" });
+  assert.match(bare.available().reason, /No keyring is running \(GNOME Keyring or KWallet\).*Start or unlock one/);
   const none = new SecretBox({ file: join(dir, "n.json"), safeStorage: fakeSafeStorage("dpapi", false), platform: "win32" });
   await assert.rejects(none.set("github", TOKEN), /no way to encrypt/);
 });

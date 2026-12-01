@@ -62,5 +62,6 @@ export function connect(id, { config = {}, token, fetch, sleep, log, base = null
   if (!token) throw new IntegrationError(`${spec.label} is not connected`, { service: id });
   const hosts = base ? [new URL(base).host] : spec.hosts(config);
   const http = createHttp({ service: id, hosts, secrets: [token], fetch, sleep, log, timeoutMs, retries, maxWaitMs });
-  return { id, label: spec.label, hosts, http, ...spec.create({ config, token, http, base }) };
+  // No base: the connector's own address. A null would reach a connector's `base = API` default as null.
+  return { id, label: spec.label, hosts, http, ...spec.create({ config, token, http, ...(base ? { base } : {}) }) };
 }

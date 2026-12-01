@@ -32,6 +32,15 @@ test("the digest counts only what the log shows", () => {
   });
 });
 
+test("one merge counts once, even when it was written down twice", () => {
+  const d = digest([
+    { type: "merged", id: "t1", sha: "abc1234", files: 2 },
+    { type: "merged", id: "t1", sha: "abc1234", confirmedBy: "typed" },
+    { type: "merged", id: "t2", sha: "def5678" },
+  ]);
+  assert.equal(d.merged, 2);
+});
+
 test("events survive a restart, and old ones are dropped", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sochen-journal-"));
   const file = join(dir, "board.db");

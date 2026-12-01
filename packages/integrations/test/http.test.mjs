@@ -126,6 +126,15 @@ test("a write that times out is not repeated and may have happened; a 4xx is per
   assert.match(bad.message, /422 Validation Failed/);
 });
 
+test("an HTML error page becomes its title in the error, never its markup", async () => {
+  const page = '<html>\n<head>\n<meta http-equiv="Content-Type" content="text/html;charset=utf-8"/>\n<title>Error 404 Not Found</title>\n</head>\n<body><h2>HTTP ERROR 404</h2></body>\n</html>\n';
+  const fetch = async () => new Response(page, { status: 404, headers: { "content-type": "text/html" } });
+  const http = createHttp({ service: "hubspot", hosts: ["api.hubapi.com"], fetch, retries: 0 });
+  const err = await http.post("https://api.hubapi.com/x", { json: {} }).catch((e) => e);
+  assert.equal(err.message, "hubspot: 404 Error 404 Not Found");
+  assert.doesNotMatch(err.message, /<|meta|body/);
+});
+
 test("tokens are redacted from errors, even when the service echoes them back", async () => {
   const s = await serve([{ method: "GET", path: "/user", reply: (req) => ({ status: 401, json: { message: `Bad credentials: ${req.headers.authorization}` } }) }]);
   const lines = [];

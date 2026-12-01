@@ -149,7 +149,13 @@ function summary(data, text) {
     const found = parts.filter((p) => typeof p === "string" && p.trim());
     if (found.length) return [...new Set(found)].join(": ");
   }
-  return String(text ?? "").replace(/\s+/g, " ").trim();
+  const plain = String(text ?? "");
+  // An HTML error page (a proxy's or the service's front door): its title, not its markup.
+  if (/^\s*(<!doctype html|<html)/i.test(plain)) {
+    const title = /<title[^>]*>([^<]*)<\/title>/i.exec(plain)?.[1];
+    return (title ?? "").replace(/\s+/g, " ").trim();
+  }
+  return plain.replace(/\s+/g, " ").trim();
 }
 
 const clip = (text, max = 300) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);

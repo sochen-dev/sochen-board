@@ -138,7 +138,8 @@ function YourName({ name, suggested, save }: { name: string | null; suggested: s
 }
 
 const CONTEXT_STATE: Record<ContextStatus["state"], string> = {
-  idle: "Off until a task needs it",
+  disabled: "Off",
+  idle: "On; starts when a task needs it",
   missing: "Not found",
   starting: "Starting…",
   running: "Running",
@@ -147,35 +148,38 @@ const CONTEXT_STATE: Record<ContextStatus["state"], string> = {
   off: "Off until Sochen Board restarts",
 };
 
-function ContextHelp({ status, path, save }: { status: ContextStatus | null; path: string | null; save: (path: string | null) => void }) {
+function ContextHelp({ status, on, path, save, toggle }: { status: ContextStatus | null; on: boolean; path: string | null; save: (path: string | null) => void; toggle: (on: boolean) => void }) {
   const [draft, setDraft] = useState(path ?? "");
   useEffect(() => setDraft(path ?? ""), [path]);
   const commit = () => {
     const next = draft.trim() || null;
     if (next !== (path ?? null)) save(next);
   };
-  const state = status?.state ?? "idle";
+  const state = status?.state ?? (on ? "idle" : "disabled");
+  // The copy the app ships is named, not shown as a long path (the path is in the tooltip).
+  const where = status?.via === "bundled" ? "built in" : status?.command ?? "";
   const detail = state === "running"
-    ? `${status?.command ?? ""} · ${status?.version ? `version ${status.version}` : "version not reported"}`
-    : state === "idle"
-      ? status?.command ?? ""
+    ? `${status?.version ? `version ${status.version}` : "version not reported"} · ${where}`
+    : state === "idle" || (state === "disabled" && status?.command)
+      ? where
       : status?.reason ?? "";
   return (
     <Row
       label="Context help"
-      hint="In long agent sessions, keeps the file views, command output and errors the next steps need when the agent's history is compacted, and passes them to a fresh agent that takes over a task. It runs on this computer, and what it keeps stays here."
+      hint="In long agent sessions, keeps the file views, command output and errors the next steps need when the agent's history is compacted, and passes them to a fresh agent that takes over a task. It ships with Sochen Board, runs on this computer, and what it keeps stays here."
     >
       <span style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end", minWidth: 260, maxWidth: 360 }}>
         <span className="row" style={{ gap: 6 }}>
           {state === "running" && <span className="status-dot" aria-hidden="true" />}
           <span>{CONTEXT_STATE[state]}</span>
+          <Toggle label="Context help" checked={on} onChange={toggle} />
         </span>
-        {detail && <span className="mono muted ellipsis" style={{ maxWidth: "100%" }} title={detail}>{detail}</span>}
+        {detail && <span className="mono muted ellipsis" style={{ maxWidth: "100%" }} title={status?.command ?? detail}>{detail}</span>}
         <input
           className="field mono"
           style={{ width: "100%" }}
           aria-label="Context server path"
-          placeholder="pagefault-server on PATH"
+          placeholder="Built-in pagefault-server"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
@@ -339,7 +343,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               <Row label="Draw with the graphics card" hint="Turn off if the window flickers or goes blank: drawing is then done in software. Applies the next time Sochen Board starts."><Toggle label="Draw with the graphics card" checked={s.hardwareAcceleration !== false} onChange={(v) => set({ hardwareAcceleration: v })} /></Row>
               <Row label="Use my Claude Code settings and CLAUDE.md" hint="Off starts Claude Code with only the repo's own settings."><Toggle label="Use my Claude Code settings" checked={s.useMySettings} onChange={(v) => set({ useMySettings: v })} /></Row>
               <TerminalSessions hooks={state.hooks} />
-              <ContextHelp status={state.context} path={s.contextServerPath ?? null} save={(path) => set({ contextServerPath: path })} />
+              <ContextHelp status={state.context} on={s.contextHelp === true} path={s.contextServerPath ?? null} save={(path) => set({ contextServerPath: path })} toggle={(on) => set({ contextHelp: on })} />
               <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–9 sections · in Needs you: J K A D R">
                 <span className="mono muted">{s.shortcut.replace("CommandOrControl", "Ctrl")}: the popup</span>
               </Row>

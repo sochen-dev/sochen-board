@@ -1460,10 +1460,13 @@ function registerIpc() {
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
+    if ("contextHelp" in patch) patch.contextHelp = patch.contextHelp === true;
     if ("apiKeyAgents" in patch) patch.apiKeyAgents = cleanApiKeyAgents(patch.apiKeyAgents);
-    const contextPath = settings.get().contextServerPath;
+    const { contextServerPath: contextPath, contextHelp: contextOn } = settings.get();
     await settings.set(patch);
-    if ("contextServerPath" in patch && patch.contextServerPath !== contextPath) await contextHelp?.setPath();
+    const contextChanged =
+      ("contextServerPath" in patch && patch.contextServerPath !== contextPath) || ("contextHelp" in patch && patch.contextHelp !== contextOn);
+    if (contextChanged) await contextHelp?.reset();
     if ("apiKeyAgents" in patch) agents = catalog();
     applySettings();
     if ("pill" in patch) syncPill();
@@ -1806,10 +1809,11 @@ if (!app.requestSingleInstanceLock()) {
     fleet = new Fleet({ log, defaults: { verify: true }, policy: agentPolicy });
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
-    // Context help starts with the first task that asks for it, and fails open.
+    // Context help, once turned on, starts with the first task that asks for it, and fails open.
     contextHelp = createContextHelp({
       dataDir: app.getPath("userData"),
       binaryPath: () => settings.get().contextServerPath,
+      enabled: () => settings.get().contextHelp === true,
       log,
       onChange: () => pushState(),
     });

@@ -41,7 +41,10 @@ export const DEFAULTS = {
   // The timeline's zoom and the agent groups folded away.
   zoom: "today", // 1h | today | since
   collapsedAgents: [],
-  // The local context server for long sessions; null looks on PATH. Never downloaded.
+  // Context help: the local context server for long sessions. Off until the person turns it on.
+  contextHelp: false,
+  // Another pagefault-server to run instead of the one the app ships; null uses the app's own,
+  // then PATH. Never downloaded.
   contextServerPath: null,
   // Connected services: settings, account names and ticked fields, per service.
   // Never a token: those are in integrations.secrets.json, encrypted (secrets.mjs).
@@ -94,8 +97,11 @@ export class Settings {
       return this.value;
     }
     try {
-      this.value = { ...DEFAULTS, ...JSON.parse(text) };
+      const saved = JSON.parse(text);
+      this.value = { ...DEFAULTS, ...saved };
       for (const key of RETIRED) delete this.value[key];
+      // Before the switch, naming a server in settings was how context help got turned on.
+      if (!("contextHelp" in saved) && saved.contextServerPath) this.value.contextHelp = true;
     } catch {
       await rename(this.file, `${this.file}.broken-${Date.now()}`).catch(() => {});
     }

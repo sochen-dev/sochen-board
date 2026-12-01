@@ -22,6 +22,24 @@ test("a first launch has no settings file, so the setup shows; an older settings
   assert.deepEqual([again.get().displayName, again.get().setupDone], ["Ana", false]);
 });
 
+test("context help is off until turned on; a server path named before the switch counts as on", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-settings-"));
+  const fresh = new Settings(join(dir, "fresh.json"));
+  assert.equal((await fresh.load()).contextHelp, false);
+
+  const older = join(dir, "older.json");
+  await writeFile(older, JSON.stringify({ contextServerPath: join(dir, "pagefault-server") }));
+  assert.equal((await new Settings(older).load()).contextHelp, true);
+
+  const chosen = join(dir, "chosen.json");
+  await writeFile(chosen, JSON.stringify({ contextHelp: false, contextServerPath: join(dir, "pagefault-server") }));
+  assert.equal((await new Settings(chosen).load()).contextHelp, false);
+
+  const plain = join(dir, "plain.json");
+  await writeFile(plain, JSON.stringify({ repos: [] }));
+  assert.equal((await new Settings(plain).load()).contextHelp, false);
+});
+
 test("drawing with the graphics card is on unless the settings file says false, read before the app is ready", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sochen-settings-"));
   assert.equal(hardwareAccelerationOn(join(dir, "missing.json")), true);

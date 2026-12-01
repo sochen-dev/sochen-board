@@ -17,15 +17,12 @@
  * in ~/.codex/config.toml, which may name a model the plan cannot use.
  */
 import { spawnAgent } from "../acp.mjs";
-import { launchEnv, resolveAgentBinary } from "../agent-bin.mjs";
+import { commandFromLine, launchEnv, resolveAgentBinary } from "../agent-bin.mjs";
 import { terminateProcessTree } from "./process.mjs";
 
 export function codexSpec() {
-  const override = process.env.SOCHEN_CODEX?.trim();
-  if (override) {
-    const parts = override.split(/\s+/);
-    return { label: "codex", command: parts[0], args: parts.slice(1), overridden: true };
-  }
+  const override = commandFromLine(process.env.SOCHEN_CODEX);
+  if (override) return { label: "codex", ...override, overridden: true };
   const found = resolveAgentBinary("codex");
   return { label: "codex", command: found?.command ?? "codex", args: found?.args ?? [] };
 }

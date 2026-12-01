@@ -40,7 +40,7 @@ import { AGENTS, Recorder, acpArchiveDir, resolveAgent } from "./acp.mjs";
 import { REGISTRY } from "./agents/registry.mjs";
 import { launchRefusal } from "./agents/official.mjs";
 import { TranscriptBuilder } from "./acp-doc.mjs";
-import { resolveAgentBinary } from "./agent-bin.mjs";
+import { commandFromLine, resolveAgentBinary } from "./agent-bin.mjs";
 import { AgentUseError, INTERACTIVE, policyFor, useRefusal } from "./agent-policy.mjs";
 import { ClaudeStreamBuilder } from "./claude-stream.mjs";
 import { ContextLink, handoffPrompt } from "./context-link.mjs";
@@ -128,7 +128,7 @@ function commandExists(command, env = process.env) {
 
 /** Honest local readiness; no child process is started by this check. */
 export function fleetAgentCatalog(env = process.env, policy = policyFor) {
-  const overrideCommand = (name) => String(env[name] ?? "").trim().split(/\s+/)[0] || null;
+  const overrideCommand = (name) => commandFromLine(env[name])?.command ?? null;
   const found = (command) => commandExists(command, env) || resolveAgentBinary(command, { env }) !== null;
   const requirementsFor = (id, entry) => {
     if (id === "claude") return [overrideCommand("SOCHEN_CLAUDE") ?? "claude"];

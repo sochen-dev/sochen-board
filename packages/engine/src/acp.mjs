@@ -18,6 +18,7 @@ import { appendFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { commandFromLine, splitCommandLine, windowsCmdLine } from "./agent-bin.mjs";
 import { REGISTRY, launchFor } from "./agents/registry.mjs";
 
 /** Where recorded ACP sessions land. */
@@ -46,15 +47,15 @@ export function resolveAgent(agent) {
     // SOCHEN_ACP_HERMES="…" swaps the launch command for a known
     // agent — a custom install, a wrapper, a pinned version — while it
     // keeps its name everywhere it's shown.
-    const override = AGENTS[agent].fixed ? null : process.env[`SOCHEN_ACP_${agent.toUpperCase()}`];
+    const override = AGENTS[agent].fixed ? null : commandFromLine(process.env[`SOCHEN_ACP_${agent.toUpperCase()}`]);
     if (override) {
-      const parts = override.trim().split(/\s+/);
       // Not the agent's own launch: it gets no login token of the agent's (agent-bin's launchEnv).
-      return { label: AGENTS[agent].label, command: parts[0], args: parts.slice(1), overridden: true };
+      return { label: AGENTS[agent].label, ...override, overridden: true };
     }
     return AGENTS[agent];
   }
-  const parts = String(agent).trim().split(/\s+/);
+  const parts = splitCommandLine(agent);
+  if (!parts.length) parts.push(String(agent));
   const named = parts.length > 1 ? parts.at(-1) : parts[0];
   const label =
     named
@@ -68,10 +69,11 @@ export function resolveAgent(agent) {
  * Launch an agent as a child process.
  *
  * A resolved executable is spawned directly everywhere (see
- * agent-bin.mjs). An unresolved Windows `.cmd` shim still needs a
- * shell, and a shell handed a *separate* args array concatenates them
- * unescaped (Node's DEP0190), so for that case alone we build one
- * command string and quote every argument ourselves.
+ * agent-bin.mjs). An unresolved Windows `.cmd` shim (or a bare name
+ * that may be one) still needs cmd.exe, and a shell handed a *separate*
+ * args array concatenates them unescaped (Node's DEP0190), so for that
+ * case alone we build the one line cmd.exe reads, every part quoted
+ * (windowsCmdLine), and pass it verbatim.
  */
 export function spawnAgent(spec, cwd, env = process.env) {
   const stdio = ["pipe", "pipe", "pipe"];
@@ -82,9 +84,8 @@ export function spawnAgent(spec, cwd, env = process.env) {
   if (process.platform !== "win32" || /\.exe$/i.test(spec.command)) {
     return spawn(spec.command, spec.args, { cwd, stdio, env: childEnv, windowsHide: true });
   }
-  const quote = (a) => `"${String(a).replaceAll('"', '\\"')}"`;
-  const line = [spec.command, ...spec.args.map(quote)].join(" ");
-  return spawn(line, { cwd, stdio, env: childEnv, shell: true, windowsHide: true });
+  const line = windowsCmdLine(spec.command, spec.args);
+  return spawn("cmd.exe", ["/d", "/s", "/c", line], { cwd, stdio, env: childEnv, windowsHide: true, windowsVerbatimArguments: true });
 }
 
 /**

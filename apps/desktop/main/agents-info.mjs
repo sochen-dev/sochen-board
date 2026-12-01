@@ -15,7 +15,7 @@
  * with agentEnv, so no API key reaches it.
  */
 import { execFile } from "node:child_process";
-import { agentEnv, resolveAgentBinary } from "@sochen/engine/agent-bin.mjs";
+import { agentEnv, commandFromLine, resolveAgentBinary, windowsCmdLine } from "@sochen/engine/agent-bin.mjs";
 import { FLEET_AGENTS } from "@sochen/engine/fleet.mjs";
 import { agentEntry, installFor, keysSet } from "@sochen/engine/agents/registry.mjs";
 
@@ -95,9 +95,20 @@ export function parseCodexLogin(code, text) {
   return { state: "unknown", detail: "codex did not say", source: "codex login status" };
 }
 
+/**
+ * How a CLI is run for `--version` and the like: directly, or on Windows,
+ * a .cmd shim (or a bare name) through cmd.exe with one quoted line, as
+ * the engine's spawnAgent does, so a profile folder with a space works.
+ */
+export function execSpec(command, args, platform = process.platform) {
+  if (platform !== "win32" || /\.(exe|com)$/i.test(command)) return { file: command, args, verbatim: false };
+  return { file: "cmd.exe", args: ["/d", "/s", "/c", windowsCmdLine(command, args)], verbatim: true };
+}
+
 function run(command, args, { timeout = 6_000 } = {}) {
+  const spec = execSpec(command, args);
   return new Promise((resolve) => {
-    execFile(command, args, { timeout, windowsHide: true, env: agentEnv(process.env), maxBuffer: 256 * 1024 }, (err, stdout, stderr) => {
+    execFile(spec.file, spec.args, { timeout, windowsHide: true, windowsVerbatimArguments: spec.verbatim, env: agentEnv(process.env), maxBuffer: 256 * 1024 }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: `${stdout ?? ""}${stderr ?? ""}` });
     });
   });
@@ -106,10 +117,8 @@ function run(command, args, { timeout = 6_000 } = {}) {
 /** The binary a fleet agent launches with, or null. */
 function binaryOf(id, env) {
   const override = id === "claude" ? env.SOCHEN_CLAUDE : id === "codex" ? env.SOCHEN_CODEX : null;
-  if (override) {
-    const [command, ...args] = override.trim().split(/\s+/);
-    return { command, args, via: "override" };
-  }
+  const parsed = commandFromLine(override);
+  if (parsed) return { ...parsed, via: "override" };
   const name = agentEntry(id)?.launch.command;
   if (!name || name === "npx") return null;
   return resolveAgentBinary(name, { env });

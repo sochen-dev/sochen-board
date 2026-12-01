@@ -97,10 +97,84 @@ export function resolveAgentBinary(
     if (exists(shim)) {
       const inner = unwrapCmdShim(shim, { read, exists, node });
       if (inner) return { ...inner, via: "shim" };
-      return { command: "cmd.exe", args: ["/d", "/s", "/c", shim], via: "cmd" };
+      // spawnAgent runs a .cmd through cmd.exe, with the line quoted for it (windowsCmdLine).
+      return { command: shim, args: [], via: "cmd" };
     }
   }
   return null;
+}
+
+/**
+ * One argument for a Windows program's command line, quoted the way the
+ * C runtime splits it again (backslashes are literal unless they come
+ * before a quote). Always quoted, so cmd.exe treats `&`, `|`, `<`, `>`
+ * and `^` inside it as text.
+ */
+export function quoteWindowsArg(arg) {
+  const text = String(arg);
+  return `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+}
+
+/**
+ * The single argument `cmd.exe /d /s /c` gets for a program and its
+ * arguments, every part quoted, spawned with windowsVerbatimArguments.
+ * `/s` strips exactly the outer pair of quotes, leaving
+ * `"C:\Users\First Last\…\x.cmd" "arg"`, so a path with a space stays
+ * one word. (Node's own quoting of a separate argument would be stripped
+ * by /s instead, splitting the path at its space.)
+ */
+export function windowsCmdLine(command, args = []) {
+  return `"${[command, ...args].map(quoteWindowsArg).join(" ")}"`;
+}
+
+/**
+ * A command line from an environment variable or a person (SOCHEN_CLAUDE,
+ * SOCHEN_CODEX, SOCHEN_ACP_*, a custom ACP command), split into words
+ * with quotes honoured: `"C:\Program Files\x\agent.exe" acp` is two
+ * words. On Windows only double quotes group and a backslash is a path
+ * separator; elsewhere single quotes group too, and a backslash escapes
+ * the next character (inside double quotes, only `"`, `\`, `$` and `` ` ``).
+ */
+export function splitCommandLine(text, platform = process.platform) {
+  const s = String(text ?? "");
+  const win = platform === "win32";
+  const words = [];
+  let word = null;
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (/\s/.test(c)) {
+      if (word !== null) words.push(word);
+      word = null;
+      i++;
+      continue;
+    }
+    word ??= "";
+    if (c === '"') {
+      for (i++; i < s.length && s[i] !== '"'; i++) {
+        if (!win && s[i] === "\\" && i + 1 < s.length && '"\\$`'.includes(s[i + 1])) i++;
+        word += s[i];
+      }
+      i++;
+    } else if (!win && c === "'") {
+      for (i++; i < s.length && s[i] !== "'"; i++) word += s[i];
+      i++;
+    } else if (!win && c === "\\" && i + 1 < s.length) {
+      word += s[i + 1];
+      i += 2;
+    } else {
+      word += c;
+      i++;
+    }
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+
+/** `{ command, args }` from an override variable's value, or null when it is empty. */
+export function commandFromLine(text, platform = process.platform) {
+  const [command, ...args] = splitCommandLine(text, platform);
+  return command ? { command, args } : null;
 }
 
 /** Variables a launched agent must never inherit (compared case-insensitively). */

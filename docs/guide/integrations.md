@@ -8,8 +8,11 @@ needs you.
 Every request goes from your computer straight to the service, with your
 token. Tokens are encrypted with your system's keyring (Windows DPAPI;
 GNOME Keyring or KWallet on Linux) and never shown again after you paste
-them. On Linux with no keyring running, nothing is saved: start or unlock
-one first (see [Troubleshooting](troubleshooting.md#no-keyring-on-linux)).
+them. On Linux with no keyring running, nothing is saved until you start
+or unlock one (see [Troubleshooting](troubleshooting.md#no-keyring-on-linux)),
+or choose **Use a fixed key on this computer** on the Integrations page.
+That is the Team page's same choice, for team keys and tokens alike, and
+anyone who can read your files could then read your tokens.
 
 For each service: make the token as below, open its card, paste it, fill
 in the fields, click **Connect**, then **Test**. The card shows whose

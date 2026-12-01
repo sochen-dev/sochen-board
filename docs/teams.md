@@ -170,8 +170,9 @@ a new invite fixes it.
 shared in one file encrypted with the operating system's protection for app
 secrets (Electron's safeStorage: DPAPI on Windows, the desktop keyring on
 Linux). On Linux without a keyring, teams stay off unless you choose, on
-the Team page, to keep these secrets with a fixed key instead; the page
-then says so. Anyone who can read your files could read them that way.
+the Team page (or the Integrations page: it is one choice for both), to
+keep these secrets with a fixed key instead; the page then says so. Anyone
+who can read your files could read them that way.
 
 **An invite code** is a secret: anyone who gets it before your teammate
 does can join once. Send it through a channel you trust, check the

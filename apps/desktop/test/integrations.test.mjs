@@ -8,6 +8,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore } from "@sochen/store";
@@ -77,6 +78,35 @@ test("tokens are encrypted on disk, readable only by this user, and refused with
   assert.match(bare.available().reason, /No keyring is running \(GNOME Keyring or KWallet\).*Start or unlock one/);
   const none = new SecretBox({ file: join(dir, "n.json"), safeStorage: fakeSafeStorage("dpapi", false), platform: "win32" });
   await assert.rejects(none.set("github", TOKEN), /no way to encrypt/);
+});
+
+test("Linux with no keyring: tokens can be kept with the fixed key once the person chose it, the Team page's same choice", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-secrets-"));
+  cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  // Before the choice: refused, with the fallback offered.
+  const bare = new SecretBox({ file: join(dir, "b.json"), safeStorage: fakeSafeStorage("unknown", false), platform: "linux" });
+  assert.deepEqual([bare.available().ok, bare.available().fallback], [false, true]);
+  const unchosen = new SecretBox({ file: join(dir, "u.json"), safeStorage: fakeSafeStorage("basic_text"), platform: "linux", plainChosen: () => false });
+  assert.deepEqual([unchosen.available().ok, unchosen.available().fallback], [false, true]);
+  await assert.rejects(unchosen.set("github", TOKEN), /No keyring is running/);
+  // After it (Electron then encrypts with basic_text): kept, and said to be weak.
+  let chosen = true;
+  const box = new SecretBox({ file: join(dir, "c.json"), safeStorage: fakeSafeStorage("basic_text"), platform: "linux", plainChosen: () => chosen });
+  assert.deepEqual([box.available().ok, box.available().weak], [true, true]);
+  assert.match(box.available().reason, /fixed key\. Anyone who can read your files could read them/);
+  await box.set("github", TOKEN);
+  assert.equal(box.get("github"), TOKEN);
+  assert.ok(!(await readFile(join(dir, "c.json"), "utf8")).includes(TOKEN));
+  chosen = false;
+  assert.equal(box.available().ok, false, "only while the setting says so");
+  // Never offered where there is no fixed key to fall back to.
+  assert.equal(new SecretBox({ file: join(dir, "w.json"), safeStorage: fakeSafeStorage("dpapi", false), platform: "win32" }).available().fallback, false);
+  // One choice, one setting: the app reads teamPlainVault for both.
+  const main = readFileSync(new URL("../main/index.mjs", import.meta.url), "utf8");
+  assert.match(main, /new SecretBox\(\{[^}]*plainChosen: \(\) => settings\.get\(\)\.teamPlainVault === true \}\)/);
+  const page = readFileSync(new URL("../renderer/src/pages/Integrations.tsx", import.meta.url), "utf8");
+  assert.match(page, /api\(\)\.teamUsePlainVault\(\)/);
+  assert.match(page, />Use a fixed key on this computer</);
 });
 
 test("connect keeps a token only once the service accepts it; no window, setting or log line ever holds it", async () => {

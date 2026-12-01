@@ -43,6 +43,12 @@ desktops other than GNOME and KDE), tell it which to use when starting
 it: `sochen-board --password-store=gnome-libsecret`, or
 `--password-store=kwallet6` (`kwallet5` on Plasma 5).
 
+Where no keyring can run (a server, a minimal desktop), the Integrations
+and Team pages offer **Use a fixed key on this computer**: one choice for
+both, after which tokens and team keys are saved with a fixed key, so
+anyone who can read your files could read them. The pages say so while it
+is on.
+
 ## "Git is not installed"
 
 Every task runs in its own git worktree, so Sochen Board needs the `git`

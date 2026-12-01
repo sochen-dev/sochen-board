@@ -71,7 +71,7 @@ function NoTeam({ view, user }: { view: TeamView; user: string }) {
       {blocked && <p className="error" role="alert">{view.available.reason}</p>}
       {blocked && view.available.fallback && (
         <div className="box" style={{ marginBottom: 12 }}>
-          <span>You can keep them with a fixed key instead. Anyone who can read your files could then read your team keys and what teammates share. Installing a keyring is safer.</span>
+          <span>You can keep them with a fixed key instead. Anyone who can read your files could then read your team keys and what teammates share, and your integration tokens, which use the same choice. Installing a keyring is safer.</span>
           <span className="row">
             <button className="btn" onClick={() => plain.run(api().teamUsePlainVault())}>Use a fixed key on this computer</button>
             {plain.error && <span className="error">{plain.error}</span>}

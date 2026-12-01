@@ -1513,7 +1513,8 @@ function registerIpc() {
   mutation("updates:choose", (on) => updates.choose(on === true).then(() => ({})));
   mutation("updates:check", () => updates.checkNow());
   mutation("updates:restart", () => updates.restart());
-  // Linux without a keyring: the person may choose a fixed key, after being told what that means.
+  // Linux without a keyring: the person may choose a fixed key, after being told what that means,
+  // on the Team or the Integrations page. One choice for both: team keys and integration tokens.
   mutation("team:usePlainVault", async () => {
     if (process.platform !== "linux") throw new Error("only Linux needs this");
     await settings.set({ teamPlainVault: true });
@@ -1828,7 +1829,9 @@ if (process.argv.includes("--remove-claude-hooks")) {
     });
 
     // Connected services. Their tokens are encrypted with the system's keyring.
-    const secrets = await new SecretBox({ file: join(app.getPath("userData"), "integrations.secrets.json"), safeStorage }).load();
+    // Linux without a keyring: the fixed key, only once the person chose it (Team or Integrations page).
+    if (process.platform === "linux" && settings.get().teamPlainVault) safeStorage.setUsePlainTextEncryption?.(true);
+    const secrets = await new SecretBox({ file: join(app.getPath("userData"), "integrations.secrets.json"), safeStorage, plainChosen: () => settings.get().teamPlainVault === true }).load();
     integrations = createIntegrations({
       secrets,
       getConfig: () => settings.get().integrations ?? {},
@@ -1837,7 +1840,6 @@ if (process.argv.includes("--remove-claude-hooks")) {
       log,
     });
     // Teams: secrets in a safeStorage-encrypted file; nothing connects until the person creates or joins one.
-    if (process.platform === "linux" && settings.get().teamPlainVault) safeStorage.setUsePlainTextEncryption?.(true);
     // Updates: nothing loads or connects until the person turns checks on.
     const install = updateSupport({ packaged: app.isPackaged, platform: process.platform, env: process.env, execPath: process.execPath, productName: app.getName() });
     loginItem = loginItemSupport({ packaged: app.isPackaged, platform: process.platform, support: install });

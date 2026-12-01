@@ -536,6 +536,14 @@ export interface FactorySpec {
   limits: { concurrent?: number; attempts?: number; quiet?: string; retries?: number; reverts?: number; red?: number };
 }
 
+/** Whether integration tokens can be kept (secrets.mjs): `fallback`, the fixed key can be chosen; `weak`, it was. */
+export interface Keyring {
+  ok: boolean;
+  weak?: boolean;
+  fallback?: boolean;
+  reason: string | null;
+}
+
 export interface AppState {
   sessions: Session[];
   agents: Agent[];
@@ -795,7 +803,7 @@ export interface Bridge {
   hooksPlan(): Result<{ plan: { file: string; adds: unknown } }>;
   hooksEnable(): Result;
   hooksDisable(): Result;
-  integrations(): Result<{ integrations: Integration[]; keyring: { ok: boolean; reason: string | null }; fields: { run: PostField[]; need: PostField[] } }>;
+  integrations(): Result<{ integrations: Integration[]; keyring: Keyring; fields: { run: PostField[]; need: PostField[] } }>;
   connectIntegration(id: string, input: { token: string; values: Record<string, string> }): Result<{ integration: Integration }>;
   testIntegration(id: string): Result<{ integration: Integration }>;
   disconnectIntegration(id: string): Result<{ integration: Integration }>;

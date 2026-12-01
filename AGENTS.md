@@ -71,7 +71,7 @@ pnpm --filter orchestrator test
 pnpm --filter context test
 pnpm --filter integrations test
 pnpm --filter sync test
-pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
+pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer, then dist/notices (licences)
 pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source
 pnpm --filter desktop dist:linux     # AppImage, .deb, .rpm into apps/desktop/release (dist:win on Windows)

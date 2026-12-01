@@ -71,6 +71,7 @@ contextBridge.exposeInMainWorld("sochen", {
   describeAgents: call("agents:describe"),
   openAgentDocs: call("agents:openDocs"),
   copy: call("copy"),
+  openLicences: call("app:openLicences"),
   hooksPlan: call("hooks:plan"),
   hooksEnable: call("hooks:enable"),
   hooksDisable: call("hooks:disable"),

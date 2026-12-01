@@ -82,3 +82,13 @@ test("updates come from the project's own GitHub Releases, and builds never publ
   assert.deepEqual(build.publish.map((p) => [p.provider, p.owner, p.repo]), [["github", "sochen-dev", "sochen-board"]]);
   for (const name of ["dist", "dist:win", "dist:linux"]) assert.match(pkg.scripts[name], /--publish never/);
 });
+
+test("the app ships its LICENSE and NOTICE, and third-party notices the build writes fresh each time", () => {
+  const resources = Object.fromEntries(build.extraResources.map((r) => [r.to, r.from]));
+  assert.equal(resources.LICENSE, "../../LICENSE");
+  assert.equal(resources.NOTICE, "../../NOTICE");
+  assert.equal(resources["THIRD-PARTY-NOTICES.txt"], "dist/notices/THIRD-PARTY-NOTICES.txt");
+  for (const to of ["LICENSE", "NOTICE"]) assert.ok(readFileSync(join(DESKTOP, resources[to]), "utf8").length > 0, `${resources[to]} exists`);
+  assert.match(pkg.scripts.build, /vite build .*&& node scripts\/notices\.mjs$/, "every build regenerates the notices after the renderer");
+  for (const name of ["dist", "dist:win", "dist:linux"]) assert.match(pkg.scripts[name], /^pnpm build && /);
+});

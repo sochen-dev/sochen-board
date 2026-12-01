@@ -345,6 +345,12 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               <Row label="Keyboard" hint="Ctrl K switch · Ctrl N new task · Ctrl Tab last task · Ctrl 1–9 sections · in Needs you: J K A D R">
                 <span className="mono muted">{s.shortcut.replace("CommandOrControl", "Ctrl")}: the popup</span>
               </Row>
+            </div>
+            <div className="card card-pad">
+              <h2>About</h2>
+              <Row label="Open source licences" hint="Sochen Board is Apache-2.0. The licences of the software and fonts it includes are in one text file.">
+                <button className="btn" disabled={busy} onClick={() => run(api().openLicences())}>Open source licences</button>
+              </Row>
               <div className="row" style={{ paddingTop: 12 }}>
                 <span className="grow" />
                 <button className="btn" onClick={() => api().quit()}>Quit Sochen Board</button>

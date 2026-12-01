@@ -1577,6 +1577,14 @@ function registerIpc() {
     return shell.openExternal(url);
   });
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
+  // The third-party notices the build wrote (scripts/notices.mjs), in the system's text viewer.
+  handle("app:openLicences", async () => {
+    const file = app.isPackaged ? join(process.resourcesPath, "THIRD-PARTY-NOTICES.txt") : join(ROOT, "dist", "notices", "THIRD-PARTY-NOTICES.txt");
+    if (!existsSync(file)) throw new Error(app.isPackaged ? "The licence notices are missing from this copy." : "No notices yet: build the renderer first.");
+    const failed = await shell.openPath(file);
+    if (failed) throw new Error(failed);
+    return {};
+  });
   handle("hooks:plan", () => ({ plan: claudeHooks.plan(claudeHooks.hookLaunch()) }));
   mutation("hooks:enable", async () => {
     await claudeHooks.install(await hookLaunchNow());

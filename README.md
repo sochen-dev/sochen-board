@@ -245,3 +245,8 @@ If Sochen Board saves you time:
 ## License
 
 [Apache-2.0](LICENSE). See [NOTICE](NOTICE).
+
+The installed app carries `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.txt`
+(the licences of the packages and fonts it includes, written by
+`apps/desktop/scripts/notices.mjs` at every build) in its resources
+folder; **Settings → About → Open source licences** opens the last one.

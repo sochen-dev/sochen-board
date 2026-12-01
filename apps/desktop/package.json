@@ -20,7 +20,7 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "vite build --config renderer/vite.config.ts",
+    "build": "vite build --config renderer/vite.config.ts && node scripts/notices.mjs",
     "typecheck": "tsc -p renderer/tsconfig.json",
     "start": "electron .",
     "test": "node --test \"test/*.test.mjs\"",
@@ -74,6 +74,20 @@
       "!**/*.d.mts",
       "!**/node_modules/@sochen/*/test/**",
       "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": "../../LICENSE",
+        "to": "LICENSE"
+      },
+      {
+        "from": "../../NOTICE",
+        "to": "NOTICE"
+      },
+      {
+        "from": "dist/notices/THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
+      }
     ],
     "asarUnpack": [
       "**/node_modules/@sochen/engine/src/permission-mcp.mjs",

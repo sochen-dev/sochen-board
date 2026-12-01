@@ -147,3 +147,24 @@ test("the journal's today is the same as filtering the whole log, kept until an 
   journal.add({ type: "merged" });
   assert.equal(journal.today().digest.merged, 1);
 });
+
+test("today counts workflow and factory steps' turns and agent time, without making them tasks", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-journal-"));
+  const store = openStore(join(dir, "board.db"));
+  try {
+    const journal = await new Journal(store).load();
+    journal.add({ type: "turn", id: "task-1", name: "api", verdict: "green", ms: 60_000 });
+    journal.add({ type: "step-turn", session: "step-1", verdict: "green", ms: 120_000 });
+    journal.add({ type: "step-turn", session: "step-2", verdict: "red", stopReason: "end_turn", ms: 30_000 });
+    const day = journal.today();
+    assert.equal(day.turns, 3);
+    assert.equal(day.digest.agentMs, 210_000);
+    assert.equal(day.digest.green, 2);
+    assert.equal(day.digest.red, 0, "a step's red is its run's to show");
+    assert.deepEqual(store.events({}).filter((e) => e.kind === "step-turn").map((e) => e.taskId), [null, null]);
+  } finally {
+    store.close?.();
+  }
+  const main = (await import("node:fs")).readFileSync(new URL("../../../apps/desktop/main/index.mjs", import.meta.url), "utf8");
+  assert.match(main, /if \(workflowRunner\?\.owns\(event\.id\)\) \{\s*(\/\/.*\s*)*if \(event\.type === "turn"\) journal\.add\(\{ type: "step-turn"/);
+});

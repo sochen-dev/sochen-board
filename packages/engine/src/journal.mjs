@@ -10,11 +10,17 @@
  * The log lives in the local store (@sochen/store): each journal entry is
  * one row of its `events` table, which also feeds the store's task list,
  * its "needs you" list and its search. An entry is
- * `{ at, type, id?, ...fields }`; `id` is the task's id.
+ * `{ at, type, id?, ...fields }`; `id` is the task's id. A workflow
+ * step's turn (a workflow run's, or a factory's) is a `step-turn` with
+ * the run and step instead of a task id: it counts in today's agent time
+ * and turns, but its run, not a task, is where it shows.
  */
 import { readFile, rename } from "node:fs/promises";
 
 const KEEP_DAYS = 30;
+
+/** A turn of any agent session: a task's, or a workflow step's. */
+const isTurn = (e) => e.type === "turn" || e.type === "step-turn";
 
 /** A store event as a journal entry. */
 const entryOf = (event) => ({
@@ -74,7 +80,7 @@ export class Journal {
     let first = c && c.list === this.events && c.day <= from ? c.first : 0;
     while (first < this.events.length && Date.parse(this.events[first].at) < from) first++;
     const events = this.events.slice(first).filter((e) => Date.parse(e.at) >= from);
-    const value = { events, digest: digest(events), turns: events.filter((e) => e.type === "turn").length };
+    const value = { events, digest: digest(events), turns: events.filter(isTurn).length };
     this.todayCache = { day: from, first, length: this.events.length, list: this.events, value };
     return value;
   }
@@ -116,12 +122,17 @@ export class Journal {
   }
 }
 
-/** Summarise a stretch of events. Counts only what the log shows. */
+/**
+ * Summarise a stretch of events. Counts only what the log shows. Agent
+ * time and green turns count workflow steps too; red turns, errors and
+ * their names are tasks' (a step's failure is its run's to show).
+ */
 export function digest(events) {
+  const all = events.filter(isTurn);
   const turns = events.filter((e) => e.type === "turn");
   const red = turns.filter((e) => e.verdict === "red");
   return {
-    green: turns.filter((e) => e.verdict === "green").length,
+    green: all.filter((e) => e.verdict === "green").length,
     red: red.length,
     redNames: [...new Set(red.map((e) => e.name))].slice(0, 3),
     errors: turns.filter((e) => e.stopReason === "error").length,
@@ -130,7 +141,7 @@ export function digest(events) {
     // A merge is one commit: a task merged twice with the same commit counts once.
     merged: new Set(events.filter((e) => e.type === "merged").map((e, i) => (e.id && e.sha ? `${e.id}:${e.sha}` : i))).size,
     answeredFromNotifications: events.filter((e) => e.type === "answered" && e.from === "notification").length,
-    agentMs: turns.reduce((sum, e) => sum + (Number(e.ms) || 0), 0),
+    agentMs: all.reduce((sum, e) => sum + (Number(e.ms) || 0), 0),
   };
 }
 

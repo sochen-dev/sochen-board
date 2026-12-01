@@ -1906,8 +1906,12 @@ if (process.argv.includes("--remove-claude-hooks")) {
 
     // A finished turn carries the agent's reply and Sochen Board's counts into the store.
     fleet.on("event", (event) => {
-      // A workflow step's session: its run records the turn itself.
-      if (workflowRunner?.owns(event.id)) return;
+      // A workflow step's session (a workflow's or a factory's run): its run records the turn
+      // itself; the journal keeps only its time, for today's totals, under no task id.
+      if (workflowRunner?.owns(event.id)) {
+        if (event.type === "turn") journal.add({ type: "step-turn", session: event.id, verdict: event.verdict ?? null, stopReason: event.stopReason ?? null, ms: event.ms ?? 0 });
+        return;
+      }
       if (event.type === "turn") {
         const s = fleet.get(event.id)?.snapshot();
         journal.add({ ...event, reply: s?.lastReply ?? undefined, counts: s?.verified?.counts ?? undefined });

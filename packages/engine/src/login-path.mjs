@@ -13,7 +13,7 @@
  * so it is left alone.
  */
 import { execFile } from "node:child_process";
-import { basename, delimiter as pathDelimiter } from "node:path";
+import { basename, isAbsolute, delimiter as pathDelimiter } from "node:path";
 
 const MARK = "__SOCHEN_LOGIN_PATH__";
 
@@ -63,11 +63,12 @@ export function loginShellPath({ env = process.env, platform = process.platform,
   });
 }
 
-/** `first`'s folders, then those of `rest` not already in it; empty entries dropped. */
+/** `first`'s absolute folders (a shell's `.` or `node_modules/.bin` would change with the folder), then those of `rest` not already in it; empty entries dropped. */
 export function mergePath(first, rest, delimiter = pathDelimiter) {
   const seen = new Set();
   const out = [];
-  for (const dir of [...String(first ?? "").split(delimiter), ...String(rest ?? "").split(delimiter)]) {
+  const shell = String(first ?? "").split(delimiter).filter((dir) => isAbsolute(dir));
+  for (const dir of [...shell, ...String(rest ?? "").split(delimiter)]) {
     if (!dir || seen.has(dir)) continue;
     seen.add(dir);
     out.push(dir);

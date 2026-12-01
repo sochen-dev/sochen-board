@@ -21,6 +21,7 @@
  * removal script runs as root and cannot know whose settings to edit, so
  * the guard is what keeps a leftover entry harmless there.
  */
+import { ownAppImage } from "./appimage.mjs";
 import { randomBytes } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -84,7 +85,7 @@ export function hookHandler({ runner, script, platform = process.platform, timeo
  * to ~/.sochen (copyScript does that); elsewhere, the installed app's own
  * files, which stay put across updates.
  */
-export function hookLaunch({ execPath = process.execPath, appImage = process.env.APPIMAGE, script = HOOK_SCRIPT, home = homedir() } = {}) {
+export function hookLaunch({ execPath = process.execPath, appImage = ownAppImage({ execPath }), script = HOOK_SCRIPT, home = homedir() } = {}) {
   if (appImage) return { runner: appImage, script: join(home, ".sochen", SCRIPT_NAME), copyFrom: script };
   return { runner: execPath, script };
 }

@@ -12,6 +12,7 @@
  * Never for the portable zip on Windows: a copy unpacked anywhere would
  * register a path that may move. Never when running from source.
  */
+import { ownAppImage } from "./appimage.mjs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -43,7 +44,7 @@ export function autostartDir({ env = process.env, home = homedir() } = {}) {
 
 /** The program the entry starts: the AppImage file itself when there is one, else this executable. */
 export function autostartExec({ env = process.env, execPath = process.execPath } = {}) {
-  return env.APPIMAGE || execPath;
+  return ownAppImage({ env, execPath }) || execPath;
 }
 
 /**

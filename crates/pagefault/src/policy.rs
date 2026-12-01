@@ -72,7 +72,7 @@ pub fn bm25(ctx: &Ctx) -> Selection {
             (s, i)
         })
         .collect();
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(b.1.cmp(&a.1)));
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
     let mut left = ctx.budget;
     let mut items = Vec::new();
     for (s, i) in scored {
@@ -235,7 +235,7 @@ pub fn graph_score(ctx: &Ctx, store: &mut dyn GraphStore, space: u8, p: &GraphPa
         }
     }
     let mut focus: Vec<(u64, Ent, f64)> = fw.into_iter().map(|(k, (e, w))| (k, e, w)).collect();
-    focus.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap().then(a.0.cmp(&b.0)));
+    focus.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
     focus.truncate(16);
     let focus_ids: HashMap<u64, (Ent, f64)> = focus.iter().map(|(k, e, w)| (*k, (e.clone(), *w))).collect();
 

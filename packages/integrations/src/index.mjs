@@ -22,6 +22,7 @@ import { slack } from "./connectors/slack.mjs";
 
 export { IntegrationError, createHttp, linkNext, redact, retryAfterMs, rateLimitWait } from "./http.mjs";
 export { Deliveries } from "./deliveries.mjs";
+export { useEnvProxy } from "./proxy.mjs";
 export { createRunNotifier } from "./notify.mjs";
 export { NEED_FIELDS, RUN_FIELDS, allowedFields, defaultFields, fenceFor, fenceUntrusted, needMessage, promptFor, runMessage, tagOf, untrustedAfter, untrustedNote, uuidOf } from "./message.mjs";
 

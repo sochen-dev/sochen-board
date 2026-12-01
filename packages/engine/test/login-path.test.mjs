@@ -69,3 +69,7 @@ test("Windows is left alone", async () => {
   assert.equal(ran, false);
   assert.equal(env.PATH, "C:\\Windows");
 });
+
+test("relative folders from the login shell are left out", () => {
+  assert.equal(mergePath(".:node_modules/.bin:/home/a/.nvm/bin", "/usr/bin", ":"), "/home/a/.nvm/bin:/usr/bin");
+});

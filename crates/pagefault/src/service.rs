@@ -181,7 +181,7 @@ impl Service {
         let kept_set: std::collections::HashSet<u64> = sel.items.iter().flat_map(|&i| infos[i].provides.iter()).map(|e| entity_id(space, &repo, e)).collect();
         let mut rest: Vec<(f64, String)> =
             scored.scores.iter().filter(|(k, _)| !kept_set.contains(k)).filter_map(|(k, v)| scored.cand.get(k).map(|e| (*v, e.label()))).collect();
-        rest.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+        rest.sort_by(|a, b| b.0.total_cmp(&a.0));
         let in_memory: Vec<String> = rest.into_iter().take(12).map(|x| x.1).collect();
         let kept: Vec<Item> = sel
             .items
@@ -335,7 +335,7 @@ impl Service {
             .filter(|e| e.kind == EdgeKind::Next || e.kind == EdgeKind::FixedBy)
             .filter_map(|e| Some((l.mirror.ents.get(&e.src)?.label(), l.mirror.ents.get(&e.dst)?.label(), e.w)))
             .collect();
-        next.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap());
+        next.sort_by(|a, b| b.2.total_cmp(&a.2));
         next.truncate(25);
         MemoryView { repo: repo.to_string(), summary: l.summary(), weights, top_next: next, stats: l.stats.clone() }
     }

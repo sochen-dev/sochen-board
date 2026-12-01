@@ -55,7 +55,7 @@ test("a service is reached through HTTPS_PROXY by CONNECT; the token never reach
     assert.equal(proxy.seen[0].method, "CONNECT");
     assert.equal(proxy.seen[0].url, "api.github.example:443");
     assert.ok(!JSON.stringify(proxy.seen).includes("s3cr3t"), "the proxy sees the host, not the request");
-    assert.ok(lines.some((l) => /through the proxy in HTTPS_PROXY/.test(l)));
+    assert.ok(lines.some((l) => /go through HTTPS_PROXY/.test(l)));
     assert.ok(!lines.join("\n").includes(proxy.url), "the proxy's address, which may hold a password, is not logged");
 
     // The allowlist is checked before anything is sent, proxy or not.

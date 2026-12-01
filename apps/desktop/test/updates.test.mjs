@@ -73,7 +73,9 @@ test("only the NSIS install and the AppImage update themselves", () => {
   const portable = updateSupport({ packaged: true, platform: "win32", execPath: exe, exists: () => false });
   assert.equal(portable.kind, null);
   assert.match(portable.reason, /portable/);
-  assert.equal(updateSupport({ packaged: true, platform: "linux", env: { APPIMAGE: "/home/a/sochen-board.AppImage" } }).kind, "appimage");
+  assert.equal(updateSupport({ packaged: true, platform: "linux", env: { APPIMAGE: "/home/a/sochen-board.AppImage", APPDIR: "/tmp/.mount_a" }, execPath: "/tmp/.mount_a/sochen-board" }).kind, "appimage");
+  // Started from a terminal inside another AppImage: its variables are not this copy's.
+  assert.equal(updateSupport({ packaged: true, platform: "linux", env: { APPIMAGE: "/opt/editor.AppImage", APPDIR: "/tmp/.mount_ed" }, execPath: "/usr/lib/sochen-board/sochen-board" }).kind, null);
   const deb = updateSupport({ packaged: true, platform: "linux", env: {} });
   assert.equal(deb.kind, null);
   assert.match(deb.reason, /package manager/);

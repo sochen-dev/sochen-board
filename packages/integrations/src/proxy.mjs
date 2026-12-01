@@ -43,7 +43,7 @@ export function useEnvProxy({ env = process.env, node = http, log = () => {} } =
   const restore = node.setGlobalProxyFromEnv(settings);
   undo = typeof restore === "function" ? restore : null;
   applied = key;
-  log(`integrations: requests go through the proxy in ${settings.HTTPS_PROXY ? "HTTPS_PROXY" : "HTTP_PROXY"}`);
+  log(`proxy: integrations and the team relay go through ${settings.HTTPS_PROXY ? "HTTPS_PROXY" : "HTTP_PROXY"}`);
   return { proxied: true };
 }
 

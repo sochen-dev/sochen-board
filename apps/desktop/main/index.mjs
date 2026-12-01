@@ -23,6 +23,7 @@
  * person connected in Integrations, with their token, and, only if the
  * person turned it on, the daily update check (updates.mjs).
  */
+import { useEnvProxy } from "@sochen/integrations";
 import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell } from "electron";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -1804,6 +1805,9 @@ if (process.argv.includes("--remove-claude-hooks")) {
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
+    // Behind a company proxy (HTTPS_PROXY), integrations and the team relay
+    // go through it from the start; requests to this computer never do.
+    useEnvProxy({ env: process.env, log });
     // Started from the desktop menu, the app lacks the PATH the person's
     // shell sets up (nvm, volta, ~/.local/bin...): read it once, in the
     // background, before agents are looked for. Never on Windows.

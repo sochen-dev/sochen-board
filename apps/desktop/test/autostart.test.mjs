@@ -32,7 +32,7 @@ test("the autostart folder follows XDG_CONFIG_HOME, and ignores a relative one",
 });
 
 test("the entry starts the AppImage file when there is one, else the installed program", () => {
-  assert.equal(autostartExec({ env: { APPIMAGE: "/home/a/Apps/sochen-board.AppImage" }, execPath: "/tmp/.mount_x/sochen-board" }), "/home/a/Apps/sochen-board.AppImage");
+  assert.equal(autostartExec({ env: { APPIMAGE: "/home/a/Apps/sochen-board.AppImage", APPDIR: "/tmp/.mount_x" }, execPath: "/tmp/.mount_x/sochen-board" }), "/home/a/Apps/sochen-board.AppImage");
   assert.equal(autostartExec({ env: {}, execPath: "/opt/Sochen Board/sochen-board" }), "/opt/Sochen Board/sochen-board");
 });
 
@@ -56,10 +56,10 @@ test("the Exec line quotes and escapes per the Desktop Entry spec", () => {
 
 test("turning it on writes the entry; off removes it; off again is fine", async () => {
   const home = await mkdtemp(join(tmpdir(), "sochen autostart é-"));
-  const env = { APPIMAGE: join(home, "Apps", "sochen-board-0.1.0-x86_64.AppImage") };
+  const env = { APPIMAGE: join(home, "Apps", "sochen-board-0.1.0-x86_64.AppImage"), APPDIR: join(home, ".mount_t") };
   const file = join(home, ".config", "autostart", AUTOSTART_FILE);
 
-  assert.equal(await setXdgAutostart(true, { env, home, execPath: "/unused" }), file);
+  assert.equal(await setXdgAutostart(true, { env, home, execPath: join(home, ".mount_t", "sochen-board") }), file);
   const text = readFileSync(file, "utf8");
   assert.equal(lineOf(text, "Exec"), `"${env.APPIMAGE}" --hidden`);
   if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o644);

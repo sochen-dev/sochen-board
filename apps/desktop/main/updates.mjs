@@ -18,6 +18,7 @@
  * (NSIS) and the AppImage. A .deb or .rpm belongs to the system's package
  * manager, and the portable zip to whoever unpacked it.
  */
+import { ownAppImage } from "./appimage.mjs";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -43,7 +44,7 @@ export function updateSupport({ packaged, platform, env = {}, execPath = "", pro
     return { kind: null, reason: "This is the portable copy. Download a new one from the releases page when you want it." };
   }
   if (platform === "linux") {
-    if (env.APPIMAGE) return { kind: "appimage", reason: null };
+    if (ownAppImage({ env, execPath })) return { kind: "appimage", reason: null };
     return { kind: null, reason: "Installed from a .deb or .rpm: update it the way you installed it (your package manager, or the new package from the releases page)." };
   }
   return { kind: null, reason: "Updates are not offered on this system." };

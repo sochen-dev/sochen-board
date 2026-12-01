@@ -24,9 +24,10 @@ offers one.
 
 Behind a company proxy, start Sochen Board with `HTTPS_PROXY` (and
 `NO_PROXY` if some hosts go direct) set, as for other command-line tools.
-Requests to services then go through it as a tunnel (`CONNECT`): the
-proxy sees which host, not the request or your token. Requests to this
-computer never go through it.
+Requests to services and to your team's relay then go through it as a
+tunnel (`CONNECT`): the proxy sees which host, not the request or your
+token. Requests to this computer never go through it. The update check
+uses your system's proxy settings.
 
 ## GitHub (fine-grained token)
 

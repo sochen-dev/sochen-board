@@ -2,14 +2,15 @@
  * The ACP driver signs an agent in only with its own API key, the way its
  * registry entry says, and only when the agent asks: never a browser
  * sign-in, never another program's login. Anything else ends with the
- * agent's own sign-in command.
+ * agent's own sign-in command. A new session that would act without
+ * asking is put in the mode that asks, where the entry names both.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authMethodFor, createAcpDriver, ownHomeEnv, signInHint } from "../src/drivers/acp.mjs";
+import { askModeFor, authMethodFor, createAcpDriver, ownHomeEnv, signInHint } from "../src/drivers/acp.mjs";
 import { agentEntry } from "../src/agents/registry.mjs";
 
 const FAKE = join(import.meta.dirname, "fake-acp-agent.mjs");
@@ -151,4 +152,96 @@ test("the sign-in rules, case by case", () => {
   const made = [];
   assert.deepEqual(ownHomeEnv(codex, "/h", (d) => made.push(d)), { CODEX_HOME: join("/h", ".sochen", "codex-acp") });
   assert.deepEqual(made, [join("/h", ".sochen", "codex-acp")]);
+});
+
+const CLAUDE_MODES = (current) => JSON.stringify({
+  currentModeId: current,
+  availableModes: ["default", "acceptEdits", "plan", "auto", "bypassPermissions"].map((id) => ({ id, name: id })),
+});
+
+test("a session that would act without asking is switched to the mode that asks, and the switch is logged", async () => {
+  for (const from of ["auto", "acceptEdits", "bypassPermissions"]) {
+    const r = await run({ id: "claude-acp", env: { FAKE_ACP_MODES: CLAUDE_MODES(from) } });
+    try {
+      assert.equal(r.error, null, from);
+      assert.deepEqual(r.sent("session/set_mode"), [{ sessionId: "sess-fake-1", modeId: "default" }], from);
+      assert.deepEqual(r.driver.mode, { from, to: "default" });
+      assert.ok(r.logs.some((m) => m.includes(`mode ${from} skips asking; switched to default`)), from);
+    } finally {
+      r.cleanup();
+    }
+  }
+});
+
+test("a mode that already asks, an unknown mode, or an agent whose modes were not read is left alone", async () => {
+  for (const [id, modes] of [["claude-acp", CLAUDE_MODES("default")], ["claude-acp", CLAUDE_MODES("plan")], ["claude-acp", CLAUDE_MODES("some-new-mode")], ["grok", CLAUDE_MODES("auto")], [null, CLAUDE_MODES("auto")]]) {
+    const r = await run({ id, env: { FAKE_ACP_MODES: modes } });
+    try {
+      assert.equal(r.error, null);
+      assert.deepEqual(r.sent("session/set_mode"), [], `${id} ${modes}`);
+    } finally {
+      r.cleanup();
+    }
+  }
+  // The asking mode must be on offer.
+  const none = JSON.stringify({ currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }] });
+  const r = await run({ id: "claude-acp", env: { FAKE_ACP_MODES: none } });
+  try {
+    assert.deepEqual(r.sent("session/set_mode"), []);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("Codex (API key) is moved from its automatic reviewer to read-only, after signing in", async () => {
+  const modes = JSON.stringify({ currentModeId: "agent", availableModes: ["read-only", "workspace-write", "agent", "agent-full-access"].map((id) => ({ id, name: id })) });
+  const r = await run({ id: "codex-acp", passEnv: ["OPENAI_API_KEY"], env: { OPENAI_API_KEY: VALUE, FAKE_ACP_AUTH: "api-key", FAKE_ACP_METHODS: CODEX_METHODS, FAKE_ACP_MODES: modes } });
+  try {
+    assert.equal(r.error, null);
+    assert.deepEqual(r.driver.mode, { from: "agent", to: "read-only" });
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("in the asking mode, a write comes to the person through the relay", async () => {
+  const home = mkdtempSync(join(tmpdir(), "sochen-acp-home-"));
+  const asked = [];
+  const frames = [];
+  const driver = createAcpDriver({
+    spec: { command: process.execPath, args: [FAKE] },
+    cwd: process.cwd(),
+    id: "claude-acp",
+    env: { FAKE_ACP_MODES: CLAUDE_MODES("auto") },
+    home,
+    log: () => {},
+    onFrame: (dir, msg) => frames.push({ dir, msg }),
+    onPermission: (p) => {
+      asked.push(p);
+      driver.answerPermission(p.requestId, "reject-once");
+    },
+  });
+  try {
+    await driver.start({ onExit: () => {} });
+    await driver.prompt("mode then ask");
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].toolCall.kind, "edit");
+    const text = frames.filter((f) => f.msg.params?.update?.sessionUpdate === "agent_message_chunk").map((f) => f.msg.params.update.content.text).join("");
+    assert.match(text, /^mode: default /);
+    assert.ok(frames.some((f) => f.msg.params?.update?.status === "failed" && f.msg.params.update.rawOutput === "permission denied"), "the refusal reached the agent");
+  } finally {
+    driver.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the mode rule, case by case", () => {
+  const claude = agentEntry("claude-acp");
+  const offer = (current, ids = ["default", "auto"]) => ({ currentModeId: current, availableModes: ids.map((id) => ({ id })) });
+  assert.deepEqual(askModeFor(claude, offer("auto")), { from: "auto", to: "default" });
+  assert.equal(askModeFor(claude, offer("default")), null);
+  assert.equal(askModeFor(claude, offer("auto", ["auto"])), null);
+  assert.equal(askModeFor(claude, null), null);
+  assert.equal(askModeFor(agentEntry("opencode"), offer("auto")), null);
+  assert.equal(askModeFor(null, offer("auto")), null);
 });

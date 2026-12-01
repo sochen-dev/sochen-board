@@ -129,14 +129,17 @@ test("Devin CLI, Grok Build, Auggie and Qoder launch their makers' own ACP serve
   }
 });
 
-test("the API-key adapters are pinned: Codex at the registry's version, Claude held back from Auto mode", () => {
-  const codex = matchOfficial(agentEntry("codex-acp"), SNAPSHOT);
-  assert.deepEqual([codex.ok, codex.how, codex.note], [true, "npx", null]);
-  assert.deepEqual(agentEntry("codex-acp").launch.args, ["-y", "@agentclientprotocol/codex-acp@2.12.1"]);
-  // 0.101.0 and later start in Auto mode, where Claude decides permissions instead of asking.
-  const claude = matchOfficial(agentEntry("claude-acp"), SNAPSHOT);
-  assert.deepEqual([claude.ok, claude.how], [true, "npx"]);
-  assert.match(claude.note, /^pinned 0\.90\.0; the registry has /);
+test("the API-key adapters are pinned at the registry's versions, and start in modes that ask", () => {
+  for (const [id, version] of [["codex-acp", "2.12.1"], ["claude-acp", "0.113.0"]]) {
+    const m = matchOfficial(agentEntry(id), SNAPSHOT);
+    assert.deepEqual([m.ok, m.how, m.note], [true, "npx", null], id);
+    assert.match(agentEntry(id).launch.args[1], new RegExp(`@${version.replace(/\./g, "\\.")}$`), id);
+  }
+  // Both start sessions in a mode that acts without asking; the driver switches them.
+  assert.deepEqual(agentEntry("claude-acp").askMode, { mode: "default", skips: ["auto", "acceptEdits", "bypassPermissions", "dontAsk"] });
+  assert.equal(agentEntry("codex-acp").askMode.mode, "read-only");
+  assert.ok(agentEntry("codex-acp").askMode.skips.includes("agent"));
+  for (const e of REGISTRY) if (e.askMode) assert.ok(!e.askMode.skips.includes(e.askMode.mode), e.id);
   for (const e of REGISTRY.filter((x) => x.launch.command === "npx")) {
     assert.match(e.launch.args[1], /@\d+\.\d+\.\d+$/, `${e.id} pins an exact version`);
   }

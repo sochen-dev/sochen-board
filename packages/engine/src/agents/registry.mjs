@@ -65,6 +65,10 @@ const terms20261201 = termsReadOn("2026-12-01");
  *                own API key variables in `env` sign in with; `documented`
  *                (the maker's page) when the agent uses it without
  *                offering it. Only ever sent with one of those keys set.
+ *   askMode      { mode, skips }: modes its adapter's source shows act
+ *                without asking, and the mode that asks before edits and
+ *                commands; a new session in one of `skips` is switched to
+ *                `mode`. Agents whose modes were not read have none.
  *   ownHome      { env, path }: its own folder under the home folder, set
  *                in `env`, so it keeps its sign-in apart from the
  *                person's own CLI
@@ -121,16 +125,16 @@ export const REGISTRY = [
     vendor: "Anthropic (adapter from the ACP project)",
     kind: "acp",
     driver: "acp",
-    // Pinned, so a launch is the version that was reviewed. Held at 0.90.0: from 0.101.0 it
-    // starts sessions in Auto mode, where Claude decides permissions instead of asking, and
-    // the ACP driver sets no mode.
-    launch: { command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp@0.90.0"] },
+    // Pinned, so a launch is the version that was reviewed.
+    launch: { command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp@0.113.0"] },
     acpRegistry: "claude-acp",
     install: { linux: "curl -fsSL https://claude.ai/install.sh | bash", windows: "irm https://claude.ai/install.ps1 | iex", docs: "https://github.com/agentclientprotocol/claude-agent-acp" },
     signIn: { command: null, description: "Set ANTHROPIC_API_KEY in the environment Sochen Board starts with. For your subscription, use the plain Claude Code entry.", docs: "https://code.claude.com/docs/en/authentication" },
     policy: { plan: null, apiKey: ANY, billing: PAY_PER_USE, why: ADAPTER },
     apiKeyEnv: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
     loginEnv: [],
+    // From 0.101.0 a session starts in "auto", where Claude decides instead of asking (its session-mode.js).
+    askMode: { mode: "default", skips: ["auto", "acceptEdits", "bypassPermissions", "dontAsk"] },
     detect: { env: true },
     terms: terms("https://code.claude.com/docs/en/legal-and-compliance", "https://www.anthropic.com/legal/consumer-terms"),
   },
@@ -152,6 +156,8 @@ export const REGISTRY = [
     acpAuth: [{ methodId: "api-key", env: ["CODEX_API_KEY", "OPENAI_API_KEY"] }],
     // So it never replaces, or runs on, the ChatGPT sign-in of the person's own Codex CLI.
     ownHome: { env: "CODEX_HOME", path: [".sochen", "codex-acp"] },
+    // Its default "agent" has an automatic reviewer approve; only "read-only" asks before edits (its AgentMode).
+    askMode: { mode: "read-only", skips: ["agent", "agent-full-access", "workspace-write"] },
     detect: { env: true },
     terms: terms("https://learn.chatgpt.com/docs/auth", "https://openai.com/policies/row-terms-of-use"),
   },

@@ -102,7 +102,11 @@ command in `SOCHEN_CLAUDE` or `SOCHEN_CODEX` is not given Claude Code's
 login variable.
 
 An ACP agent asks before every edit or command, and you answer in Sochen
-Board. If a CLI is installed somewhere unusual, set its launch command in
+Board. Some start a session in a mode that acts without asking: the
+Claude Code adapter in Auto, the Codex adapter in Auto review. Sochen
+Board switches those to their asking mode (Manual, Read-only) before the
+first prompt, and the task's log says so. An agent can still offer a
+choice that changes its mode when it asks; that choice is yours. If a CLI is installed somewhere unusual, set its launch command in
 an environment variable before starting the app, such as
 `SOCHEN_ACP_OPENCODE="/opt/opencode/bin/opencode acp"`.
 

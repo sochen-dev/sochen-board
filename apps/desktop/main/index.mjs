@@ -40,7 +40,7 @@ import { testCommandFor } from "@sochen/engine/verify.mjs";
 import { GIT_INSTALL_URL, GIT_MISSING, git, gitVersion, hasCommits, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
 import { Journal, digest } from "@sochen/engine/journal.mjs";
 import { adoptLoginPath } from "@sochen/engine/login-path.mjs";
-import { FleetRunner, Orchestrator, formatError } from "@sochen/orchestrator";
+import { FleetRunner, Orchestrator, exampleWorkflow, formatError, writeExampleWorkflow } from "@sochen/orchestrator";
 import { openStore } from "@sochen/store";
 import { describeAgents, permissionsFor } from "./agents-info.mjs";
 import { agentEntry } from "@sochen/engine/agents/registry.mjs";
@@ -1408,6 +1408,14 @@ function registerIpc() {
       workflows: workflows.map(({ id, name, version, description, inputs }) => ({ id, name, version, description, inputs })),
       errors: errors.map(formatError),
     };
+  });
+  // A first workflow for a repo with none: shown first, written only into a repo the person added.
+  handle("workflows:example", () => exampleWorkflow());
+  mutation("workflows:addExample", async (repo) => {
+    if (!settings.get().repos.some((r) => r.path === repo)) throw new Error("add the repo first");
+    const { file } = await writeExampleWorkflow(String(repo), orchestrator ? { agents: orchestrator.agents } : {});
+    factoryHost?.reload();
+    return { file };
   });
   mutation("run:start", ({ repo, workflow, inputs = {}, source = null } = {}) => {
     if (!orchestrator) throw new Error("workflows need the local store, which could not open");

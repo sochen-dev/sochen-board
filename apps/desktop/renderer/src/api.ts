@@ -757,6 +757,10 @@ export interface Bridge {
   uiSet(id: string, patch: Partial<Record<keyof TaskUi, unknown>>): Result<{ state: TaskUi }>;
   uiLast(current: string | null): Result<{ taskId: string | null }>;
   workflows(repo: string): Result<{ workflows: WorkflowInfo[]; errors: string[] }>;
+  /** The example workflow the app can add to a repo with none: its name, where it goes and its text. */
+  workflowExample(): Result<{ name: string; path: string; text: string }>;
+  /** Writes the example into the repo's .sochen/workflows; never replaces a file. */
+  addExampleWorkflow(repo: string): Result<{ file: string }>;
   startRun(spec: { repo: string; workflow: number; inputs: Record<string, string>; source?: SourceRef | null }): Result<{ runId: string }>;
   answerRun(runId: string, step: string, approve: boolean, text?: string, proof?: Proof): Result;
   cancelRun(runId: string): Result;

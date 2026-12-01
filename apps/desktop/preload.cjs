@@ -49,6 +49,8 @@ contextBridge.exposeInMainWorld("sochen", {
   uiSet: call("ui:set"),
   uiLast: call("ui:last"),
   workflows: call("workflows:list"),
+  workflowExample: call("workflows:example"),
+  addExampleWorkflow: call("workflows:addExample"),
   startRun: call("run:start"),
   answerRun: call("run:answer"),
   cancelRun: call("run:cancel"),

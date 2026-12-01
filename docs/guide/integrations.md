@@ -22,6 +22,12 @@ what it sends. Posts carry only the fields you tick.
 Give each token the least it needs, and an expiry date where the service
 offers one.
 
+Behind a company proxy, start Sochen Board with `HTTPS_PROXY` (and
+`NO_PROXY` if some hosts go direct) set, as for other command-line tools.
+Requests to services then go through it as a tunnel (`CONNECT`): the
+proxy sees which host, not the request or your token. Requests to this
+computer never go through it.
+
 ## GitHub (fine-grained token)
 
 Needs: **Issues: Read and write** (list issues, comment), **Pull requests:

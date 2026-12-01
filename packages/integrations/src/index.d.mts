@@ -41,6 +41,7 @@ export declare function createHttp(options: {
   maxWaitMs?: number;
   backoffMs?: number;
   log?: (line: string) => void;
+  env?: Record<string, string | undefined>;
 }): Http;
 
 /** Something that can become a task. */

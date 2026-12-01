@@ -18,7 +18,11 @@
  *     and the caller decides (see deliveries.mjs).
  *   - Secrets. Tokens never appear in an error, a log line or a thrown
  *     message: everything that leaves this module goes through `redact`.
+ *   - Proxies. HTTPS_PROXY, HTTP_PROXY and NO_PROXY are honoured (proxy.mjs),
+ *     never for this machine; the rules above apply the same way.
  */
+import { useEnvProxy } from "./proxy.mjs";
+
 
 /** An error from a service, safe to show and to log. */
 export class IntegrationError extends Error {
@@ -175,6 +179,7 @@ const clip = (text, max = 300) => (text.length <= max ? text : `${text.slice(0, 
  * @param {number} [o.maxWaitMs] the longest single wait; a longer Retry-After is returned as an error. Default 60 s.
  * @param {number} [o.backoffMs] the first back-off; it doubles each try. Default 500 ms.
  * @param {(line: string) => void} [o.log]
+ * @param {Record<string, string|undefined>} [o.env] where the proxy variables are read, with Node's own fetch
  */
 export function createHttp({
   service,
@@ -188,7 +193,10 @@ export function createHttp({
   maxWaitMs = 60_000,
   backoffMs = 500,
   log = () => {},
+  env = process.env,
 }) {
+  // Behind a company proxy, Node's own fetch must be told to use it.
+  if (doFetch === globalThis.fetch) useEnvProxy({ env, log });
   const allowed = new Set(hosts.map((h) => String(h).toLowerCase()));
   const scrub = (text) => redact(text, secrets);
 

@@ -56,10 +56,11 @@ test("the Exec line quotes and escapes per the Desktop Entry spec", () => {
 
 test("turning it on writes the entry; off removes it; off again is fine", async () => {
   const home = await mkdtemp(join(tmpdir(), "sochen autostart é-"));
-  const env = { APPIMAGE: join(home, "Apps", "sochen-board-0.1.0-x86_64.AppImage"), APPDIR: join(home, ".mount_t") };
+  // XDG autostart is Linux only: the program paths are Linux paths on every test system.
+  const env = { APPIMAGE: "/home/ada/Apps/sochen board é/sochen-board-0.1.0-x86_64.AppImage", APPDIR: "/tmp/.mount_t" };
   const file = join(home, ".config", "autostart", AUTOSTART_FILE);
 
-  assert.equal(await setXdgAutostart(true, { env, home, execPath: join(home, ".mount_t", "sochen-board") }), file);
+  assert.equal(await setXdgAutostart(true, { env, home, execPath: "/tmp/.mount_t/sochen-board" }), file);
   const text = readFileSync(file, "utf8");
   assert.equal(lineOf(text, "Exec"), `"${env.APPIMAGE}" --hidden`);
   if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o644);

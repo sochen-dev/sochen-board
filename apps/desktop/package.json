@@ -73,6 +73,11 @@
       "package.json",
       "!**/*.d.mts",
       "!**/node_modules/@sochen/*/test/**",
+      "!**/node_modules/@sochen/*/README.md",
+      "!**/node_modules/@sochen/engine/src/agents/check.mjs",
+      "!**/node_modules/@sochen/sync/Dockerfile",
+      "!**/node_modules/@sochen/sync/src/server.mjs",
+      "!**/node_modules/@sochen/sync/src/main.mjs",
       "!**/*.map"
     ],
     "extraResources": [

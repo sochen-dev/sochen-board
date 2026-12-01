@@ -44,6 +44,7 @@ function packagedPath(file) {
   const rel = relative(REPO, file).split(sep).join("/");
   const inPackage = rel.match(/^packages\/([^/]+)\/(.+)$/);
   if (inPackage) return `node_modules/@sochen/${inPackage[1]}/${inPackage[2]}`;
+  if (rel.startsWith("apps/sync/")) return `node_modules/@sochen/sync/${rel.slice("apps/sync/".length)}`;
   return relative(DESKTOP, file).split(sep).join("/");
 }
 
@@ -81,6 +82,64 @@ test("installers: per-user NSIS and a portable zip on Windows; AppImage, deb and
 test("updates come from the project's own GitHub Releases, and builds never publish by themselves", () => {
   assert.deepEqual(build.publish.map((p) => [p.provider, p.owner, p.repo]), [["github", "sochen-dev", "sochen-board"]]);
   for (const name of ["dist", "dist:win", "dist:linux"]) assert.match(pkg.scripts[name], /--publish never/);
+});
+
+/** Where an import specifier in `from` lands on disk, for the app's own code; null for node: and npm packages. */
+function resolveImport(spec, from) {
+  if (spec.startsWith(".")) return join(dirname(from), spec);
+  const own = spec.match(/^@sochen\/([^/]+)(?:\/(.+))?$/);
+  if (!own) return null;
+  const dir = own[1] === "sync" ? join(REPO, "apps", "sync") : join(REPO, "packages", own[1]);
+  const exp = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).exports;
+  if (!own[2]) {
+    const root = exp["."];
+    return join(dir, typeof root === "string" ? root : root.default);
+  }
+  if (exp[`./${own[2]}`]) return join(dir, exp[`./${own[2]}`]);
+  return join(dir, "src", own[2]);
+}
+
+/** Every module the packaged app can load: from the main process and the scripts run as their own processes. */
+function reachable() {
+  const seen = new Set();
+  const todo = [join(DESKTOP, "main", "index.mjs"), ...spawnedScripts()];
+  while (todo.length) {
+    const file = todo.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const text = readFileSync(file, "utf8");
+    const specs = [
+      ...text.matchAll(/^\s*(?:import|export)\s[^"';]*?from\s*["']([^"']+)["']/gm),
+      ...text.matchAll(/^\s*import\s*["']([^"']+)["']/gm),
+      ...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g),
+    ].map((m) => m[1]);
+    for (const spec of specs) {
+      const path = resolveImport(spec, file);
+      if (path && path.endsWith(".mjs")) todo.push(path);
+    }
+  }
+  return seen;
+}
+
+/** Whether electron-builder's file list leaves this packaged path out. */
+const excluded = (path) =>
+  build.files.filter((f) => f.startsWith("!")).some((f) => {
+    const glob = f.slice(1);
+    const re = new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\//g, "(?:.*/)?").replace(/\*/g, "[^/]*")}$`);
+    return re.test(path);
+  });
+
+test("every module the app ships is one it loads: nothing dead, no repo scripts, no relay server", () => {
+  const live = reachable();
+  const shipped = [...sources(), ...readdirSync(join(REPO, "apps", "sync", "src")).map((f) => join(REPO, "apps", "sync", "src", f))]
+    .filter((file) => !excluded(packagedPath(file)));
+  const dead = shipped.filter((file) => !live.has(file)).map((file) => relative(REPO, file).split(sep).join("/"));
+  assert.deepEqual(dead, [], "shipped but never loaded: delete it, or leave it out in build.files");
+  for (const gone of ["engine/src/core.mjs", "engine/src/opencode.mjs"]) assert.ok(!sources().some((f) => f.split(sep).join("/").endsWith(gone)), gone);
+  for (const out of ["node_modules/@sochen/sync/src/server.mjs", "node_modules/@sochen/sync/src/main.mjs", "node_modules/@sochen/sync/Dockerfile", "node_modules/@sochen/engine/src/agents/check.mjs"]) {
+    assert.ok(excluded(out), `${out} stays out of the app`);
+  }
+  assert.ok(!excluded("node_modules/@sochen/sync/src/protocol.mjs"), "the request signature the team client needs");
 });
 
 test("the Windows uninstaller has the app take its Claude Code hooks out before its files go, and the app knows the switch", () => {

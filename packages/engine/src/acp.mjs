@@ -20,7 +20,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { REGISTRY, launchFor } from "./agents/registry.mjs";
 
-/** Where recorded sessions land — a first-class archive source. */
+/** Where recorded ACP sessions land. */
 export const acpArchiveDir = () => join(homedir(), ".sochen", "acp");
 
 /**

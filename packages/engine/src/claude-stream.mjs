@@ -6,9 +6,9 @@ import { doing, relativeIn, toolAction } from "./activity.mjs";
  * Claude Code's own multi-turn wire protocol: one JSON object per line,
  * the same message shapes it writes to its session logs. This builder
  * turns that stream into the viewer's cells — live for the fleet, and
- * again from a recording for the archive — exactly as TranscriptBuilder
- * does for ACP. Same interface, so the session core and the archive
- * adapter never know which driver produced the document.
+ * again from a recording — exactly as TranscriptBuilder does for ACP.
+ * Same interface, so the session core never knows which driver produced
+ * the document.
  *
  *   c2a  {type:"user", message:{role:"user", content:[{type:"text"}]}}
  *   a2c  {type:"system", subtype:"init", model, session_id, tools…}

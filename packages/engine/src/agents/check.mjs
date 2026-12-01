@@ -69,5 +69,8 @@ export function withPolicyTable(text, table = policyTable()) {
   const start = text.indexOf(TABLE_START);
   const end = text.indexOf(TABLE_END);
   if (start < 0 || end < start) throw new Error("the policy table markers are missing");
-  return `${text.slice(0, start + TABLE_START.length)}\n\n${table}\n\n${text.slice(end)}`;
+  // Keep the file's own line endings: a Windows checkout may have turned them into CRLF.
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const body = eol === "\n" ? table : table.replace(/\r?\n/g, eol);
+  return `${text.slice(0, start + TABLE_START.length)}${eol}${eol}${body}${eol}${eol}${text.slice(end)}`;
 }

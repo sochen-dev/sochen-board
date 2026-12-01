@@ -238,7 +238,9 @@ test("worktree changes on one repo wait for each other; eight tasks starting tog
   const made = await Promise.all(Array.from({ length: 8 }, (_, i) => createWorktree({ cwd: dir, id: `together-${i}`, root })));
   assert.equal(new Set(made.map((w) => w.path)).size, 8);
   const listed = await git(dir, ["worktree", "list", "--porcelain"]);
-  for (const w of made) assert.ok(listed.includes(w.path));
+  // git prints forward slashes on Windows too.
+  const slashes = (p) => p.replaceAll("\\", "/").toLowerCase();
+  for (const w of made) assert.ok(slashes(listed).includes(slashes(w.path)), `${w.path} in ${listed}`);
   await Promise.all(made.map((w) => removeWorktree(w)));
   assert.doesNotMatch(await git(dir, ["worktree", "list", "--porcelain"]), /together-/);
 });

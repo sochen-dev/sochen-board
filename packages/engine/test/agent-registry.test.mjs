@@ -350,6 +350,9 @@ test("the guide's policy table is written from the registry (pnpm docs:agents)",
   const table = policyTable();
   for (const e of REGISTRY) assert.match(table, new RegExp(`^\\| ${e.label.replace(/[()]/g, "\\$&")} \\|`, "m"));
   assert.throws(() => withPolicyTable("no markers here"), /markers are missing/);
+  // A Windows checkout with CRLF line endings is up to date too, and keeps them.
+  const crlf = text.replace(/\r?\n/g, "\r\n");
+  assert.equal(withPolicyTable(crlf), crlf);
 });
 
 test("the denylist holds in any case, behind npx's package options, and in a script's path", () => {

@@ -152,11 +152,11 @@ test("the Windows uninstaller has the app take its Claude Code hooks out before 
 });
 
 test("the app ships its LICENSE and NOTICE, and third-party notices the build writes fresh each time", () => {
-  const resources = Object.fromEntries(build.extraResources.map((r) => [r.to, r.from]));
-  assert.equal(resources.LICENSE, "../../LICENSE");
-  assert.equal(resources.NOTICE, "../../NOTICE");
-  assert.equal(resources["THIRD-PARTY-NOTICES.txt"], "dist/notices/THIRD-PARTY-NOTICES.txt");
-  for (const to of ["LICENSE", "NOTICE"]) assert.ok(readFileSync(join(DESKTOP, resources[to]), "utf8").length > 0, `${resources[to]} exists`);
-  assert.match(pkg.scripts.build, /vite build .*&& node scripts\/notices\.mjs$/, "every build regenerates the notices after the renderer");
+  const files = Object.fromEntries(build.extraFiles.map((r) => [r.to, r.from]));
+  assert.equal(files.LICENSE, "../../LICENSE");
+  assert.equal(files.NOTICE, "../../NOTICE");
+  assert.equal(files["THIRD-PARTY-NOTICES.txt"], "dist/renderer/THIRD-PARTY-NOTICES.txt");
+  for (const to of ["LICENSE", "NOTICE"]) assert.ok(readFileSync(join(DESKTOP, files[to]), "utf8").length > 0, `${files[to]} exists`);
+  assert.match(readFileSync(join(DESKTOP, "renderer", "vite.config.ts"), "utf8"), /noticesPlugin\(\)/, "the renderer build writes the notices");
   for (const name of ["dist", "dist:win", "dist:linux"]) assert.match(pkg.scripts[name], /^pnpm build && /);
 });

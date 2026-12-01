@@ -368,10 +368,10 @@ function sliceValues(names) {
       updates: updates?.view() ?? null,
       loginItem: { supported: Boolean(loginItem.kind), reason: loginItem.reason },
       git: gitInfo,
-      about: { version: app.getVersion(), releasesUrl: RELEASES_URL },
       me: { name: displayName(), suggested: SUGGESTED_NAME },
       passkeys: passkeyCount(),
       platform: process.platform,
+      appVersion: app.getVersion(),
     }),
     runs: () => ({ runs: runs(), factories: factoryHost?.view() ?? { factories: [], errors: {} } }),
     history: () => ({ history: history(sessions()), repos: repoList(sessions()) }),
@@ -939,8 +939,10 @@ async function merge(id, proof) {
   const s = ownTask(id);
   const { purpose, expected } = riskyPurpose({ action: "merge", id });
   passkeys.confirm(proof, purpose, { expected });
+  const changes = s.snapshot().changes;
   const sha = await s.merge();
-  journal.add({ type: "merged", id, sha, confirmedBy: proof.kind === "typed" ? "typed" : "passkey" });
+  // The one record of this merge: the session's own "merged" event is not journaled again.
+  journal.add({ type: "merged", id, sha, name: s.name, ...(changes ?? {}), confirmedBy: proof.kind === "typed" ? "typed" : "passkey" });
   fleet.close(id);
   return { sha };
 }
@@ -1601,7 +1603,8 @@ function registerIpc() {
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
   // The third-party notices the build wrote (scripts/notices.mjs), in the system's text viewer.
   handle("app:openLicences", async () => {
-    const file = app.isPackaged ? join(process.resourcesPath, "THIRD-PARTY-NOTICES.txt") : join(ROOT, "dist", "notices", "THIRD-PARTY-NOTICES.txt");
+    // Packaged, next to the program (extraFiles); from source, where the renderer build wrote it.
+    const file = app.isPackaged ? join(dirname(process.execPath), "THIRD-PARTY-NOTICES.txt") : join(ROOT, "dist", "renderer", "THIRD-PARTY-NOTICES.txt");
     if (!existsSync(file)) throw new Error(app.isPackaged ? "The licence notices are missing from this copy." : "No notices yet: build the renderer first.");
     const failed = await shell.openPath(file);
     if (failed) throw new Error(failed);
@@ -1906,7 +1909,8 @@ if (process.argv.includes("--remove-claude-hooks")) {
       if (event.type === "turn") {
         const s = fleet.get(event.id)?.snapshot();
         journal.add({ ...event, reply: s?.lastReply ?? undefined, counts: s?.verified?.counts ?? undefined });
-      } else journal.add(event);
+      } else if (event.type !== "merged") journal.add(event);
+      // A merge is journaled once, by merge(), with how it was confirmed.
     });
     for (const source of [fleet, external]) {
       source.on("change", (s) => {

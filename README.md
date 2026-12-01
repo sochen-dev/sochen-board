@@ -251,5 +251,5 @@ If Sochen Board saves you time:
 
 The installed app carries `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.txt`
 (the licences of the packages and fonts it includes, written by
-`apps/desktop/scripts/notices.mjs` at every build) in its resources
-folder; **Settings → About → Open source licences** opens the last one.
+`apps/desktop/scripts/notices.mjs` at every build) next to its program;
+**Settings → Version → Open source licences** opens the last one.

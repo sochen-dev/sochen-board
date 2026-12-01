@@ -110,8 +110,12 @@ sends is in [Privacy](privacy.md).
   package and install it the same way; your settings are kept.
 - **Portable zip:** download the new zip and replace the folder.
 
-**Settings → About** shows the version you have, and **Releases** opens
-the releases page to compare it with the newest.
+The version you run is under **Agents and settings → Settings →
+Version**. The app's folder holds `LICENSE` (Apache-2.0), `NOTICE` and
+`THIRD-PARTY-NOTICES.txt`, the licenses of what it includes (React, the
+Geist fonts, the packages the main process runs). **Releases** next to the
+version opens the releases page, and **Open source licences** opens
+`THIRD-PARTY-NOTICES.txt`.
 
 ## Check a download
 

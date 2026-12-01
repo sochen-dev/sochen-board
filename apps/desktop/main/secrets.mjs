@@ -28,7 +28,17 @@ export class SecretBox {
 
   /** Whether tokens can be kept safely here, and if not, why. */
   available() {
-    if (!this.safeStorage?.isEncryptionAvailable()) {
+    let ok = false;
+    try {
+      ok = Boolean(this.safeStorage?.isEncryptionAvailable());
+    } catch {
+      ok = false;
+    }
+    // On Linux, Electron reports no encryption at all when no keyring is running: say which, and what to do.
+    if (!ok && this.platform === "linux") {
+      return { ok: false, reason: "No keyring is running (GNOME Keyring or KWallet), so no token can be kept. Start or unlock one, then connect." };
+    }
+    if (!ok) {
       return { ok: false, reason: "This system offers no way to encrypt saved tokens, so none can be kept." };
     }
     if (this.platform === "linux" && this.safeStorage.getSelectedStorageBackend?.() === "basic_text") {

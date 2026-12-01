@@ -20,7 +20,7 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "vite build --config renderer/vite.config.ts && node scripts/notices.mjs",
+    "build": "vite build --config renderer/vite.config.ts",
     "typecheck": "tsc -p renderer/tsconfig.json",
     "start": "electron .",
     "test": "node --test \"test/*.test.mjs\"",
@@ -80,7 +80,7 @@
       "!**/node_modules/@sochen/sync/src/main.mjs",
       "!**/*.map"
     ],
-    "extraResources": [
+    "extraFiles": [
       {
         "from": "../../LICENSE",
         "to": "LICENSE"
@@ -90,7 +90,7 @@
         "to": "NOTICE"
       },
       {
-        "from": "dist/notices/THIRD-PARTY-NOTICES.txt",
+        "from": "dist/renderer/THIRD-PARTY-NOTICES.txt",
         "to": "THIRD-PARTY-NOTICES.txt"
       }
     ],

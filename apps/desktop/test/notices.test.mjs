@@ -1,58 +1,36 @@
+/**
+ * The packaged app carries the licenses of what its pages bundle: each
+ * package found from the build's files, with its own license text.
+ */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { licenceText, productionPackages, renderNotices, rendererPackages, resolvePackage, writeNotices } from "../scripts/notices.mjs";
+import { join } from "node:path";
+import { formatNotices, noticeOf, packageDirOf } from "../scripts/notices.mjs";
 
-const DESKTOP = join(dirname(fileURLToPath(import.meta.url)), "..");
+test("a bundled file maps to its package's folder; the app's own files to none", () => {
+  const nm = join("repo", "node_modules", ".pnpm", "react@19.0.0", "node_modules");
+  assert.equal(packageDirOf(join(nm, "react", "cjs", "react.production.js")), join(nm, "react"));
+  assert.equal(packageDirOf(join(nm, "@fontsource", "geist-sans", "files", "a.woff2")), join(nm, "@fontsource", "geist-sans"));
+  assert.equal(packageDirOf(`${join(nm, "react", "index.js")}?commonjs-proxy`), join(nm, "react"));
+  assert.equal(packageDirOf(join("repo", "apps", "desktop", "renderer", "src", "main.tsx")), null);
+});
 
-/** The renderer list as the Vite build writes it, for the packages a build bundles. */
-async function rendererList() {
+test("each package's notice has its name, version, license and license text, sorted by name", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sochen-notices-"));
-  const file = join(dir, "bundled-packages.json");
-  const dirs = ["react", "react-dom", "@fontsource/geist-sans", "@fontsource/geist-mono"].map((name) => resolvePackage(name, DESKTOP));
-  dirs.push(resolvePackage("scheduler", dirs[1]));
-  await writeFile(file, JSON.stringify(dirs));
-  return { dir, file };
-}
-
-test("the main process's list is the production closure: electron-updater and what it needs, yaml through the orchestrator, never the app's own packages or dev tools", () => {
-  const names = productionPackages(DESKTOP).map((p) => p.name);
-  for (const name of ["electron-updater", "builder-util-runtime", "lazy-val", "semver", "yaml"]) assert.ok(names.includes(name), `${name} is shipped in node_modules`);
-  assert.ok(!names.some((n) => n.startsWith("@sochen/")), "the workspace packages are Sochen Board's own");
-  for (const dev of ["electron", "electron-builder", "vite", "react", "typescript"]) assert.ok(!names.includes(dev), `${dev} is not in node_modules of the packaged app`);
-});
-
-test("the notices cover the renderer bundle (React, the fonts with the OFL text) and the main process, each with its licence", async () => {
-  const { file } = await rendererList();
-  const text = renderNotices({ main: productionPackages(DESKTOP), renderer: rendererPackages(file) });
-  for (const name of ["react", "react-dom", "scheduler", "@fontsource/geist-sans", "@fontsource/geist-mono", "electron-updater", "yaml", "lazy-val"]) {
-    assert.match(text, new RegExp(`^  ${name.replace("/", "\\/")} \\S+ \\(`, "m"), `${name} is listed`);
-  }
-  assert.match(text, /SIL OPEN FONT LICENSE Version 1\.1/);
-  assert.match(text, /Permission is hereby granted, free of charge/);
-  assert.match(text, /^lazy-val \S+\nLicence: MIT\n[\s\S]*?Copyright \(c\) /m, "a package without a licence file gets the standard text");
-  assert.match(text, /^react \S+\nLicence: MIT\n.*\nUsed in: the window$/m);
-  assert.match(text, /^electron-updater \S+\nLicence: MIT\n.*\nUsed in: the main process$/m);
-  assert.match(text, /Apache License 2\.0/);
-});
-
-test("written to a file, from the list the renderer build left", async () => {
-  const { dir, file } = await rendererList();
-  const out = join(dir, "out", "THIRD-PARTY-NOTICES.txt");
-  const { text } = await writeNotices({ listFile: file, out });
-  assert.match(text, /@fontsource\/geist-sans/);
-  await assert.rejects(writeNotices({ listFile: join(dir, "missing.json"), out }), /build the renderer first/);
-});
-
-test("a package with no licence file and a licence without a standard text stops the build", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "sochen-notices-"));
-  await mkdir(join(dir, "odd"));
-  await writeFile(join(dir, "odd", "package.json"), JSON.stringify({ name: "odd", version: "1.0.0", license: "SEE LICENSE IN terms.txt" }));
-  assert.throws(() => licenceText({ name: "odd", version: "1.0.0", license: "SEE LICENSE IN terms.txt", dir: join(dir, "odd") }), /ships no licence file/);
-  await writeFile(join(dir, "odd", "LICENSE.md"), "Some licence");
-  await writeFile(join(dir, "odd", "NOTICE"), "Some notice");
-  assert.equal(licenceText({ name: "odd", version: "1.0.0", license: "X", dir: join(dir, "odd") }), "Some licence\n\nSome notice");
+  const a = join(dir, "zeta");
+  const b = join(dir, "alpha");
+  await mkdir(a);
+  await mkdir(b);
+  await writeFile(join(a, "package.json"), JSON.stringify({ name: "zeta", version: "1.0.0", license: "MIT" }));
+  await writeFile(join(a, "LICENSE"), "MIT License\n\nCopyright (c) Zeta Authors\n");
+  await writeFile(join(b, "package.json"), JSON.stringify({ name: "alpha", version: "2.0.0", license: "OFL-1.1" }));
+  await writeFile(join(b, "LICENSE.md"), "SIL OPEN FONT LICENSE Version 1.1\n");
+  const notices = [noticeOf(a), noticeOf(b)];
+  assert.equal(notices[0].text, "MIT License\n\nCopyright (c) Zeta Authors");
+  const text = formatNotices(notices);
+  assert.ok(text.indexOf("alpha 2.0.0 (OFL-1.1)") < text.indexOf("zeta 1.0.0 (MIT)"));
+  assert.match(text, /SIL OPEN FONT LICENSE/);
+  assert.match(text, /Copyright \(c\) Zeta Authors/);
 });

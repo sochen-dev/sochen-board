@@ -34,9 +34,11 @@ claude
 ```
 
 The first run signs you in through your browser; inside Claude Code,
-`/login` signs in again or switches account. Claude Code has no command that reports its
-sign-in, so the app shows "Sign-in: not reported"; if a task stops asking
-you to log in, run `claude` in a terminal and sign in there.
+`/login` signs in again or switches account. The app shows whether you
+are signed in as `claude auth status` reports it (only the yes or no and
+the kind of sign-in are read). A version too old to have that command
+shows "Sign-in: not reported"; if a task asks you to log in, run `claude`
+in a terminal and sign in there.
 
 **Use my Claude Code settings and CLAUDE.md** (Settings) is on by default.
 Turn it off to start Claude Code with only the repo's own settings.

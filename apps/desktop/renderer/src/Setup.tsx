@@ -57,7 +57,9 @@ function Agents() {
                   {!a.available
                     ? "Not found. Install it, then check again."
                     : signedOut
-                      ? "Not signed in. Run this in a terminal, then check again."
+                      ? a.login
+                        ? "Not signed in. Run this in a terminal, then check again."
+                        : (a.signInHow ?? a.signIn?.detail)
                       : a.signIn?.state === "signed-in"
                         ? a.signIn.detail
                         : a.login
@@ -71,7 +73,7 @@ function Agents() {
               {a.available && !signedOut ? (
                 <span className="row" style={{ gap: 6, whiteSpace: "nowrap" }}><span className="status-dot" aria-hidden="true" />Ready</span>
               ) : (
-                <span className="muted" style={{ whiteSpace: "nowrap" }}>{signedOut ? "Not signed in" : "Not found"}</span>
+                <span className="muted" style={{ whiteSpace: "nowrap" }}>{signedOut ? (a.login ? "Not signed in" : "No API key") : "Not found"}</span>
               )}
             </div>
           );

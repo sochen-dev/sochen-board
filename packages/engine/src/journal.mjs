@@ -127,7 +127,8 @@ export function digest(events) {
     errors: turns.filter((e) => e.stopReason === "error").length,
     queueSent: events.filter((e) => e.type === "queue-sent").length,
     held: events.filter((e) => e.type === "held").length,
-    merged: events.filter((e) => e.type === "merged").length,
+    // A merge is one commit: a task merged twice with the same commit counts once.
+    merged: new Set(events.filter((e) => e.type === "merged").map((e, i) => (e.id && e.sha ? `${e.id}:${e.sha}` : i))).size,
     answeredFromNotifications: events.filter((e) => e.type === "answered" && e.from === "notification").length,
     agentMs: turns.reduce((sum, e) => sum + (Number(e.ms) || 0), 0),
   };

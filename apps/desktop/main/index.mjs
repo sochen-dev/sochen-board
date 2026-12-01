@@ -61,7 +61,7 @@ import { NotificationGate } from "./notify-policy.mjs";
 import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
-import { TOKEN_HEADER, onOrigin, servePages } from "./serve.mjs";
+import { TOKEN_HEADER, devServerUrl, onOrigin, servePages } from "./serve.mjs";
 import { Settings, hardwareAccelerationOn } from "./settings.mjs";
 import { SLICES, SliceHub, viewSlices } from "./slices.mjs";
 import { overlaps } from "./conflicts.mjs";
@@ -88,7 +88,7 @@ const PANEL_WIDTH = 400;
 const PILL_SIZE = { width: 380, height: 300 };
 const TOKEN = randomBytes(24).toString("hex");
 const PAGE_TOKEN = randomBytes(24).toString("hex");
-const DEV_URL = process.env.VITE_DEV_SERVER_URL || null;
+const DEV_URL = devServerUrl({ packaged: app.isPackaged, env: process.env });
 const USER = (() => {
   try {
     return userInfo().username || "you";

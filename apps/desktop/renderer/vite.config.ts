@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { productionCsp } from "./csp.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -45,11 +46,14 @@ function bundledPackages(file: string): Plugin {
   };
 }
 
+/** A built page's CSP without the dev server's websocket (csp.mjs). */
+const buildCsp: Plugin = { name: "sochen-production-csp", apply: "build", transformIndexHtml: (html) => productionCsp(html) };
+
 // Two pages: the desktop window (index.html) and the tray popup and pill (tray.html, ?view= picks which).
 export default defineConfig({
   root,
   base: "./",
-  plugins: [react(), bundledPackages(fileURLToPath(new URL("../dist/bundled-packages.json", import.meta.url)))],
+  plugins: [react(), buildCsp, bundledPackages(fileURLToPath(new URL("../dist/bundled-packages.json", import.meta.url)))],
   clearScreen: false,
   build: {
     outDir: fileURLToPath(new URL("../dist/renderer", import.meta.url)),

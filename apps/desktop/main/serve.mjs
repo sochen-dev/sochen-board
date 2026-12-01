@@ -27,6 +27,17 @@ const TYPES = {
 };
 
 /**
+ * The Vite dev server the pages come from when running from source
+ * (`pnpm dev` sets VITE_DEV_SERVER_URL), else null. A packaged app always
+ * serves its own built pages: a variable in the environment must never
+ * point its windows, which hold the full preload bridge, somewhere else.
+ */
+export function devServerUrl({ packaged, env = process.env }) {
+  if (packaged) return null;
+  return env.VITE_DEV_SERVER_URL || null;
+}
+
+/**
  * Whether `url` is on exactly `origin` (scheme, host and port), by
  * parsing it: a prefix check would let `http://localhost:4000@elsewhere/`
  * or `http://localhost:40001/` through.

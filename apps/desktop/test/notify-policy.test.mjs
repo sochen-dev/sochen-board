@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openStore } from "@sochen/store";
-import { NotificationGate, inQuietHours, isMuted, itemOf, notifySendArgs, runItemOf } from "../main/notify-policy.mjs";
+import { NotificationGate, failureLog, inQuietHours, isMuted, itemOf, notifyFailure, notifySendArgs, runItemOf } from "../main/notify-policy.mjs";
 
 const session = (over = {}) => ({
   id: "t1",
@@ -111,4 +111,22 @@ test("notify-send gets libnotify actions as an argument array", () => {
     "Claude Code · Fix add needs you",
     "npm test",
   ]);
+});
+
+test("a notification that cannot be shown logs why, once per reason, never an empty message", () => {
+  assert.equal(notifyFailure(""), "no notification service is running");
+  assert.equal(notifyFailure(undefined), "no notification service is running");
+  assert.equal(notifyFailure("  org.freedesktop.Notifications was not provided\n by any .service files "), "org.freedesktop.Notifications was not provided by any .service files");
+  assert.equal(notifyFailure(new Error("spawn notify-send ENOENT")), "spawn notify-send ENOENT");
+  const lines = [];
+  const failed = failureLog((l) => lines.push(l));
+  failed("");
+  failed("");
+  failed(undefined);
+  failed("Permission denied");
+  assert.deepEqual(lines, [
+    "notification not shown: no notification service is running; your move still waits in the tray and Needs you",
+    "notification not shown: Permission denied; your move still waits in the tray and Needs you",
+  ]);
+  for (const line of lines) assert.doesNotMatch(line, /: ;|: $/);
 });

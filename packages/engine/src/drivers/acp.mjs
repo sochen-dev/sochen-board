@@ -7,7 +7,7 @@
  * requests into a driver-neutral "this agent is blocked on you". The
  * session core never sees JSON-RPC.
  */
-import { chmodSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnAgent } from "../acp.mjs";
@@ -97,20 +97,49 @@ export function tightenOwnHome(entry, home = homedir(), platform = process.platf
   return tightened;
 }
 
+/** A path and, where it differs (a symlink on the way), its real path. */
+const pathsOf = (p) => {
+  const out = [resolve(p)];
+  try {
+    const real = realpathSync(p);
+    if (!out.includes(real)) out.push(real);
+  } catch {
+    // not there: the lexical path is all there is
+  }
+  return out;
+};
+
+/** The folders from `start` up to the repo's top (the first with `.git`), and that top, or null. */
+function upToRepoTop(start) {
+  const dirs = [];
+  for (let dir = start; ; dir = dirname(dir)) {
+    dirs.push(dir);
+    if (existsSync(join(dir, ".git"))) return { dirs, top: dir };
+    if (dirname(dir) === dir) return { dirs, top: null };
+  }
+}
+
 /**
  * The agent's own settings folder in the project, where its entry says
  * it would apply one without asking: in `cwd` or a folder above it, up
- * to the repo's top (the first with `.git`). Its own folder in the home
- * folder is the person's, not the project's. Null when there is none.
+ * to the repo's top (the first with `.git`), along the path as given and
+ * its real path. The one in the home folder is the person's own, and does
+ * not count, unless the home folder is where it works or is in that repo.
+ * Null when there is none.
  */
 export function projectSettingsIn(entry, cwd, home = homedir()) {
   if (!entry?.refuseDir) return null;
-  const own = resolve(home, entry.refuseDir);
-  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    const found = join(dir, entry.refuseDir);
-    if (found !== own && existsSync(found)) return found;
-    if (existsSync(join(dir, ".git")) || dirname(dir) === dir) return null;
+  const homes = new Set(pathsOf(home));
+  for (const start of pathsOf(cwd)) {
+    const { dirs, top } = upToRepoTop(start);
+    for (const dir of dirs) {
+      const found = join(dir, entry.refuseDir);
+      if (!existsSync(found)) continue;
+      const personsOwn = homes.has(dir) && dir !== start && top === null;
+      if (!personsOwn) return found;
+    }
   }
+  return null;
 }
 
 /** `env` without the variables the entry's adapter reads to pick a mode or a sign-in. */
@@ -119,8 +148,9 @@ export function withoutStripped(entry, env) {
   return Object.fromEntries(Object.entries(env).filter(([k]) => !drop.has(k.toUpperCase())));
 }
 
-/** How many times in a row a session may leave its asking mode before it is stopped. */
-const MODE_RESETS = 3;
+/** A session that leaves its asking mode more than this often within MODE_WINDOW is stopped. */
+const MODE_LEAVES = 3;
+const MODE_WINDOW = 10 * 60_000;
 
 /**
  * `id` is the agent's registry id, so it gets only its own key variables
@@ -132,7 +162,7 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
   let buffered = "";
   let env = null;
   let exited = null;
-  let resets = 0;
+  let leaves = []; // when the session left its asking mode, for MODE_WINDOW
   let rpcId = 0;
   const pending = new Map();
   const driver = { kind: "acp", sessionId: null };
@@ -213,11 +243,11 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
     const rule = entry?.askMode;
     const mode = modeIn(params?.update);
     if (!rule || !driver.sessionId || params?.sessionId !== driver.sessionId || mode === undefined) return;
-    if (mode === rule.mode) {
-      resets = 0;
-      return;
-    }
-    if (++resets > MODE_RESETS) {
+    if (mode === rule.mode) return;
+    // Counted per window, not reset by an update in the asking mode (the switch back reports one).
+    const now = Date.now();
+    leaves = [...leaves.filter((t) => now - t < MODE_WINDOW), now];
+    if (leaves.length > MODE_LEAVES) {
       stop(`${entry.label} kept leaving its ${rule.mode} mode; it was stopped.`);
       return;
     }
@@ -270,9 +300,11 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
       clientInfo: CLIENT_INFO,
     });
     const label = entry?.label ?? spec.label ?? "The agent";
+    // An entry's own session options, such as which settings files its adapter loads.
+    const newSession = { cwd, mcpServers: [], ...(entry?.sessionMeta ? { _meta: entry.sessionMeta } : {}) };
     let r;
     try {
-      r = await rpc("session/new", { cwd, mcpServers: [] });
+      r = await rpc("session/new", newSession);
     } catch (err) {
       if (err.code !== AUTH_REQUIRED) throw err;
       // Signed in with its own API key: that sign-in, then one more try.
@@ -282,7 +314,7 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
       await rpc("authenticate", { methodId: method.methodId, ...(method.meta ? { _meta: method.meta } : {}) });
       for (const name of tightenOwnHome(entry, home)) log(`${name} in its own folder made readable by you only`);
       try {
-        r = await rpc("session/new", { cwd, mcpServers: [] });
+        r = await rpc("session/new", newSession);
       } catch (again) {
         if (again.code === AUTH_REQUIRED) throw new Error(signInHint(entry, label));
         throw again;

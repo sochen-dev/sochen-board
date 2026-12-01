@@ -75,6 +75,7 @@ const terms20261201 = termsReadOn("2026-12-01");
  *                before each launch
  *   stripEnv     variables its adapter reads to pick a mode or a sign-in:
  *                removed from its environment
+ *   sessionMeta  `_meta` sent with its session/new, as its adapter reads it
  *   refuseDir    a folder of its own settings that it would apply from
  *                the project without asking: it does not start where the
  *                working folder, or one above it in the repo, has one
@@ -144,6 +145,11 @@ export const REGISTRY = [
     askMode: { mode: "default" },
     // IS_SANDBOX offers bypassPermissions to a root user (its permissions/modes.js).
     stripEnv: ["IS_SANDBOX"],
+    // It starts Claude Code with the user, project and local settings, so a repo's .claude/settings.json
+    // and settings.local.json (allow rules, hooks) would apply without asking. Its session/new reads
+    // Claude Code options from _meta.claudeCode.options, after its own: only the person's settings load.
+    // The repo's CLAUDE.md, which comes with the project source, does not load either.
+    sessionMeta: { claudeCode: { options: { settingSources: ["user"] } } },
     detect: { env: true },
     terms: terms("https://code.claude.com/docs/en/legal-and-compliance", "https://www.anthropic.com/legal/consumer-terms"),
   },

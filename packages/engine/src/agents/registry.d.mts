@@ -62,6 +62,8 @@ export interface RegistryEntry {
   askMode?: { mode: string };
   /** Variables its adapter reads to pick a mode or a sign-in: removed from its environment. */
   stripEnv?: string[];
+  /** `_meta` sent with its session/new. */
+  sessionMeta?: Record<string, unknown>;
   /** A project settings folder it would apply without asking: it does not start where one is found. */
   refuseDir?: string;
   /** Runs on the person's own keys: gets every pay-per-use key variable, never a sign-in token. */

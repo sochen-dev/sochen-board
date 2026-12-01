@@ -7,7 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askModeFor, authMethodFor, createAcpDriver, modeIn, ownHomeEnv, projectSettingsIn, signInHint, tightenOwnHome, withoutStripped } from "../src/drivers/acp.mjs";
@@ -24,7 +24,7 @@ const CODEX_METHODS = JSON.stringify([
 const modesOf = (current, ids) => JSON.stringify({ currentModeId: current, availableModes: ids.map((id) => ({ id, name: id })) });
 
 /** Start the fake agent as registry agent `id`; resolves to what it said and sent. */
-async function run({ id, passEnv = [], env = {}, cwd = process.cwd(), home = mkdtempSync(join(tmpdir(), "sochen-acp-home-")), spec = {}, prompt = null }) {
+async function run({ id, passEnv = [], env = {}, cwd = process.cwd(), home = mkdtempSync(join(tmpdir(), "sochen-acp-home-")), spec = {}, prompt = null, prompts = prompt ? [prompt] : [] }) {
   const frames = [];
   const logs = [];
   const exits = [];
@@ -46,7 +46,7 @@ async function run({ id, passEnv = [], env = {}, cwd = process.cwd(), home = mkd
   let reply = null;
   try {
     await driver.start({ onExit: (code, err) => exits.push(err?.message ?? code) });
-    if (prompt) reply = await driver.prompt(prompt).catch((err) => ({ error: err.message }));
+    for (const p of prompts) reply = await driver.prompt(p).catch((err) => ({ error: err.message }));
   } catch (err) {
     error = err;
   }
@@ -276,14 +276,50 @@ test("Codex (API key) does not start where the repo has its own .codex settings"
     } finally {
       r.cleanup();
     }
-    // Above the repo's top, and the person's own Codex folder, do not count.
     rmSync(join(repo, ".codex"), { recursive: true });
-    assert.equal(projectSettingsIn(agentEntry("codex-acp"), join(repo, "src"), repo), null);
-    mkdirSync(join(repo, ".codex"));
-    assert.equal(projectSettingsIn(agentEntry("codex-acp"), join(repo, "src"), repo), null, "home's own .codex is the person's");
-    assert.equal(projectSettingsIn(agentEntry("claude-acp"), join(repo, "src")), null);
+    assert.equal(projectSettingsIn(agentEntry("codex-acp"), join(repo, "src"), repo), null, "none in the repo");
+    assert.equal(projectSettingsIn(agentEntry("claude-acp"), join(repo, "src")), null, "no rule for it");
   } finally {
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("the .codex rule follows a symlinked folder to its real repo, and spares the home folder's only when it is not the project", () => {
+  const codex = agentEntry("codex-acp");
+  const root = mkdtempSync(join(tmpdir(), "sochen-acp-walk-"));
+  try {
+    // A link outside the repo, to a folder inside it: the real parents are walked too.
+    const repo = join(root, "repo");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(join(repo, ".codex"));
+    mkdirSync(join(repo, "src"));
+    mkdirSync(join(root, "elsewhere"));
+    symlinkSync(join(repo, "src"), join(root, "elsewhere", "link"), "dir");
+    assert.equal(projectSettingsIn(codex, join(root, "elsewhere", "link"), join(root, "nobody")), join(repo, ".codex"));
+    // The home folder's .codex: the person's own when the work is in a folder below it, outside any repo...
+    const home = join(root, "home");
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    mkdirSync(join(home, "notes"));
+    assert.equal(projectSettingsIn(codex, join(home, "notes"), home), null);
+    // ...but not when the work is in the home folder itself...
+    assert.equal(projectSettingsIn(codex, home, home), join(home, ".codex"));
+    // ...or the home folder is in the repo being worked in.
+    mkdirSync(join(home, ".git"));
+    assert.equal(projectSettingsIn(codex, join(home, "notes"), home), join(home, ".codex"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Claude Code (API key) loads only the person's own settings, never the repo's", async () => {
+  const r = await run({ id: "claude-acp" });
+  const c = await run({ id: "codex-acp", passEnv: ["OPENAI_API_KEY"], env: { OPENAI_API_KEY: VALUE } });
+  try {
+    assert.deepEqual(r.sent("session/new").map((p) => p._meta), [{ claudeCode: { options: { settingSources: ["user"] } } }]);
+    assert.deepEqual(c.sent("session/new").map((p) => p._meta), [undefined], "only where the entry says");
+  } finally {
+    r.cleanup();
+    c.cleanup();
   }
 });
 
@@ -295,6 +331,17 @@ test("mid-session, a session that leaves its asking mode is switched back, and l
     assert.ok(r.logs.some((m) => m.includes("mode changed to acceptEdits mid-session; switching back to default")));
     assert.match(r.said, /mode: default /, "the turn went on in the asking mode");
     assert.deepEqual(r.exits, []);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("a session that keeps leaving its asking mode is stopped, though each switch back took", async () => {
+  const r = await run({ id: "claude-acp", env: { FAKE_ACP_MODES: CLAUDE_MODES("default"), FAKE_ACP_DRIFT: "acceptEdits" }, prompts: ["drift", "drift", "drift", "drift"] });
+  try {
+    assert.equal(r.sent("session/set_mode").length, 3, "switched back three times");
+    assert.equal(r.exits.length, 1);
+    assert.match(r.exits[0], /kept leaving its default mode; it was stopped/);
   } finally {
     r.cleanup();
   }

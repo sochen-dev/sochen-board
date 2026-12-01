@@ -157,8 +157,16 @@ adapter. Without a key, it stops and says how to sign in.
 The Codex adapter marks the folder it works in as trusted, so a repo's own
 `.codex` settings would apply without asking, commands they start (such
 as MCP servers) included. So it does not start in a folder that has a
-`.codex` folder, or under one in the same repo: use the plain Codex entry
-there, or remove the folder. The adapters' own variables for a starting
+`.codex` folder, or under one in the same repo (followed through
+symlinks to the real folder): use the plain Codex entry there, or remove
+the folder. Your own `~/.codex` counts too when the task works in your
+home folder itself, or your home folder is in the repo.
+
+The Claude Code adapter would load the repo's `.claude/settings.json` and
+`.claude/settings.local.json` as well, allow rules and hooks included, so
+Sochen Board starts it with your own Claude Code settings only
+(`~/.claude`). That also leaves out the repo's `CLAUDE.md` for this entry;
+the plain Claude Code entry still reads it. The adapters' own variables for a starting
 mode or sign-in (`INITIAL_AGENT_MODE`, `DEFAULT_AUTH_REQUEST`,
 `CODEX_CONFIG`; `IS_SANDBOX` for Claude Code's) are removed before they
 start.

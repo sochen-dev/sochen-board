@@ -136,7 +136,9 @@ command.
    zip), or the Linux AppImage, `.deb` or `.rpm` (x64 and arm64), from the
    [releases page](https://github.com/sochen-dev/sochen-board/releases).
    See [Install](docs/guide/install.md) for checksums and unsigned-build
-   warnings.
+   warnings. You need [Git](https://git-scm.com/downloads) too: every
+   task runs in its own git worktree, branched from a repo with at least
+   one commit.
 2. **Install and sign in to at least one agent** in a terminal, for
    example `claude` or `codex login`. Sochen Board uses that login as it is.
 3. **Open Sochen Board.** The first-run setup finds your agents, adds a
@@ -151,7 +153,8 @@ Then read [Your first task](docs/guide/first-task.md) and
 
 The test gate finds your test command on its own: the `package.json`
 test script (with npm, pnpm, yarn or bun, from your lockfile), then
-`cargo test`, `go test ./...` or `python -m pytest -q`. To choose it
+`cargo test`, `go test ./...` or `python3 -m pytest -q` (`python` or
+`py` when that is the one on your `PATH`). To choose it
 yourself, and the dev server **Run** starts, add a `.sochen.json`:
 
 ```json
@@ -251,3 +254,8 @@ If Sochen Board saves you time:
 ## License
 
 [Apache-2.0](LICENSE). See [NOTICE](NOTICE).
+
+The installed app carries `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.txt`
+(the licences of the packages and fonts it includes, written by
+`apps/desktop/scripts/notices.mjs` at every build) next to its program;
+**Settings → Version → Open source licences** opens the last one.

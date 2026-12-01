@@ -20,7 +20,9 @@ per-project mute (from **Repos**).
 Anything that changes more than the agent's own worktree asks you to
 confirm: **Merge**, and approving a workflow step that leads to a merge.
 These are never one-click buttons on a notification, the tray or the
-pill; they open the window.
+pill; they open the window. You can merge a task whose last test run was
+red or unclear, or that no test run checked, but the confirmation says so
+first, before the key or the typed name.
 
 - **Windows:** Windows Hello (face, fingerprint or PIN), or a security key.
 - **Linux:** a security key (FIDO2/WebAuthn, such as a YubiKey).

@@ -6,7 +6,13 @@ crash or a reboot, and carries on when Sochen Board next starts.
 
 ## Make one
 
-Put a YAML file in your repo at `.sochen/workflows/<name>.yaml`. This one
+The quickest start: in **Workflows → Start a run…**, pick a repo that has
+no workflows yet and click **Add fix-with-test.yaml to this repo**. It
+shows the file first, then writes `.sochen/workflows/fix-with-test.yaml`
+(write a failing test for a bug, fix it, run the tests, ask you, merge),
+which you can change and commit. It never replaces a file that is there.
+
+Or put a YAML file in your repo at `.sochen/workflows/<name>.yaml`. This one
 implements, gates on the repo's tests, has a second agent review, asks you,
 and merges:
 

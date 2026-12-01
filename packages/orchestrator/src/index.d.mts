@@ -265,6 +265,11 @@ export declare function loadFactories(repo: string, options?: { agents?: Record<
 export declare function factoryDigest(factory: Factory): string;
 export declare function route(stations: Station[], item: { source: string; labels?: string[]; title?: string }): Station | null;
 export declare function writeFactory(repo: string, spec: object, options?: { agents?: Record<string, string> }): Promise<{ file: string; text: string }>;
+export declare const EXAMPLE_WORKFLOW_NAME: string;
+export declare const EXAMPLE_WORKFLOW_PATH: string;
+export declare const EXAMPLE_WORKFLOW_TEXT: string;
+export declare function exampleWorkflow(): { name: string; path: string; text: string };
+export declare function writeExampleWorkflow(repo: string, options?: { agents?: Record<string, string> }): Promise<{ file: string; text: string }>;
 export declare function untrustedNote(service: string): string;
 export declare function untrustedAfter(service: string): string;
 export declare function markUntrusted(text: string, source: string): string;

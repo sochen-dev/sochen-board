@@ -6,7 +6,7 @@ const state = (over = {}) => ({
   sessions: [{ id: "a", status: "working", activity: { text: "reading" } }],
   needs: [], counts: { needs: 0, working: 1 }, digest: [],
   today: {}, usage: { turns: 0 }, away: null, sinceLeft: null,
-  settings: { theme: "system" }, hooks: {}, context: null, updates: null, me: { name: "Ann" }, passkeys: 0, platform: "linux", appVersion: "0.1.0", agents: [], editors: [],
+  settings: { theme: "system" }, hooks: {}, context: null, updates: null, me: { name: "Ann" }, passkeys: 0, platform: "linux", appVersion: "0.1.0", loginItem: { supported: true, reason: null }, git: { installed: true, version: "2.47.1" }, agents: [], editors: [],
   runs: [], factories: { factories: [], errors: {} },
   history: [], repos: [],
   team: null, conflicts: {}, teamShare: { repos: [], preview: [] },

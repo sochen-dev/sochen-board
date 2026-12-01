@@ -5,8 +5,8 @@ import { doing } from "./activity.mjs";
  *
  * One builder serves two tenses. Live, the fleet feeds it frames as
  * they cross the bridge and reads the cells back for the cockpit.
- * Later, the archive adapter feeds it the recorded frames from disk and
- * gets the identical document — so a session looks the same while it
+ * Fed the recorded frames from disk, it gives the identical
+ * document — so a session looks the same while it
  * runs and after it ends, and every ACP harness is covered by this one
  * file instead of an adapter each.
  *

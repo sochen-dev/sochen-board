@@ -15,5 +15,6 @@ export { CHECKPOINT_PREFIX, checkpointRef, restoreCheckpoint, saveCheckpoint, tr
 export { Factories, MIN_SAMPLE, intakeLabel, markUntrusted, untrustedAfter, untrustedNote } from "./factory.mjs";
 export { FACTORY_DEFAULTS, FACTORY_FILE, INTAKE_KINDS, factoryDigest, loadFactories, parseFactories, route } from "./factory-schema.mjs";
 export { factoryEntry, withFactory, writeFactory } from "./factory-file.mjs";
+export { EXAMPLE_WORKFLOW_NAME, EXAMPLE_WORKFLOW_PATH, EXAMPLE_WORKFLOW_TEXT, exampleWorkflow, writeExampleWorkflow } from "./example-workflow.mjs";
 export { cronMatches, inQuiet, lastOccurrence, localDay, nextOccurrence, parseCron, parseQuiet } from "./cron.mjs";
 export { METRICS, findFollowUps, findReverts, laterCommits, mergedCommit, rollup, runFacts } from "./measure.mjs";

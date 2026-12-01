@@ -41,7 +41,8 @@ agent. Read them before your first change.
   with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
   `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
   `context-help.mjs`, `integrations.mjs`, `secrets.mjs`, `factories.mjs`,
-  `me.mjs`, `updates.mjs`, `effects.mjs` (Slack, the tray and the team
+  `me.mjs`, `updates.mjs`, `autostart.mjs` (start at login: an XDG
+  autostart entry on Linux), `effects.mjs` (Slack, the tray and the team
   list on their own change signal, never on the windows' push),
   `throttle.mjs`, `slices.mjs` (the state in versioned slices: each
   window subscribes to the slices it draws and is sent only those that
@@ -83,7 +84,7 @@ pnpm --filter integrations test
 pnpm --filter sync test
 cargo test                      # crates/pagefault (cargo clippy --all-targets -- -D warnings too)
 cargo build --release           # target/release/pagefault-server, which the context tests and pnpm dev use
-pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer
+pnpm --filter desktop build     # the renderer into apps/desktop/dist/renderer, with THIRD-PARTY-NOTICES.txt
 pnpm --filter desktop typecheck
 pnpm dev                        # the tray app from source
 pnpm --filter desktop dist:linux     # AppImage, .deb, .rpm into apps/desktop/release (dist:win on Windows); stage pagefault first (scripts/pagefault.mjs)

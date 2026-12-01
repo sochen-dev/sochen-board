@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hookHandler, hookLaunch, install, installed, plan, refresh, uninstall, withOurs, withoutOurs, SCRIPT_NAME } from "../main/claude-hooks.mjs";
+import { hookHandler, hookLaunch, install, installed, plan, refresh, removeInstalled, uninstall, withOurs, withoutOurs, SCRIPT_NAME } from "../main/claude-hooks.mjs";
 
 const launch = { runner: "/opt/Sochen Board/sochen-board", script: `/opt/Sochen Board/resources/app.asar.unpacked/main/${SCRIPT_NAME}` };
 const theirs = {
@@ -35,20 +37,27 @@ test("the hooks are commands that name no port and hold no secret", () => {
     assert.ok(h.command.includes(SCRIPT_NAME));
   }
   // Paths with spaces and quotes stay one argument in each shell.
-  assert.equal(hookHandler({ runner: "/a b/it's", script: "/s.mjs", platform: "linux", timeout: 5 }).command, `ELECTRON_RUN_AS_NODE=1 '/a b/it'\\''s' '/s.mjs'`);
+  assert.equal(
+    hookHandler({ runner: "/a b/it's", script: "/s.mjs", platform: "linux", timeout: 5 }).command,
+    `if [ -x '/a b/it'\\''s' ] && [ -f '/s.mjs' ]; then ELECTRON_RUN_AS_NODE=1 '/a b/it'\\''s' '/s.mjs'; fi`,
+  );
   const win = hookHandler({ runner: "C:\\Program Files\\it's.exe", script: "C:\\s.mjs", platform: "win32", timeout: 5 });
   assert.equal(win.shell, "powershell");
-  assert.equal(win.command, `$env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\Program Files\\it''s.exe' 'C:\\s.mjs'`);
+  assert.equal(
+    win.command,
+    `if ((Test-Path -LiteralPath 'C:\\Program Files\\it''s.exe') -and (Test-Path -LiteralPath 'C:\\s.mjs')) { $env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\Program Files\\it''s.exe' 'C:\\s.mjs' }`,
+  );
 });
 
 test("a Windows path with a typographic quote stays one literal argument in PowerShell", () => {
   // PowerShell closes a single-quoted string at U+2018, U+2019, U+201A and U+201B too.
   for (const q of ["\u2018", "\u2019", "\u201A", "\u201B"]) {
     const win = hookHandler({ runner: `C:\\Users\\O${q}Brien; calc\\app.exe`, script: `C:\\s${q}.mjs`, platform: "win32", timeout: 5 });
-    assert.equal(win.command, `$env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\Users\\O${q}${q}Brien; calc\\app.exe' 'C:\\s${q}${q}.mjs'`);
+    assert.match(win.command, new RegExp(`& 'C:\\\\Users\\\\O${q}${q}Brien; calc\\\\app\\.exe' 'C:\\\\s${q}${q}\\.mjs' \\}$`));
+    assert.ok(win.command.startsWith(`if ((Test-Path -LiteralPath 'C:\\Users\\O${q}${q}Brien; calc\\app.exe') -and`));
   }
   const mixed = hookHandler({ runner: "C:\\a'\u2019b", script: "C:\\s.mjs", platform: "win32", timeout: 5 });
-  assert.equal(mixed.command, "$env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\a''\u2019\u2019b' 'C:\\s.mjs'");
+  assert.ok(mixed.command.endsWith("& 'C:\\a''\u2019\u2019b' 'C:\\s.mjs' }"));
 });
 
 test("an AppImage runs the script from a copy in ~/.sochen, with the AppImage itself", () => {
@@ -74,6 +83,40 @@ test("the http hooks older versions wrote are taken out, and someone else's http
   assert.doesNotMatch(urls, /47821/);
   assert.match(urls, /hooks\.example\.com/);
   assert.deepEqual(withoutOurs(before), { hooks: { Stop: [{ hooks: [other] }] } });
+});
+
+test("a hook whose program or script is gone (uninstalled, a deleted AppImage) does nothing and succeeds", { skip: !posix && "the POSIX shell form" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen hook gone '-"));
+  const script = join(dir, "hook.mjs");
+  await writeFile(script, "process.stdout.write('ran ' + process.env.ELECTRON_RUN_AS_NODE)");
+  const run = (h) => spawnSync("sh", ["-c", h.command], { encoding: "utf8", input: "{}" });
+
+  const present = run(hookHandler({ runner: process.execPath, script, platform: "linux", timeout: 5 }));
+  assert.deepEqual([present.status, present.stdout], [0, "ran 1"]);
+
+  const noProgram = run(hookHandler({ runner: join(dir, "Sochen Board", "sochen-board"), script, platform: "linux", timeout: 5 }));
+  assert.deepEqual([noProgram.status, noProgram.stdout, noProgram.stderr], [0, "", ""]);
+
+  const noScript = run(hookHandler({ runner: process.execPath, script: join(dir, "missing.mjs"), platform: "linux", timeout: 5 }));
+  assert.deepEqual([noScript.status, noScript.stdout, noScript.stderr], [0, "", ""]);
+});
+
+test("the uninstaller's removal takes out only Sochen Board's hooks, and leaves a file without them untouched", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-claude-"));
+  const file = join(dir, "settings.json");
+  await writeFile(file, JSON.stringify(withOurs(theirs, launch, "linux")));
+  assert.equal(await removeInstalled(file), true);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), theirs);
+  assert.ok(existsSync(`${file}.sochen-backup`), "backed up before the change");
+
+  const plain = join(dir, "plain.json");
+  await writeFile(plain, JSON.stringify(theirs));
+  assert.equal(await removeInstalled(plain), false);
+  assert.equal(existsSync(`${plain}.sochen-backup`), false);
+  assert.equal(await removeInstalled(join(dir, "missing.json")), false);
+  assert.equal(existsSync(join(dir, "missing.json")), false, "no settings file is made");
+  await writeFile(join(dir, "bad.json"), "{ not json");
+  await assert.rejects(removeInstalled(join(dir, "bad.json")), /not valid JSON/);
 });
 
 test("install backs the file up; uninstall takes only Sochen Board's hooks out", async () => {

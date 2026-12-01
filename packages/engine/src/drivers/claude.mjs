@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnAgent } from "../acp.mjs";
-import { launchEnv, resolveAgentBinary } from "../agent-bin.mjs";
+import { commandFromLine, launchEnv, resolveAgentBinary } from "../agent-bin.mjs";
 import { terminateProcessTree } from "./process.mjs";
 import { titleOf } from "../claude-stream.mjs";
 
@@ -37,11 +37,8 @@ const MCP_SERVER = fileURLToPath(new URL("../permission-mcp.mjs", import.meta.ur
   .replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
 
 export function claudeSpec() {
-  const override = process.env.SOCHEN_CLAUDE?.trim();
-  if (override) {
-    const parts = override.split(/\s+/);
-    return { label: "claude code", command: parts[0], args: parts.slice(1), overridden: true };
-  }
+  const override = commandFromLine(process.env.SOCHEN_CLAUDE);
+  if (override) return { label: "claude code", ...override, overridden: true };
   const found = resolveAgentBinary("claude");
   return { label: "claude code", command: found?.command ?? "claude", args: found?.args ?? [] };
 }

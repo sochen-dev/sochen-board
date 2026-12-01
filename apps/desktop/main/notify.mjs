@@ -17,7 +17,7 @@
  */
 import { spawn, execFile } from "node:child_process";
 import { Notification } from "electron";
-import { itemOf, notifySendArgs, runItemOf } from "./notify-policy.mjs";
+import { failureLog, itemOf, notifySendArgs, runItemOf } from "./notify-policy.mjs";
 
 /** Whether this Linux has a notify-send that knows --action. */
 function linuxActions() {
@@ -39,6 +39,7 @@ function linuxActions() {
 export function createNotifier({ gate, find, record, onOpen, answerRun, icon = null, log = () => {} }) {
   const live = new Set(); // keep shown notifications referenced until they close
   const children = new Set();
+  const failed = failureLog(log);
   let actionsOnLinux = null;
   linuxActions().then((ok) => {
     actionsOnLinux = ok;
@@ -62,7 +63,10 @@ export function createNotifier({ gate, find, record, onOpen, answerRun, icon = n
       children.add(child);
       let out = "";
       child.stdout.on("data", (c) => (out += c));
-      child.on("error", () => children.delete(child));
+      child.on("error", (err) => {
+        children.delete(child);
+        failed(err);
+      });
       child.on("close", () => {
         children.delete(child);
         const key = out.trim().split(/\r?\n/).at(-1);
@@ -81,7 +85,10 @@ export function createNotifier({ gate, find, record, onOpen, answerRun, icon = n
     n.on("click", open);
     n.on("action", (details, legacyIndex) => pick(actions[details?.actionIndex ?? legacyIndex]?.key));
     n.on("close", () => live.delete(n));
-    n.on("failed", (_e, error) => log(`notification failed: ${error}`));
+    n.on("failed", (_e, error) => {
+      live.delete(n);
+      failed(error);
+    });
     live.add(n);
     n.show();
   }

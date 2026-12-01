@@ -14,7 +14,7 @@ export const SLICES = {
   sessions: ["sessions"],
   needs: ["needs", "counts", "digest"],
   today: ["today", "usage", "away", "sinceLeft"],
-  settings: ["settings", "hooks", "context", "updates", "me", "passkeys", "platform", "appVersion", "agents", "editors"],
+  settings: ["settings", "hooks", "context", "updates", "me", "passkeys", "platform", "appVersion", "loginItem", "git", "agents", "editors"],
   runs: ["runs", "factories"],
   history: ["history", "repos"],
   team: ["team", "conflicts", "teamShare"],

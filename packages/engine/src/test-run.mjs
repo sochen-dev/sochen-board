@@ -1,11 +1,10 @@
 /**
  * One test run, read strictly enough to gate an automatic next prompt.
  *
- * `classifyRun` in outcome.mjs reads output text alone, which is fine for
- * labelling the archive and too weak for acting on: "Tests 0 passed (0)"
- * reads as a pass there. The queue only sends the next prompt on green,
- * so this reads the exit code first, then the runner's own counts, and
- * answers green only when both agree that tests ran and none failed.
+ * Output text alone is too weak to act on: "Tests 0 passed (0)" reads
+ * like a pass. The queue only sends the next prompt on green, so this
+ * reads the exit code first, then the runner's own counts, and answers
+ * green only when both agree that tests ran and none failed.
  *
  * Anything unclear is "unknown", never green. That includes a run the
  * agent's sandbox stopped: on Windows, Codex's sandbox makes `node --test`

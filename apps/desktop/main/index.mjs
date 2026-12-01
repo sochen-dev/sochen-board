@@ -37,9 +37,10 @@ import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
 import { testCommandFor } from "@sochen/engine/verify.mjs";
-import { git, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
+import { GIT_INSTALL_URL, GIT_MISSING, git, gitVersion, hasCommits, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
 import { Journal, digest } from "@sochen/engine/journal.mjs";
-import { FleetRunner, Orchestrator, formatError } from "@sochen/orchestrator";
+import { adoptLoginPath } from "@sochen/engine/login-path.mjs";
+import { FleetRunner, Orchestrator, exampleWorkflow, formatError, writeExampleWorkflow } from "@sochen/orchestrator";
 import { openStore } from "@sochen/store";
 import { describeAgents, permissionsFor } from "./agents-info.mjs";
 import { agentEntry } from "@sochen/engine/agents/registry.mjs";
@@ -55,13 +56,13 @@ import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
 import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
 import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
-import { boundNeeds, leadsToMerge, needsQueue, repoOf, stepLine } from "./needs.mjs";
+import { boundNeeds, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine } from "./needs.mjs";
 import { createNotifier } from "./notify.mjs";
 import { NotificationGate } from "./notify-policy.mjs";
 import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
-import { TOKEN_HEADER, onOrigin, servePages } from "./serve.mjs";
+import { TOKEN_HEADER, devServerUrl, onOrigin, servePages } from "./serve.mjs";
 import { Settings, hardwareAccelerationOn } from "./settings.mjs";
 import { SLICES, SliceHub, viewSlices } from "./slices.mjs";
 import { overlaps } from "./conflicts.mjs";
@@ -73,7 +74,8 @@ import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
 import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
-import { UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
+import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
+import { applyLoginItem, loginItemSupport } from "./autostart.mjs";
 
 const APP_ID = "dev.sochen.board";
 // Windows routes notification button clicks to the app through this COM id.
@@ -87,7 +89,7 @@ const PANEL_WIDTH = 400;
 const PILL_SIZE = { width: 380, height: 300 };
 const TOKEN = randomBytes(24).toString("hex");
 const PAGE_TOKEN = randomBytes(24).toString("hex");
-const DEV_URL = process.env.VITE_DEV_SERVER_URL || null;
+const DEV_URL = devServerUrl({ packaged: app.isPackaged, env: process.env });
 const USER = (() => {
   try {
     return userInfo().username || "you";
@@ -132,6 +134,9 @@ let integrations = null; // connected services; their tokens never leave this pr
 let team = null; // this computer's team, if any (team.mjs)
 let updates = null; // the update check, off until the person says yes (updates.mjs)
 let askedAboutUpdates = false;
+let loginItem = { kind: null, reason: null }; // how this copy starts at login (autostart.mjs)
+let gitInfo = { installed: true, version: null }; // git --version, read at start and when a repo is added
+let appliedLogin = null; // the start-at-login choice last applied, so a save of another setting leaves it alone
 let trayHasRestart = false;
 const repoTags = new Map(); // "<team id>|<repo path>" → the repo's tag, once git has said its remote
 let tray = null;
@@ -361,6 +366,8 @@ function sliceValues(names) {
       hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
       context: contextHelp?.status() ?? null,
       updates: updates?.view() ?? null,
+      loginItem: { supported: Boolean(loginItem.kind), reason: loginItem.reason },
+      git: gitInfo,
       me: { name: displayName(), suggested: SUGGESTED_NAME },
       passkeys: passkeyCount(),
       platform: process.platform,
@@ -918,7 +925,9 @@ function promptOrQueue(id, text, extra = {}) {
 function riskyPurpose({ action, id, step }) {
   if (action === "merge") {
     const s = ownTask(id);
-    return { purpose: `merge:${id}`, expected: s.name, describe: `Merge "${s.name}" into ${basename(repoOf(s))} as one commit, as ${displayName() ?? "you"}.` };
+    // Red or unclear tests do not stop a merge, but the confirmation says so before the key or the typed name.
+    const warning = mergeWarning(s.snapshot().verified);
+    return { purpose: `merge:${id}`, expected: s.name, warning, describe: `Merge "${s.name}" into ${basename(repoOf(s))} as one commit, as ${displayName() ?? "you"}.` };
   }
   if (action === "runApprove") {
     const run = orchestrator?.get(id);
@@ -1210,7 +1219,13 @@ function applySettings() {
   fleet.defaults.settingSources = s.useMySettings ? null : "project,local";
   fleet.defaults.codexModel = s.codexModel || null;
   // Started at login, the app waits in the tray instead of opening its window.
-  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: Boolean(s.openAtLogin), args: ["--hidden"] });
+  // Linux trays keep the menu they were given: its ticks (pill, notifications) follow Settings only when rebuilt.
+  if (tray && process.platform === "linux") tray.setContextMenu(trayMenu());
+  if (appliedLogin !== Boolean(s.openAtLogin)) {
+    appliedLogin = Boolean(s.openAtLogin);
+    // On Windows the registry value is named after the app's id; the uninstaller removes it by that name.
+    applyLoginItem(appliedLogin, { support: loginItem, electronLogin: (o) => app.setLoginItemSettings({ ...o, name: APP_ID }), log });
+  }
   globalShortcut.unregisterAll();
   if (s.shortcut) {
     try {
@@ -1371,8 +1386,8 @@ function registerIpc() {
     clipboard.writeText(fileDiffText(file));
   });
   handle("confirm:begin", (request) => {
-    const { purpose, expected, describe } = riskyPurpose(request ?? {});
-    return { ...passkeys.begin(purpose), expected, describe };
+    const { purpose, expected, describe, warning = null } = riskyPurpose(request ?? {});
+    return { ...passkeys.begin(purpose), expected, describe, warning };
   });
   // Adding another passkey (Settings): an assertion from a registered key first.
   handle("passkey:addBegin", () => ({ ...passkeys.beginAdd(), expected: "", describe: "Add a passkey or security key on this computer." }));
@@ -1399,6 +1414,14 @@ function registerIpc() {
       workflows: workflows.map(({ id, name, version, description, inputs }) => ({ id, name, version, description, inputs })),
       errors: errors.map(formatError),
     };
+  });
+  // A first workflow for a repo with none: shown first, written only into a repo the person added.
+  handle("workflows:example", () => exampleWorkflow());
+  mutation("workflows:addExample", async (repo) => {
+    if (!settings.get().repos.some((r) => r.path === repo)) throw new Error("add the repo first");
+    const { file } = await writeExampleWorkflow(String(repo), orchestrator ? { agents: orchestrator.agents } : {});
+    factoryHost?.reload();
+    return { file };
   });
   mutation("run:start", ({ repo, workflow, inputs = {}, source = null } = {}) => {
     if (!orchestrator) throw new Error("workflows need the local store, which could not open");
@@ -1430,8 +1453,14 @@ function registerIpc() {
     const pick = await dialog.showOpenDialog(dialogParent(), { title: "Add a repo", properties: ["openDirectory"] });
     if (pick.canceled || !pick.filePaths[0]) return { picked: null };
     // Tasks get their own git worktrees, so only a git repo is added; a folder inside one adds the repo.
-    const root = await repoRoot(pick.filePaths[0]).catch(() => null);
-    if (!root) throw new Error(`${basename(pick.filePaths[0])} is not a git repository. Pick a folder with a .git in it, or run git init there first.`);
+    gitInfo = await gitVersion();
+    if (!gitInfo.installed) throw new Error(GIT_MISSING);
+    const root = await repoRoot(pick.filePaths[0]).catch((err) => {
+      if (err.code === "GIT_MISSING") throw err;
+      return null;
+    });
+    if (!root) throw new Error(`${basename(pick.filePaths[0])} is not a git repository. Pick a folder with a .git in it, or run git init there and make a first commit.`);
+    if (!(await hasCommits(root))) throw new Error(`${basename(root)} has no commits yet. Make a first commit there (tasks branch from it), then add it.`);
     await settings.addRepo(root);
     factoryHost?.reload();
     return { picked: root };
@@ -1491,7 +1520,8 @@ function registerIpc() {
   mutation("updates:choose", (on) => updates.choose(on === true).then(() => ({})));
   mutation("updates:check", () => updates.checkNow());
   mutation("updates:restart", () => updates.restart());
-  // Linux without a keyring: the person may choose a fixed key, after being told what that means.
+  // Linux without a keyring: the person may choose a fixed key, after being told what that means,
+  // on the Team or the Integrations page. One choice for both: team keys and integration tokens.
   mutation("team:usePlainVault", async () => {
     if (process.platform !== "linux") throw new Error("only Linux needs this");
     await settings.set({ teamPlainVault: true });
@@ -1574,7 +1604,20 @@ function registerIpc() {
     if (!url || !url.startsWith("https://")) throw new Error("no docs for that agent");
     return shell.openExternal(url);
   });
+  // The project's releases page, in the browser: one fixed address.
+  handle("app:openReleases", () => shell.openExternal(RELEASES_URL));
+  // Where to get Git, in the browser: one fixed page.
+  handle("git:openInstall", () => shell.openExternal(GIT_INSTALL_URL));
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
+  // The third-party notices the build wrote (scripts/notices.mjs), in the system's text viewer.
+  handle("app:openLicences", async () => {
+    // Packaged, next to the program (extraFiles); from source, where the renderer build wrote it.
+    const file = app.isPackaged ? join(dirname(process.execPath), "THIRD-PARTY-NOTICES.txt") : join(ROOT, "dist", "renderer", "THIRD-PARTY-NOTICES.txt");
+    if (!existsSync(file)) throw new Error(app.isPackaged ? "The licence notices are missing from this copy." : "No notices yet: build the renderer first.");
+    const failed = await shell.openPath(file);
+    if (failed) throw new Error(failed);
+    return {};
+  });
   handle("hooks:plan", () => ({ plan: claudeHooks.plan(claudeHooks.hookLaunch()) }));
   mutation("hooks:enable", async () => {
     await claudeHooks.install(await hookLaunchNow());
@@ -1734,7 +1777,15 @@ function lockNetwork(ses) {
   });
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (process.argv.includes("--remove-claude-hooks")) {
+  // Run by the Windows uninstaller before the files go (and by hand on
+  // Linux, see docs/guide/install.md): take Sochen Board's hooks out of
+  // Claude Code's settings, if it added them, and exit. No window, no lock.
+  claudeHooks.removeInstalled().then(
+    (removed) => log(removed ? "Claude Code hooks: removed Sochen Board's entries" : "Claude Code hooks: none of Sochen Board's to remove"),
+    (err) => log(`Claude Code hooks: ${err.message}`),
+  ).finally(() => app.exit(0));
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.setAppUserModelId(APP_ID);
@@ -1753,6 +1804,13 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
+    // Started from the desktop menu, the app lacks the PATH the person's
+    // shell sets up (nvm, volta, ~/.local/bin...): read it once, in the
+    // background, before agents are looked for. Never on Windows.
+    const loginPath = adoptLoginPath({ env: process.env, platform: process.platform }).then(
+      ({ added }) => added.length && log(`PATH: ${added.length} folder(s) from the login shell`),
+      () => {},
+    );
     const ses = electronSession.defaultSession;
     // The pages need no camera, microphone, location or anything else.
     ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -1761,6 +1819,8 @@ if (!app.requestSingleInstanceLock()) {
     lockNetwork(ses);
 
     await mkdir(app.getPath("userData"), { recursive: true });
+    gitInfo = await gitVersion();
+    if (!gitInfo.installed) log("git: not found on PATH; tasks need it");
     settings = new Settings(join(app.getPath("userData"), "settings.json"));
     await settings.load();
     store = openLocalStore(join(app.getPath("userData"), "board.db"));
@@ -1776,7 +1836,9 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     // Connected services. Their tokens are encrypted with the system's keyring.
-    const secrets = await new SecretBox({ file: join(app.getPath("userData"), "integrations.secrets.json"), safeStorage }).load();
+    // Linux without a keyring: the fixed key, only once the person chose it (Team or Integrations page).
+    if (process.platform === "linux" && settings.get().teamPlainVault) safeStorage.setUsePlainTextEncryption?.(true);
+    const secrets = await new SecretBox({ file: join(app.getPath("userData"), "integrations.secrets.json"), safeStorage, plainChosen: () => settings.get().teamPlainVault === true }).load();
     integrations = createIntegrations({
       secrets,
       getConfig: () => settings.get().integrations ?? {},
@@ -1785,11 +1847,12 @@ if (!app.requestSingleInstanceLock()) {
       log,
     });
     // Teams: secrets in a safeStorage-encrypted file; nothing connects until the person creates or joins one.
-    if (process.platform === "linux" && settings.get().teamPlainVault) safeStorage.setUsePlainTextEncryption?.(true);
     // Updates: nothing loads or connects until the person turns checks on.
+    const install = updateSupport({ packaged: app.isPackaged, platform: process.platform, env: process.env, execPath: process.execPath, productName: app.getName() });
+    loginItem = loginItemSupport({ packaged: app.isPackaged, platform: process.platform, support: install });
     updates = createUpdates({
       settings,
-      support: updateSupport({ packaged: app.isPackaged, platform: process.platform, env: process.env, execPath: process.execPath, productName: app.getName() }),
+      support: install,
       load: async () => {
         guardUpdaterSession(electronSession.fromPartition(UPDATER_PARTITION, { cache: false }), { log });
         const { default: updater } = await import("electron-updater");
@@ -1841,6 +1904,8 @@ if (!app.requestSingleInstanceLock()) {
     for (const kind of ["request", "answer", "result"]) {
       team.on(kind, (r) => notifier.team(teamNote(kind, { ...r, peerName: team.nameOf(r.peer) ?? r.peerName })));
     }
+    // Resumed runs launch agents: the login shell's PATH first.
+    await loginPath;
     startOrchestrator();
     agents = catalog();
     editors = installedEditors();
@@ -1849,8 +1914,12 @@ if (!app.requestSingleInstanceLock()) {
 
     // A finished turn carries the agent's reply and Sochen Board's counts into the store.
     fleet.on("event", (event) => {
-      // A workflow step's session: its run records the turn itself.
-      if (workflowRunner?.owns(event.id)) return;
+      // A workflow step's session (a workflow's or a factory's run): its run records the turn
+      // itself; the journal keeps only its time, for today's totals, under no task id.
+      if (workflowRunner?.owns(event.id)) {
+        if (event.type === "turn") journal.add({ type: "step-turn", session: event.id, verdict: event.verdict ?? null, stopReason: event.stopReason ?? null, ms: event.ms ?? 0 });
+        return;
+      }
       if (event.type === "turn") {
         const s = fleet.get(event.id)?.snapshot();
         journal.add({ ...event, reply: s?.lastReply ?? undefined, counts: s?.verified?.counts ?? undefined });

@@ -73,6 +73,9 @@ process's start time, so a process id the system has since given to
 another program does not count. On Windows and macOS it checks only that
 the process id is alive; another program on that port could then read a
 hook's input, but its answer is never used, since it cannot sign one.
+With Sochen Board uninstalled, each hook finds its program gone and does
+nothing; the Windows uninstaller takes them out, and
+[Install](install.md#uninstall) says how to on Linux.
 
 ## What stays on your computer
 
@@ -85,6 +88,10 @@ hook's input, but its answer is never used, since it cannot sign one.
 - The Codex (API key) adapter's own Codex folder, `~/.sochen/codex-acp`,
   readable by you only, where Codex saves the API key it was signed in
   with (`auth.json`) until the adapter's next launch removes it.
+- A `Crashpad` folder in the data folder, made by Chromium itself. No
+  crash reporter is started, so nothing in it is ever sent; it may hold a
+  random `client_id` Chromium writes there, which never leaves the
+  computer.
 - Recordings of the sessions it ran under `~/.sochen/acp`; task worktrees
   under `~/.local/share/sochen/wt` or `%LOCALAPPDATA%\sochen\wt`; hidden
   checkpoint refs `refs/sochen/checkpoints/` in your repos.

@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LOGIN, describeAgents, envNote, parseClaudeAuth, parseCodexLogin, parseVersion, permissionsFor } from "../main/agents-info.mjs";
+import { LOGIN, describeAgents, envNote, execSpec, parseClaudeAuth, parseCodexLogin, parseVersion, permissionsFor } from "../main/agents-info.mjs";
 import { policyFor } from "@sochen/engine/agent-policy.mjs";
 
 test("versions and codex's own login status are read, never guessed", () => {
@@ -108,4 +108,16 @@ test("each card says which key variables reach the agent, and which of its own a
   const [info] = await describeAgents([{ id: "codex-acp", label: "Codex (API key)", available: false }], { env: { PATH: "", OPENAI_API_KEY: "not-a-real-value" }, exec: async () => ({ code: 0, out: "" }), policy: (id) => policyFor(id) });
   assert.deepEqual(info.keysSet, ["OPENAI_API_KEY"]);
   assert.equal(JSON.stringify(info).includes("not-a-real-value"), false, "a key's value never reaches the page");
+});
+
+test("a CLI found as a .cmd shim under a folder with a space is run through cmd.exe as one quoted line", () => {
+  const shim = "C:\\Users\\First Lást\\AppData\\Roaming\\npm\\agent.cmd";
+  assert.deepEqual(execSpec(shim, ["--version"], "win32"), {
+    file: "cmd.exe",
+    args: ["/d", "/s", "/c", '""C:\\Users\\First Lást\\AppData\\Roaming\\npm\\agent.cmd" "--version""'],
+    verbatim: true,
+  });
+  const exe = "C:\\Program Files\\x\\agent.exe";
+  assert.deepEqual(execSpec(exe, ["--version"], "win32"), { file: exe, args: ["--version"], verbatim: false });
+  assert.deepEqual(execSpec("/opt/My Agent/agent", ["--version"], "linux"), { file: "/opt/My Agent/agent", args: ["--version"], verbatim: false });
 });

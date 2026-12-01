@@ -119,7 +119,10 @@ and asks before a command writes or reaches the network.
 
 If a CLI is installed somewhere unusual, set its launch command in
 an environment variable before starting the app, such as
-`SOCHEN_ACP_OPENCODE="/opt/opencode/bin/opencode acp"`.
+`SOCHEN_ACP_OPENCODE="/opt/opencode/bin/opencode acp"`. Put a path with
+spaces in double quotes inside the value, as in
+`SOCHEN_CODEX="\"C:\Program Files\Codex\codex.exe\""` or, in PowerShell,
+`$env:SOCHEN_ACP_OPENCODE = '"C:\Program Files\opencode\opencode.exe" acp'`.
 
 ## Antigravity
 

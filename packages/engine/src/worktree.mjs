@@ -22,6 +22,28 @@ import { dirname, join, resolve } from "node:path";
 /** The ignored dependency folders a worktree links from the main checkout. */
 export const LINKED = ["node_modules", ".venv", "venv"];
 
+/** Where to get Git, for the message when it is not installed. */
+export const GIT_INSTALL_URL = "https://git-scm.com/downloads";
+export const GIT_MISSING = `Git is not installed, or not on this app's PATH. Install it from ${GIT_INSTALL_URL}, then try again.`;
+export const NO_COMMITS = "This repo has no commits yet. Make a first commit, then start the task.";
+
+/** The error every git call rejects with when there is no git program to run. */
+export function gitMissingError() {
+  const err = new Error(GIT_MISSING);
+  err.code = "GIT_MISSING";
+  return err;
+}
+
+/** Whether git can be run here: `{ installed, version }`, from `git --version`. Never throws. */
+export function gitVersion({ run = execFile, timeout = 10_000 } = {}) {
+  return new Promise((resolvePromise) => {
+    run("git", ["--version"], { windowsHide: true, timeout }, (err, stdout) => {
+      if (err) return resolvePromise({ installed: false, version: null });
+      resolvePromise({ installed: true, version: String(stdout).trim().replace(/^git version\s*/, "") || null });
+    });
+  });
+}
+
 /**
  * Run git and resolve to trimmed stdout; reject with git's own message.
  * `env` adds variables for this one call (a temporary index, say).
@@ -30,6 +52,7 @@ export function git(cwd, args, { timeout = 60_000, env = null } = {}) {
   const options = { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) };
   return new Promise((resolvePromise, reject) => {
     execFile("git", ["-C", cwd, ...args], options, (err, stdout, stderr) => {
+      if (err?.code === "ENOENT" && err.syscall?.startsWith("spawn")) return reject(gitMissingError());
       if (err) {
         const message = String(stderr || err.message).trim().split(/\r?\n/).slice(-3).join(" ");
         return reject(new Error(message || `git ${args[0]} failed`));
@@ -66,12 +89,28 @@ export function worktreeRoot(env = process.env, platform = process.platform) {
   return join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "sochen", "wt");
 }
 
-/** The repo's top folder, or null when the folder is not in a git repo. */
+/**
+ * The repo's top folder, or null when the folder is not in a git repo.
+ * Rejects (GIT_MISSING) when git itself is not installed, so that is never
+ * reported as "not a git repository".
+ */
 export async function repoRoot(cwd) {
   try {
     return resolve(await git(cwd, ["rev-parse", "--show-toplevel"]));
-  } catch {
+  } catch (err) {
+    if (err.code === "GIT_MISSING") throw err;
     return null;
+  }
+}
+
+/** Whether the repo has a commit to branch from (a fresh `git init` has none). */
+export async function hasCommits(repo) {
+  try {
+    await git(repo, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    return true;
+  } catch (err) {
+    if (err.code === "GIT_MISSING") throw err;
+    return false;
   }
 }
 
@@ -99,6 +138,7 @@ export async function checkBranchName(repo, name) {
 export async function createWorktree({ cwd, id, root = worktreeRoot(), branch: wanted = null }) {
   const repo = await repoRoot(cwd);
   if (!repo) throw new Error("this folder is not a git repo, so it cannot have a worktree");
+  if (!(await hasCommits(repo))) throw new Error(NO_COMMITS);
   const base = await git(repo, ["rev-parse", "HEAD"]);
   const branch = wanted ? await checkBranchName(repo, wanted) : `sochen/${id}`;
   const path = join(root, id);

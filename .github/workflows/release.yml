@@ -5,6 +5,10 @@ name: release
 # SHA256SUMS to a draft GitHub Release. Nothing is published until a person
 # publishes the draft. "Run workflow" (workflow_dispatch) is a dry run: the
 # same builds and checksums, kept as workflow artifacts, no release.
+#
+# Third-party actions are pinned to a commit, with the release tag it
+# carried in a comment: this workflow holds signing secrets and can write
+# releases, so a moved tag must not change what runs.
 
 on:
   push:
@@ -34,13 +38,14 @@ jobs:
           - os: windows-latest
             targets: --win
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
       # electron-builder downloads the Electron it packages; the npm package's own download is not needed.
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: pnpm
@@ -129,7 +134,22 @@ jobs:
           unset WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD
           pnpm exec electron-builder "${args[@]}"
 
-      - uses: actions/upload-artifact@v4
+      # Start what was built, with a fresh profile, and wait for the main
+      # process's ready line before anything is uploaded.
+      - name: Smoke test (Linux AppImage)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          xvfb-run -a node apps/desktop/scripts/smoke.mjs "apps/desktop/release/sochen-board-$version-x86_64.AppImage" --timeout 180
+
+      - name: Smoke test (Windows, unpacked)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: node apps/desktop/scripts/smoke.mjs "apps/desktop/release/win-unpacked/Sochen Board.exe" --timeout 180
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installers-${{ runner.os }}
           if-no-files-found: error
@@ -146,10 +166,11 @@ jobs:
     name: checksums and draft release
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: installers-*
           path: dist
@@ -186,7 +207,7 @@ jobs:
           echo "Dry run: nothing is published. These files would go to the draft release:"
           ls -l
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'workflow_dispatch'
         with:
           name: release-dry-run
@@ -203,6 +224,6 @@ jobs:
             gh release upload --clobber "$GITHUB_REF_NAME" ./*
           else
             gh release create --draft --verify-tag --title "Sochen Board ${GITHUB_REF_NAME#v}" \
-              --notes "Installers for Windows and Linux. See docs/guide/install.md, and SHA256SUMS to check a download." \
+              --notes "Installers for Windows and Linux. See [Install](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/guide/install.md), and SHA256SUMS to check a download." \
               "$GITHUB_REF_NAME" ./*
           fi

@@ -178,6 +178,7 @@ export function ConfirmHost({ user, platform, children }: { user: string | null;
               <Fingerprint />
               <h2 id="confirm-title">Confirm with your passkey or security key</h2>
               <span className="who">{user ? `Approving as ${user}` : "Approving on this computer"}</span>
+              {c.warning && <span className="error" role="alert">{c.warning}</span>}
               <span>{c.describe}</span>
             </div>
             {phase === "typed" ? (

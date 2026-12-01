@@ -216,7 +216,9 @@ factories:
 
 [`examples/factory.yaml`](examples/factory.yaml) is this file;
 [`examples/fix-with-test.yaml`](examples/fix-with-test.yaml) is the
-station it names for bugs.
+station it names for bugs. The app offers to write that file into a repo
+with no workflows (`writeExampleWorkflow` in `src/example-workflow.mjs`,
+whose text a test keeps equal to the example).
 
 | Key | | |
 |---|---|---|

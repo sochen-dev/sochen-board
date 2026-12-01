@@ -342,9 +342,15 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
                 </select>
               </Row>
               <Row label="Show the pill above the taskbar"><Toggle label="Show the pill" checked={s.pill} onChange={(v) => set({ pill: v })} /></Row>
-              <Row label="Start at login"><Toggle label="Start at login" checked={s.openAtLogin} onChange={(v) => set({ openAtLogin: v })} /></Row>
+              <Row label="Start at login" hint={state.loginItem?.supported === false ? state.loginItem.reason ?? undefined : "Starts in the tray when you log in."}>
+                {state.loginItem?.supported !== false && <Toggle label="Start at login" checked={s.openAtLogin} onChange={(v) => set({ openAtLogin: v })} />}
+              </Row>
               <Row label="Version" hint="Apache-2.0. LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt are in the app's folder.">
-                <span className="mono muted">Sochen Board {state.appVersion}</span>
+                <span className="row">
+                  <span className="mono muted">Sochen Board {state.appVersion}</span>
+                  <button className="btn" disabled={busy} onClick={() => run(api().openReleases())}>Releases</button>
+                  <button className="btn" disabled={busy} onClick={() => run(api().openLicences())}>Open source licences</button>
+                </span>
               </Row>
               <UpdatesRow updates={state.updates} />
               <Row label="Hold workflow runs on battery" hint="No run starts or resumes until the computer is plugged in."><Toggle label="Hold workflow runs on battery" checked={s.pauseRunsOnBattery} onChange={(v) => set({ pauseRunsOnBattery: v })} /></Row>

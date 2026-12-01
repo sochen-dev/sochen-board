@@ -48,12 +48,55 @@ function layout(steps: Run["steps"], available: number) {
   return { top, pos, boxW: BOX_W, width: cols.length * BOX_W + (cols.length - 1) * GAP_X, height };
 }
 
+/**
+ * For a repo with no workflows: the example from the orchestrator's
+ * README, shown in full, and written into the repo only on the button.
+ */
+function AddExample({ repo, onAdded }: { repo: string; onAdded: () => void }) {
+  const [example, setExample] = useState<{ name: string; path: string; text: string } | null>(null);
+  const [open, setOpen] = useState(false);
+  const { error, run, busy } = useAction();
+  useEffect(() => {
+    let current = true;
+    api().workflowExample().then((r) => current && !isError(r) && setExample(r));
+    return () => {
+      current = false;
+    };
+  }, []);
+  if (!example) return null;
+  return (
+    <div className="card card-pad label" style={{ gap: 8 }}>
+      <b>Start from an example</b>
+      <span className="hint">{example.name}: write a failing test for a bug, fix it, run the repo's tests, ask you, merge. It goes in {example.path} in {folderName(repo)}, for you to change and commit.</span>
+      <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>Show the file</summary>
+        <pre className="mono" style={{ whiteSpace: "pre-wrap", fontSize: 12, margin: "6px 0 0" }}>{example.text}</pre>
+      </details>
+      <span className="row">
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={async () => {
+            const r = await run(api().addExampleWorkflow(repo));
+            if (!isError(r)) onAdded();
+          }}
+        >
+          Add {example.name}.yaml to this repo
+        </button>
+      </span>
+      {error && <span className="error">{error}</span>}
+    </div>
+  );
+}
+
 function StartRun({ state, onStarted }: { state: AppState; onStarted: (id: string) => void }) {
   const repos = state.settings.repos;
   const [repo, setRepo] = useState(repos[0]?.path ?? "");
   const [found, setFound] = useState<{ workflows: WorkflowInfo[]; errors: string[] } | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [reread, setReread] = useState(0);
   const { error, run, busy } = useAction();
   useEffect(() => {
     if (!repo) return;
@@ -69,7 +112,7 @@ function StartRun({ state, onStarted }: { state: AppState; onStarted: (id: strin
     return () => {
       current = false;
     };
-  }, [repo]);
+  }, [repo, reread]);
   const wf = found?.workflows.find((w) => w.id === picked) ?? null;
   const missing = wf ? Object.entries(wf.inputs).some(([k, i]) => i.required && !(inputs[k] ?? i.default ?? "").trim()) : true;
   if (!repos.length) return <p className="muted" style={{ margin: "4px 2px" }}>Add a repo in Repos first; its workflows live in .sochen/workflows.</p>;
@@ -103,6 +146,7 @@ function StartRun({ state, onStarted }: { state: AppState; onStarted: (id: strin
         </label>
       ))}
       {found?.errors.slice(0, 3).map((line) => <span key={line} className="error mono">{line}</span>)}
+      {found && !found.workflows.length && !found.errors.length && <AddExample repo={repo} onAdded={() => setReread((n) => n + 1)} />}
       <div className="row">
         <button type="submit" className="btn primary" disabled={!wf || missing || busy}>{busy ? "Starting…" : "Start run"}</button>
       </div>
@@ -334,7 +378,7 @@ export function Workflows({ state, runId, go }: { state: AppState; runId: string
         <div className="page">
           <div className="empty">
             <span className="big">No workflow runs yet</span>
-            <span style={{ maxWidth: 520 }}>A workflow is a repo's own recipe in .sochen/workflows: build, test, review, ask you, merge. Each run keeps going if the app closes, and picks up when Sochen Board starts again.</span>
+            <span style={{ maxWidth: 520 }}>A workflow is a repo's own recipe in .sochen/workflows: build, test, review, ask you, merge. Each run keeps going if the app closes, and picks up when Sochen Board starts again. For a repo with none, Start a run offers an example to add.</span>
             {!starting && <button className="btn primary" style={{ marginTop: 8 }} onClick={() => setStarting(true)}>Start a run…</button>}
           </div>
         </div>

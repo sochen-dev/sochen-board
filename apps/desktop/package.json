@@ -74,6 +74,11 @@
       "package.json",
       "!**/*.d.mts",
       "!**/node_modules/@sochen/*/test/**",
+      "!**/node_modules/@sochen/*/README.md",
+      "!**/node_modules/@sochen/engine/src/agents/check.mjs",
+      "!**/node_modules/@sochen/sync/Dockerfile",
+      "!**/node_modules/@sochen/sync/src/server.mjs",
+      "!**/node_modules/@sochen/sync/src/main.mjs",
       "!**/*.map"
     ],
     "extraFiles": [
@@ -111,8 +116,7 @@
       {
         "provider": "github",
         "owner": "sochen-dev",
-        "repo": "sochen-board",
-        "releaseType": "draft"
+        "repo": "sochen-board"
       }
     ],
     "win": {
@@ -173,8 +177,8 @@
       ],
       "executableName": "sochen-board",
       "category": "Development",
-      "synopsis": "Many coding agents, one board, a test gate before the next prompt",
-      "description": "Run many coding agents at once on your own subscriptions, approve what they ask from one place, and let the next prompt go out only when the repo's own tests pass.",
+      "synopsis": "Agent development environment: many coding agents, one board",
+      "description": "Many coding agents, one board, a test gate before the next prompt",
       "maintainer": "N Divij",
       "vendor": "N Divij",
       "icon": "build/icons",
@@ -197,7 +201,8 @@
       "packageCategory": "devel",
       "artifactName": "sochen-board_${version}_${arch}.${ext}",
       "recommends": [
-        "libnotify-bin"
+        "libnotify-bin",
+        "git"
       ]
     },
     "rpm": {

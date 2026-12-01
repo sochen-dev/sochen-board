@@ -537,6 +537,14 @@ export interface FactorySpec {
   limits: { concurrent?: number; attempts?: number; quiet?: string; retries?: number; reverts?: number; red?: number };
 }
 
+/** Whether integration tokens can be kept (secrets.mjs): `fallback`, the fixed key can be chosen; `weak`, it was. */
+export interface Keyring {
+  ok: boolean;
+  weak?: boolean;
+  fallback?: boolean;
+  reason: string | null;
+}
+
 export interface AppState {
   sessions: Session[];
   agents: Agent[];
@@ -545,6 +553,10 @@ export interface AppState {
   hooks: { on: boolean; error: string | null };
   context: ContextStatus | null;
   updates: UpdateStatus | null;
+  /** Whether this copy can start at login (autostart.mjs): not the portable zip, not from source. */
+  loginItem: { supported: boolean; reason: string | null };
+  /** Whether git runs here (git --version at start and when a repo is added). */
+  git: { installed: boolean; version: string | null };
   today: Digest;
   usage: { agentMs: number; turns: number; green: number; merged: number; costUsd: number | null };
   runs: Run[];
@@ -699,6 +711,8 @@ export interface Challenge {
   mode: "register" | "assert";
   credentials: string[];
   typedAllowed: boolean;
+  /** Said first, before the key or the typed name: a merge whose last test run was not green. */
+  warning?: string | null;
   expected: string;
   describe: string;
 }
@@ -754,6 +768,10 @@ export interface Bridge {
   uiSet(id: string, patch: Partial<Record<keyof TaskUi, unknown>>): Result<{ state: TaskUi }>;
   uiLast(current: string | null): Result<{ taskId: string | null }>;
   workflows(repo: string): Result<{ workflows: WorkflowInfo[]; errors: string[] }>;
+  /** The example workflow the app can add to a repo with none: its name, where it goes and its text. */
+  workflowExample(): Result<{ name: string; path: string; text: string }>;
+  /** Writes the example into the repo's .sochen/workflows; never replaces a file. */
+  addExampleWorkflow(repo: string): Result<{ file: string }>;
   startRun(spec: { repo: string; workflow: number; inputs: Record<string, string>; source?: SourceRef | null }): Result<{ runId: string }>;
   answerRun(runId: string, step: string, approve: boolean, text?: string, proof?: Proof): Result;
   cancelRun(runId: string): Result;
@@ -777,12 +795,18 @@ export interface Bridge {
   /** Opens the agent's install (or sign-in) docs from the registry in the browser. */
   openAgentDocs(id: string, which?: "install" | "signIn"): Result;
   copy(text: string): Result;
+  /** Opens THIRD-PARTY-NOTICES.txt from the app's resources. */
+  openLicences(): Result;
+  /** Opens the project's releases page in the browser. */
+  openReleases(): Result;
+  /** Opens the Git download page in the browser. */
+  openGitInstall(): Result;
   /** One file of a task's diff, to the clipboard. */
   copyFileDiff(id: string, path: string): Result;
   hooksPlan(): Result<{ plan: { file: string; adds: unknown } }>;
   hooksEnable(): Result;
   hooksDisable(): Result;
-  integrations(): Result<{ integrations: Integration[]; keyring: { ok: boolean; reason: string | null }; fields: { run: PostField[]; need: PostField[] } }>;
+  integrations(): Result<{ integrations: Integration[]; keyring: Keyring; fields: { run: PostField[]; need: PostField[] } }>;
   connectIntegration(id: string, input: { token: string; values: Record<string, string> }): Result<{ integration: Integration }>;
   testIntegration(id: string): Result<{ integration: Integration }>;
   disconnectIntegration(id: string): Result<{ integration: Integration }>;

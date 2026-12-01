@@ -155,3 +155,27 @@ export function notifySendArgs({ title, body, actions = [], icon = null, appName
     String(body ?? ""),
   ];
 }
+
+/**
+ * Why a notification could not be shown, for the log. Electron passes a
+ * string, often empty when no notification service (daemon) is running.
+ */
+export function notifyFailure(error) {
+  const text = String(error?.message ?? error ?? "").replace(/\s+/g, " ").trim();
+  return text || "no notification service is running";
+}
+
+/**
+ * A logger for notification failures that says each reason once: without
+ * a notification service every notification fails the same way, and the
+ * items wait in the tray's digest anyway.
+ */
+export function failureLog(log) {
+  const said = new Set();
+  return (error) => {
+    const reason = notifyFailure(error);
+    if (said.has(reason)) return;
+    said.add(reason);
+    log(`notification not shown: ${reason}; your move still waits in the tray and Needs you`);
+  };
+}

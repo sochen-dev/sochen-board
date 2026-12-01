@@ -6,7 +6,7 @@
  * page never gets it back.
  */
 import { useEffect, useState } from "react";
-import { ago, api, isError, type Integration, type PostField } from "../api";
+import { ago, api, isError, type Integration, type Keyring, type PostField } from "../api";
 import { Lock } from "../icons";
 import type { Navigate } from "../Shell";
 import { Chip, useAction } from "../ui";
@@ -158,8 +158,10 @@ function Card({ it, fields, keyring, onChange }: { it: Integration; fields: Fiel
 export function Integrations({ go }: { go: Navigate }) {
   const [list, setList] = useState<Integration[] | null>(null);
   const [fields, setFields] = useState<Fields>({ run: [], need: [] });
-  const [keyring, setKeyring] = useState<{ ok: boolean; reason: string | null }>({ ok: true, reason: null });
+  const [keyring, setKeyring] = useState<Keyring>({ ok: true, reason: null });
   const [failed, setFailed] = useState<string | null>(null);
+  const [reread, setReread] = useState(0);
+  const plain = useAction();
 
   useEffect(() => {
     api().integrations().then((r) => {
@@ -168,7 +170,7 @@ export function Integrations({ go }: { go: Navigate }) {
       setFields(r.fields);
       setKeyring(r.keyring);
     });
-  }, []);
+  }, [reread]);
 
   const replace = (next: Integration) => setList((l) => l?.map((i) => (i.id === next.id ? next : i)) ?? null);
 
@@ -183,6 +185,16 @@ export function Integrations({ go }: { go: Navigate }) {
           </div>
           <span className="sub">Start tasks from issues, errors and tickets, and post back when work is done. Each service is reached from this computer with your own token.</span>
           {!keyring.ok && <div className="card card-pad"><span className="error">{keyring.reason}</span></div>}
+          {!keyring.ok && keyring.fallback && (
+            <div className="box">
+              <span>You can keep them with a fixed key instead. Anyone who can read your files could then read your tokens, and your team keys, which use the same choice. Installing a keyring is safer.</span>
+              <span className="row">
+                <button className="btn" disabled={plain.busy} onClick={async () => !isError(await plain.run(api().teamUsePlainVault())) && setReread((n) => n + 1)}>Use a fixed key on this computer</button>
+                {plain.error && <span className="error">{plain.error}</span>}
+              </span>
+            </div>
+          )}
+          {keyring.weak && <p className="hint">{keyring.reason}</p>}
           {failed && <span className="error">{failed}</span>}
           {!list && !failed && <span className="muted">Loading…</span>}
           {list?.map((it) => <Card key={it.id} it={it} fields={fields} keyring={keyring} onChange={replace} />)}
@@ -192,7 +204,7 @@ export function Integrations({ go }: { go: Navigate }) {
           <div className="card card-pad label" style={{ color: "var(--ink)" }}>
             <h2 className="row" style={{ gap: 6 }}><Lock /> Your tokens</h2>
             <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 6 }}>
-              <li>Kept encrypted with {navigator.userAgent.includes("Windows") ? "Windows' own protection (DPAPI)" : "your system keyring"}, in the app's data folder. Never in settings or the local store.</li>
+              <li>Kept encrypted with {navigator.userAgent.includes("Windows") ? "Windows' own protection (DPAPI)" : keyring.weak ? "a fixed key you chose (no keyring), which anyone who can read your files could undo" : "your system keyring"}, in the app's data folder. Never in settings or the local store.</li>
               <li>Used only in the app's main process. This window never sees one again after you connect.</li>
               <li>Sent only to the hosts each card lists. A different host for Sentry or PostHog means connecting again.</li>
             </ul>

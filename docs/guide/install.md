@@ -10,8 +10,17 @@ Pick the file for your system:
 | Debian, Ubuntu and relatives | `sochen-board_<version>_amd64.deb` or `_arm64.deb` |
 | Fedora, openSUSE, RHEL and relatives | `sochen-board-<version>.x86_64.rpm` or `.aarch64.rpm` |
 
-Sochen Board runs the agent CLIs you already have, so install and sign in
-to at least one of them too: see [Sign in to your agents](agents.md).
+You also need:
+
+- **Git.** Every task runs in its own git worktree. On Windows, install
+  [Git for Windows](https://git-scm.com/downloads); on Linux, your
+  package manager has it (`sudo apt install git`, `sudo dnf install git`).
+  Without it, Setup and Repos say "Git is not installed" with a link to
+  the download page. A repo needs at least one commit, since each task
+  branches from it: after `git init`, make a first commit.
+- **At least one agent.** Sochen Board runs the agent CLIs you already
+  have, so install and sign in to at least one of them: see
+  [Sign in to your agents](agents.md).
 
 ## Windows
 
@@ -71,6 +80,20 @@ it already; elsewhere install "AppIndicator and KStatusNotifierItem
 Support"). Without it, open the window from the applications menu, or
 press `Ctrl Shift Space` for the popup.
 
+## Start at login
+
+Off until you turn it on in **Agents and settings → Settings → Start at
+login**. Then Sochen Board starts in the tray when you log in, without
+opening its window.
+
+- **Windows installer:** it is registered as a Windows startup app.
+- **Linux:** it writes `~/.config/autostart/sochen-board.desktop`
+  (`$XDG_CONFIG_HOME/autostart` when that is set), pointing at the
+  AppImage you started it from or at the installed program, and deletes
+  it when you turn it off. If you move the AppImage, turn it off and on
+  again.
+- **Portable zip:** not offered, because the folder can be moved.
+
 ## Updates
 
 The last step of the first-run setup asks whether to check for updates;
@@ -89,8 +112,10 @@ sends is in [Privacy](privacy.md).
 
 The version you run is under **Agents and settings → Settings →
 Version**. The app's folder holds `LICENSE` (Apache-2.0), `NOTICE` and
-`THIRD-PARTY-NOTICES.txt`, the licenses of what its pages include (React,
-the Geist fonts).
+`THIRD-PARTY-NOTICES.txt`, the licenses of what it includes (React, the
+Geist fonts, the packages the main process runs). **Releases** next to the
+version opens the releases page, and **Open source licences** opens
+`THIRD-PARTY-NOTICES.txt`.
 
 ## Check a download
 
@@ -115,6 +140,23 @@ and compare the hash with the line for that file in `SHA256SUMS`.
 - **.deb:** `sudo apt remove sochen-board`. **.rpm:** `sudo dnf remove sochen-board`.
 - **AppImage or zip:** delete the file or folder.
 
+**Claude Code hooks.** If you turned on **Claude Code sessions from my
+terminal**, Sochen Board added hooks to `~/.claude/settings.json`. The
+Windows uninstaller takes them out (only Sochen Board's, keeping a
+backup in `settings.json.sochen-backup`). On Linux and with the portable
+zip, turn that setting off before you uninstall, or take them out from a
+terminal before you remove the program:
+
+```sh
+sochen-board --remove-claude-hooks                              # .deb, .rpm
+./sochen-board-<version>-x86_64.AppImage --remove-claude-hooks  # AppImage
+& '.\Sochen Board.exe' --remove-claude-hooks                    # portable zip, PowerShell
+```
+
+A package's removal script runs as root and cannot know whose settings
+to edit, so it leaves them. Hooks left behind are harmless: each one
+checks that Sochen Board is still installed and otherwise does nothing.
+
 On Linux, and after a Windows uninstall where you kept your data, it
 stays in these folders; delete them to remove it:
 
@@ -124,3 +166,4 @@ stays in these folders; delete them to remove it:
 | Recordings and per-task agent files | `~/.sochen` | `%USERPROFILE%\.sochen` |
 | Task worktrees | `~/.local/share/sochen/wt` | `%LOCALAPPDATA%\sochen\wt` |
 | A downloaded update | `~/.cache/sochen-board-updater` | `%LOCALAPPDATA%\sochen-board-updater` |
+| Start at login (if you turned it on) | `~/.config/autostart/sochen-board.desktop` | removed by the uninstaller |

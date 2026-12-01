@@ -15,7 +15,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { agentEnv } from "./agent-bin.mjs";
 import { terminateProcessTree } from "./drivers/process.mjs";
 import { readTestRun } from "./test-run.mjs";
@@ -30,8 +30,28 @@ export function packageManager(cwd, { exists = existsSync } = {}) {
   return "npm";
 }
 
+/**
+ * The Python to run pytest with: `python3` first (Debian and Ubuntu ship
+ * no `python`), then `python`, then, on Windows, the `py` launcher. The
+ * Windows Store's python.exe stubs in WindowsApps only open the Store, so
+ * they do not count. With none on PATH, the usual name for the system.
+ */
+export function pythonFor({ env = process.env, platform = process.platform, exists = existsSync } = {}) {
+  const { join: joinPath, delimiter } = platform === "win32" ? win32 : posix;
+  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH");
+  const dirs = String((pathKey && env[pathKey]) || "").split(delimiter).filter(Boolean);
+  const names = platform === "win32" ? ["python3", "python", "py"] : ["python3", "python"];
+  for (const name of names) {
+    for (const dir of dirs) {
+      if (platform === "win32" && /[\\/]Microsoft[\\/]WindowsApps[\\/]?$/i.test(dir)) continue;
+      if (exists(joinPath(dir, platform === "win32" ? `${name}.exe` : name))) return name;
+    }
+  }
+  return platform === "win32" ? "python" : "python3";
+}
+
 /** The command that tests this repo, as `{ line, source }`, or null. */
-export async function testCommandFor(cwd, { exists = existsSync, read = (p) => readFile(p, "utf8") } = {}) {
+export async function testCommandFor(cwd, { exists = existsSync, read = (p) => readFile(p, "utf8"), env = process.env, platform = process.platform } = {}) {
   try {
     const config = JSON.parse(await read(join(cwd, ".sochen.json")));
     if (typeof config.test === "string" && config.test.trim()) return { line: config.test.trim(), source: ".sochen.json" };
@@ -52,7 +72,7 @@ export async function testCommandFor(cwd, { exists = existsSync, read = (p) => r
   if (exists(join(cwd, "Cargo.toml"))) return { line: "cargo test", source: "Cargo.toml" };
   if (exists(join(cwd, "go.mod"))) return { line: "go test ./...", source: "go.mod" };
   if (["pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"].some((f) => exists(join(cwd, f)))) {
-    return { line: "python -m pytest -q", source: "python project" };
+    return { line: `${pythonFor({ env, platform, exists })} -m pytest -q`, source: "python project" };
   }
   return null;
 }

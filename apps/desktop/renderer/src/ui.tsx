@@ -145,6 +145,18 @@ export function InstallHelp({ a }: { a: Pick<AgentInfo, "id" | "label" | "instal
   );
 }
 
+/** Tasks run in git worktrees: without Git nothing can start, so say so plainly, with where to get it. */
+export function GitMissing({ git }: { git: { installed: boolean } | undefined }) {
+  if (!git || git.installed) return null;
+  return (
+    <div className="card card-pad" role="alert" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <b>Git is not installed</b>
+      <span className="hint">Each task runs in its own git worktree, so Sochen Board needs Git. Install it, then add a repo again (on Linux, your package manager has it: <code>sudo apt install git</code>, <code>sudo dnf install git</code>).</span>
+      <span className="row"><button className="btn small" onClick={() => api().openGitInstall()}>Get Git</button></span>
+    </div>
+  );
+}
+
 /** Re-render on a timer, so "4 min" and the now line move. */
 export function useNow(ms = 30_000) {
   const [now, setNow] = useState(Date.now());

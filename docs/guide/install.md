@@ -87,6 +87,11 @@ sends is in [Privacy](privacy.md).
   package and install it the same way; your settings are kept.
 - **Portable zip:** download the new zip and replace the folder.
 
+The version you run is under **Agents and settings → Settings →
+Version**. The app's folder holds `LICENSE` (Apache-2.0), `NOTICE` and
+`THIRD-PARTY-NOTICES.txt`, the licenses of what its pages include (React,
+the Geist fonts).
+
 ## Check a download
 
 Each release has a `SHA256SUMS` file, and `SHA256SUMS.asc` when it was

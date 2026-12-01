@@ -364,6 +364,7 @@ function sliceValues(names) {
       me: { name: displayName(), suggested: SUGGESTED_NAME },
       passkeys: passkeyCount(),
       platform: process.platform,
+      appVersion: app.getVersion(),
     }),
     runs: () => ({ runs: runs(), factories: factoryHost?.view() ?? { factories: [], errors: {} } }),
     history: () => ({ history: history(sessions()), repos: repoList(sessions()) }),

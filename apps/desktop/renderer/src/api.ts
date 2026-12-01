@@ -562,6 +562,8 @@ export interface AppState {
   me: { name: string | null; suggested: string };
   passkeys: number;
   platform: string;
+  /** This copy's version, from its package. */
+  appVersion: string;
   window: { maximized: boolean };
 }
 

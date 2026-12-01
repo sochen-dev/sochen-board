@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -238,9 +238,10 @@ test("worktree changes on one repo wait for each other; eight tasks starting tog
   const made = await Promise.all(Array.from({ length: 8 }, (_, i) => createWorktree({ cwd: dir, id: `together-${i}`, root })));
   assert.equal(new Set(made.map((w) => w.path)).size, 8);
   const listed = await git(dir, ["worktree", "list", "--porcelain"]);
-  // git prints forward slashes on Windows too.
-  const slashes = (p) => p.replaceAll("\\", "/").toLowerCase();
-  for (const w of made) assert.ok(slashes(listed).includes(slashes(w.path)), `${w.path} in ${listed}`);
+  // git prints the full path with forward slashes, where Windows may hand out a short (8.3) one.
+  const plain = (p) => realpathSync.native(p).replaceAll("\\", "/").toLowerCase();
+  const listedPaths = listed.split("\n").filter((l) => l.startsWith("worktree ")).map((l) => plain(l.slice(9).trim()));
+  for (const w of made) assert.ok(listedPaths.includes(plain(w.path)), `${w.path} in ${listed}`);
   await Promise.all(made.map((w) => removeWorktree(w)));
   assert.doesNotMatch(await git(dir, ["worktree", "list", "--porcelain"]), /together-/);
 });

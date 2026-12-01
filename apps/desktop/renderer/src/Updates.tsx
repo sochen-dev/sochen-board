@@ -42,6 +42,7 @@ export function UpdatesRow({ updates }: { updates: UpdateStatus | null }) {
         <span className="hint">{hintFor(updates)}</span>
         {error && <span className="error">{error}</span>}
       </span>
+      {!updates.supported && updates.releasesUrl && <button className="btn" disabled={busy} onClick={() => run(api().openReleases())}>Releases</button>}
       {updates.supported && (
         <span className="row">
           {updates.status === "ready" && <button className="btn primary" disabled={busy} onClick={() => run(api().updatesRestart())}>Restart to update</button>}

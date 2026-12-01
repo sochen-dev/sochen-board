@@ -110,6 +110,9 @@ sends is in [Privacy](privacy.md).
   package and install it the same way; your settings are kept.
 - **Portable zip:** download the new zip and replace the folder.
 
+**Settings → About** shows the version you have, and **Releases** opens
+the releases page to compare it with the newest.
+
 ## Check a download
 
 Each release has a `SHA256SUMS` file, and `SHA256SUMS.asc` when it was

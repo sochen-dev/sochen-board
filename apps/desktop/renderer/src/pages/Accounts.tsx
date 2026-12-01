@@ -348,6 +348,12 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
             </div>
             <div className="card card-pad">
               <h2>About</h2>
+              <Row label="Version" hint={state.about ? `Releases and what changed in each: ${state.about.releasesUrl.replace(/^https:\/\//, "")}` : undefined}>
+                <span className="row">
+                  <span className="mono">{state.about?.version ?? "?"}</span>
+                  <button className="btn" disabled={busy} onClick={() => run(api().openReleases())}>Releases</button>
+                </span>
+              </Row>
               <Row label="Open source licences" hint="Sochen Board is Apache-2.0. The licences of the software and fonts it includes are in one text file.">
                 <button className="btn" disabled={busy} onClick={() => run(api().openLicences())}>Open source licences</button>
               </Row>

@@ -74,7 +74,7 @@ import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
 import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
-import { UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
+import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
 import { applyLoginItem, loginItemSupport } from "./autostart.mjs";
 
 const APP_ID = "dev.sochen.board";
@@ -368,6 +368,7 @@ function sliceValues(names) {
       updates: updates?.view() ?? null,
       loginItem: { supported: Boolean(loginItem.kind), reason: loginItem.reason },
       git: gitInfo,
+      about: { version: app.getVersion(), releasesUrl: RELEASES_URL },
       me: { name: displayName(), suggested: SUGGESTED_NAME },
       passkeys: passkeyCount(),
       platform: process.platform,
@@ -1585,6 +1586,8 @@ function registerIpc() {
     if (!url || !url.startsWith("https://")) throw new Error("no docs for that agent");
     return shell.openExternal(url);
   });
+  // The project's releases page, in the browser: one fixed address.
+  handle("app:openReleases", () => shell.openExternal(RELEASES_URL));
   // Where to get Git, in the browser: one fixed page.
   handle("git:openInstall", () => shell.openExternal(GIT_INSTALL_URL));
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));

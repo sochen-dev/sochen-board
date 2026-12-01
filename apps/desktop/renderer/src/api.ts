@@ -548,6 +548,8 @@ export interface AppState {
   loginItem: { supported: boolean; reason: string | null };
   /** Whether git runs here (git --version at start and when a repo is added). */
   git: { installed: boolean; version: string | null };
+  /** This copy's version, and where releases are published. */
+  about: { version: string; releasesUrl: string };
   today: Digest;
   usage: { agentMs: number; turns: number; green: number; merged: number; costUsd: number | null };
   runs: Run[];
@@ -780,6 +782,8 @@ export interface Bridge {
   copy(text: string): Result;
   /** Opens THIRD-PARTY-NOTICES.txt from the app's resources. */
   openLicences(): Result;
+  /** Opens the project's releases page in the browser. */
+  openReleases(): Result;
   /** Opens the Git download page in the browser. */
   openGitInstall(): Result;
   /** One file of a task's diff, to the clipboard. */

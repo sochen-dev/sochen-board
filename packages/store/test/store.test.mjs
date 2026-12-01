@@ -335,7 +335,12 @@ test("renaming a task replaces its one title row in search, by rowid, however lo
 test("a store from before the title index keeps one title row per task when it is opened", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "sochen-store-"));
   const path = join(dir, "board.db");
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let store = null;
+  // Close before removing: Windows will not delete a database file that is still open.
+  t.after(async () => {
+    store?.close();
+    await rm(dir, { recursive: true, force: true });
+  });
   // The database as the previous release left it: migrations 1 to 4 only.
   const { DatabaseSync } = await import("node:sqlite");
   const old = new DatabaseSync(path);
@@ -349,8 +354,7 @@ test("a store from before the title index keeps one title row per task when it i
   add.run("2026-11-01T09:00:02Z", "a", "note", JSON.stringify({ name: "second title" }));
   add.run("2026-11-01T09:00:03Z", "b", "started", JSON.stringify({ name: "other" }));
   old.close();
-  const store = openStore(path);
-  t.after(() => store.close());
+  store = openStore(path);
   assert.equal(store.version, migrations().at(-1).version);
   store.appendEvent({ kind: "note", taskId: "a", payload: { name: "third title" } });
   assert.deepEqual(store.sql("SELECT task_id, body FROM search WHERE field = 'title' ORDER BY task_id").all().map((r) => [r.task_id, r.body]), [["a", "third title"], ["b", "other"]]);

@@ -39,7 +39,7 @@ async function setup({ bases = {}, now = () => Date.now() } = {}) {
   const store = openStore(join(dir, "board.db"));
   cleanups.push(async () => {
     store.close();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   });
   const secrets = await new SecretBox({ file: join(dir, "integrations.secrets.json"), safeStorage: fakeSafeStorage(), platform: "linux" }).load();
   let config = {};
@@ -269,7 +269,11 @@ test("a factory takes work from a Slack channel, fenced as a report with its aut
   await git(repo, ["commit", "-q", "-m", "init"]);
 
   const orchestrator = new Orchestrator({ store, clock, agents: { claude: "claude", codex: "codex-exec" }, worktrees: join(dir, "wt") });
-  cleanups.push(async () => orchestrator.stop());
+  // Its git work (the run's worktree) finishes before the folder is removed, or the removal races it.
+  cleanups.push(async () => {
+    await orchestrator.idle({ timeoutMs: 10_000 }).catch(() => {});
+    orchestrator.stop();
+  });
   const open = async () => {
     const f = new Factories({ orchestrator, sources: integrations.factorySources() });
     assert.deepEqual((await f.load(repo)).errors, []);

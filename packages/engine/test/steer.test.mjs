@@ -47,7 +47,10 @@ async function start(agent) {
 }
 
 const tools = (cell, name) => cell.parts.filter((p) => p.kind === "tool" && (!name || p.tool.input?.command === name));
-const replay = async (dir, id, builder) => {
+// Recordings are written in batches: flush before reading, or a slow machine reads the file short.
+const replay = async (dir, s, builder) => {
+  await s.recorder?.flush();
+  const id = s.id;
   const lines = (await readFile(join(dir, `${id}.jsonl`), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
   for (const l of lines.slice(1)) builder.feed(l.dir, l.msg, l.t);
   return builder;
@@ -85,7 +88,7 @@ test("Claude Code: Send now is taken into the turn under way, after the step it 
   assert.equal(events.filter((e) => e.type === "turn").length, 1);
 
   // The recording replays into the same thread.
-  const again = await replay(dir, s.id, new ClaudeStreamBuilder());
+  const again = await replay(dir, s, new ClaudeStreamBuilder());
   assert.equal(again.cells.length, 1);
   assert.equal(again.cells[0].parts.find((p) => p.kind === "steer").text, "use tabs, not spaces");
 });
@@ -128,7 +131,7 @@ test("Claude Code: Stop and send interrupts, keeps the session, and sends the me
   await until(() => s.builder.cells.length >= 3);
   assert.equal(s.builder.cells[2].prompt, "then write the changelog");
 
-  const again = await replay(dir, s.id, new ClaudeStreamBuilder());
+  const again = await replay(dir, s, new ClaudeStreamBuilder());
   assert.equal(again.cells[1].steer, "after-stop");
 });
 
@@ -177,7 +180,7 @@ test("Codex: no Send now; Stop and send ends the run and resumes the thread with
   assert.equal(events.find((e) => e.type === "turn").stopReason, "cancelled");
   assert.equal(s.builder.cells[1].steer, "after-stop");
   assert.match(s.snapshot().lastReply, /^thread-fake-1 \(resumed\): go on with the tests$/);
-  const again = await replay(dir, s.id, new CodexExecBuilder());
+  const again = await replay(dir, s, new CodexExecBuilder());
   assert.equal(again.cells[1].steer, "after-stop");
 });
 
@@ -193,7 +196,7 @@ test("ACP: no Send now; Stop and send is session/cancel, then session/prompt", a
   assert.equal(events.find((e) => e.type === "turn").stopReason, "cancelled");
   assert.equal(s.builder.cells[1].prompt, "do the small part first");
   assert.equal(s.builder.cells[1].steer, "after-stop");
-  const again = await replay(dir, s.id, new TranscriptBuilder());
+  const again = await replay(dir, s, new TranscriptBuilder());
   assert.equal(again.cells[1].steer, "after-stop");
 });
 
@@ -217,7 +220,7 @@ test("Claude Code: a message sent mid-turn and not taken when the turn is stoppe
   assert.equal(s.stopReason, "cancelled");
   // The recording says so too.
   await s.recorder.queue;
-  const again = await replay(dir, s.id, new ClaudeStreamBuilder());
+  const again = await replay(dir, s, new ClaudeStreamBuilder());
   assert.equal(again.cells[0].parts.find((p) => p.kind === "steer").unsent, true);
 });
 

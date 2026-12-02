@@ -92,9 +92,66 @@ Check it: `curl https://relay.example.org/v1/health` answers `{"ok":true}`.
 Shared, per task: its title (only a name you typed in New task, else
 "Untitled task"), agent, status, your name, the files it touched,
 the test gate's result, its branch and repo. Never prompts, replies,
-transcripts or code, unless you send one diff for a review or one prompt
-for a teammate to run, and nothing a teammate asks runs until its person
-accepts it in Needs you.
+transcripts or code, unless you send one diff for a review, one prompt
+for a teammate to run, a handoff or a message, each to one teammate,
+and nothing a teammate asks runs until its person accepts it in Needs
+you.
+
+## Hand a task off
+
+When a teammate should carry on with a task, open it and choose
+**Hand off…** (it needs a worktree, and the agent to have finished its
+turn). Pick the teammate; the dialog shows exactly what goes, and you
+tick each part:
+
+- **Summary**: the task's plan and its agent's last reply, which you can
+  edit before it goes.
+- **The repo and base commit**: the repo's folder name, its team tag
+  (so their app can find their clone) and the commit the task started
+  from.
+- **The diff**: everything the task changed since then, new files
+  included. It goes only with the base commit it applies to.
+- **A note**, and, off unless you tick it, **the task's first prompt**.
+
+Nothing else goes: no transcript, no commands, no folder paths. It is
+sealed to that teammate alone, like a review request. A handoff may be at
+most 290 KB once sealed (the relay's limit); a bigger diff is refused
+with a message saying so, and you can untick it, commit and push the
+work, and hand off the summary and base instead.
+
+Your task stays: its header says "handing off to Sam…", then "handed off
+to Sam" or "Sam declined the handoff". Carry on with it, or discard it.
+
+**On their side** the handoff waits in Needs you: who, the summary, the
+files in the diff, the base commit. Nothing starts until they choose
+**Accept and start**, after picking:
+
+- **Their copy of the repo**: the one whose `origin` matches comes first,
+  then one with the same folder name; any repo they added can be picked.
+- **Their agent**, and its permissions. Any of their agents can be
+  picked, including one that runs only when they drive it: accepting is
+  their own start.
+- **The first prompt**, shown in full and editable. Everything the sender
+  wrote is inside it in a fenced block, marked as theirs. It goes as the
+  accepting person's prompt.
+
+The new task gets its own worktree at the sender's base commit, with the
+diff applied, uncommitted. If that commit is not in their copy, the app
+says so and offers **Fetch origin and accept** (a `git fetch origin` in
+their copy, nothing more); if it is still missing, they ask the sender to
+push it. If the diff does not apply, nothing is started. **Decline** sends
+back only the answer.
+
+## Messages
+
+The [inbox](inbox.md) carries short messages between you, your agents
+and your teammates: **Message…** on a teammate (Team page), on a
+teammate's task (Teammates' tasks), or in the inbox. A message to a
+teammate is sealed to them alone; one from your agent waits for your
+**Send** first. A teammate's message to one of your tasks, from them or
+from their agent, always waits for your **Deliver** in Needs you, and
+reaches the agent only between turns, fenced as their words. When you
+deliver it, drop it, or it is refused, they are told which.
 
 If the Team page says **You missed a key change**, this computer was
 away while the team key changed more than once and cannot follow on its

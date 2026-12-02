@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileDiffText, gitCapped, taskDiff, parseDiff } from "../src/diff.mjs";
-import { GIT_INSTALL_URL, GIT_MISSING, NO_COMMITS, checkBranchName, createWorktree, git, gitVersion, hasCommits, mergeWorktree, removeWorktree, repoRoot, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
+import { GIT_INSTALL_URL, GIT_MISSING, NO_COMMITS, applyPatch, checkBranchName, commitIn, createWorktree, git, gitVersion, hasCommits, mergeWorktree, removeWorktree, repoRoot, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
 
 async function repo() {
   const dir = await mkdtemp(join(tmpdir(), "sochen-repo-"));
@@ -182,6 +182,48 @@ test("a task's patch has every change, new files included, and applies to a fres
   const other = await repo();
   await writeFile(join(other.dir, "x.patch"), patch);
   await git(other.dir, ["apply", "--check", "x.patch"]);
+  await removeWorktree(wt);
+});
+
+test("a handed-off task starts at the sender's base commit, with their patch applied and left uncommitted", async () => {
+  const { dir, root } = await repo();
+  const base = await git(dir, ["rev-parse", "HEAD"]);
+  const sent = await createWorktree({ cwd: dir, id: "h1", root });
+  await writeFile(join(sent.path, "a.txt"), "one\nfrom the sender\n");
+  await writeFile(join(sent.path, "new.txt"), "a new file\n");
+  const patch = await worktreePatch(sent);
+  // The receiving repo has moved on since: the new task still starts where the sender's did.
+  await writeFile(join(dir, "later.txt"), "a later commit\n");
+  await git(dir, ["add", "-A"]);
+  await git(dir, ["commit", "-q", "-m", "later"]);
+  const wt = await createWorktree({ cwd: dir, id: "h2", root, base: base.slice(0, 10) });
+  assert.equal(wt.base, base);
+  assert.equal(existsSync(join(wt.path, "later.txt")), false);
+  await applyPatch(wt, patch);
+  assert.equal(await readFile(join(wt.path, "a.txt"), "utf8"), "one\nfrom the sender\n");
+  assert.equal(await readFile(join(wt.path, "new.txt"), "utf8"), "a new file\n");
+  assert.equal(await git(wt.path, ["rev-parse", "HEAD"]), base, "applied, not committed");
+  assert.deepEqual((await worktreeChanges(wt)).paths.sort(), ["a.txt", "new.txt"]);
+  await removeWorktree(wt);
+  await removeWorktree(sent);
+});
+
+test("a base commit the repo does not have, or one that is not a hash, is refused before any worktree is made", async () => {
+  const { dir, root } = await repo();
+  assert.equal(await commitIn(dir, "0123456789abcdef0123456789abcdef01234567"), null);
+  assert.equal(await commitIn(dir, "HEAD"), null, "only a hash is looked up");
+  assert.equal(await commitIn(dir, "--all"), null);
+  await assert.rejects(createWorktree({ cwd: dir, id: "h3", root, base: "0123456789abcdef0123456789abcdef01234567" }), /is not in/);
+  assert.equal(existsSync(join(root, "h3")), false);
+});
+
+test("a patch that does not apply changes nothing", async () => {
+  const { dir, root } = await repo();
+  const wt = await createWorktree({ cwd: dir, id: "h4", root });
+  const bad = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-not what is there\n+x\ndiff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+n\n";
+  await assert.rejects(applyPatch(wt, bad));
+  assert.equal(existsSync(join(wt.path, "n.txt")), false);
+  assert.equal(await readFile(join(wt.path, "a.txt"), "utf8"), "one\n");
   await removeWorktree(wt);
 });
 

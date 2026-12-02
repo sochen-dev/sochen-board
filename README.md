@@ -68,6 +68,8 @@ Sochen Board is one window for all of it:
 | **Factories** | Optional. Turn labelled issues, new errors or a schedule into merged fixes. Limits, quiet hours, a person approves every merge, and it pauses itself when too many merges are reverted. |
 | **Integrations** | Optional. GitHub, Linear, Sentry, PostHog, HubSpot and Slack: start a task from an issue or an error, post when a run ends. |
 | **Teams** | Optional. See teammates' tasks, get warned when two tasks touch the same files, ask for a review. End-to-end encrypted through a small relay you run yourself. |
+| **Hand off a task** | Send a task to a teammate: you tick what goes (a summary, the diff, the base commit, a note). If they accept, their own agent carries on in a worktree at that commit with the diff applied. |
+| **Inbox** | You, your agents and teammates write to each other instead of copying text between windows. Agents get `send_message`, `list_inbox` and `ask_person` (Claude Code, Codex, ACP agents that take HTTP MCP servers). A message reaches an agent only between turns, and one that would make it act, from another agent or a teammate, waits for your OK. |
 | **Context help** | Off until you turn it on. Long sessions keep the file views, output and errors they still need when their history is compacted, through [pagefault](docs/guide/context-help.md), a local server that ships with the app. |
 
 ## Screenshots

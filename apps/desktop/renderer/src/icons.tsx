@@ -25,6 +25,7 @@ export const Plus = ({ size = 14 }: { size?: number }) => <Svg size={size} sw={2
 export const TimelineIcon = () => <Svg><path d="M3 6h10M3 12h16M3 18h7" /></Svg>;
 export const NeedsIcon = () => <Svg><circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 16.5v.5" /></Svg>;
 export const ThreadsIcon = () => <Svg><path d="M4 5h16v11H8l-4 4z" /></Svg>;
+export const InboxIcon = () => <Svg><path d="M3 13l3-8h12l3 8v6H3z" /><path d="M3 13h5l1 3h6l1-3h5" /></Svg>;
 export const WorkflowIcon = () => <Svg><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="12" r="2.5" /><path d="M8.5 6h3a3 3 0 0 1 3 3v.5M8.5 18h3a3 3 0 0 0 3-3v-.5" /></Svg>;
 export const FactoryIcon = () => <Svg><path d="M3 20V10l5 3V10l5 3V6l8 4v10z" /><path d="M7 16h2M12 16h2M17 16h1" /></Svg>;
 export const RepoIcon = () => <Svg><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M5 17a3 3 0 0 1 3-3h11" /></Svg>;

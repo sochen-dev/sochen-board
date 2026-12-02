@@ -8,7 +8,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react
 import { api, duration, folderName, isError, monogram, repoOf, stepLine, type AppState, type Go, type Route } from "./api";
 import { ConfirmHost } from "./Confirm";
 import {
-  AgentsIcon, Close, FactoryIcon, Mark, Maximize, Minimize, NeedsIcon, PlugIcon, Plus, RepoIcon, Restore, Search, TeamIcon, ThreadsIcon, TimelineIcon, WorkflowIcon,
+  AgentsIcon, Close, FactoryIcon, InboxIcon, Mark, Maximize, Minimize, NeedsIcon, PlugIcon, Plus, RepoIcon, Restore, Search, TeamIcon, ThreadsIcon, TimelineIcon, WorkflowIcon,
 } from "./icons";
 import { NeedsYou } from "./pages/NeedsYou";
 import { Threads } from "./pages/Threads";
@@ -26,13 +26,15 @@ const Workflows = lazy(() => import("./pages/Workflows").then((m) => ({ default:
 const NewTask = lazy(() => import("./pages/NewTask").then((m) => ({ default: m.NewTask })));
 const Repos = lazy(() => import("./pages/Repos").then((m) => ({ default: m.Repos })));
 const Setup = lazy(() => import("./Setup").then((m) => ({ default: m.Setup })));
+const InboxPage = lazy(() => import("./pages/Inbox").then((m) => ({ default: m.InboxPage })));
 
-export type Nav = { route: Route; taskId?: string | null; runId?: string | null; prefill?: string; agent?: string; from?: boolean; start?: boolean };
+export type Nav = { route: Route; taskId?: string | null; runId?: string | null; prefill?: string; agent?: string; from?: boolean; start?: boolean; address?: string | null };
 export type Navigate = (to: Nav) => void;
 
 const SECTIONS: { route: Route; label: string; icon: () => React.ReactElement; key: string }[] = [
   { route: "timeline", label: "Timeline", icon: TimelineIcon, key: "1" },
   { route: "needs", label: "Needs you", icon: NeedsIcon, key: "2" },
+  { route: "inbox", label: "Inbox", icon: InboxIcon, key: "i" },
   { route: "threads", label: "Threads", icon: ThreadsIcon, key: "3" },
   { route: "workflows", label: "Workflows", icon: WorkflowIcon, key: "4" },
   { route: "repos", label: "Repos", icon: RepoIcon, key: "5" },
@@ -131,7 +133,8 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
             <Icon />
             <span className="grow">{label}</span>
             {route === "needs" && state.counts.needs > 0 && <span className="badge" aria-label={`${state.counts.needs} need you`}>{state.counts.needs}</span>}
-            {route !== "needs" && counts[route] ? <span className="count">{counts[route]}</span> : null}
+            {route === "inbox" && (state.inbox?.unread ?? 0) > 0 && <span className="count" aria-label={`${state.inbox!.unread} unread`}>{state.inbox!.unread}</span>}
+            {route !== "needs" && route !== "inbox" && counts[route] ? <span className="count">{counts[route]}</span> : null}
           </button>
         ))}
       </div>
@@ -199,9 +202,12 @@ export function Shell({ state }: { state: AppState }) {
         e.preventDefault();
         const last = await api().uiLast(nav.route === "task" ? (nav.taskId ?? null) : null);
         if (!isError(last) && last.taskId) go({ route: "task", taskId: last.taskId });
-      } else if (/^[1-9]$/.test(e.key)) {
+      } else if (/^[1-9]$/.test(e.key) || (key === "i" && !e.shiftKey)) {
+        // Each section's own key: Ctrl 1 to 9, and Ctrl I for the inbox.
+        const section = SECTIONS.find((s) => s.key === key);
+        if (!section) return;
         e.preventDefault();
-        go({ route: SECTIONS[Number(e.key) - 1].route });
+        go({ route: section.route });
       } else if (e.key === ",") {
         e.preventDefault();
         go({ route: "settings" });
@@ -218,6 +224,9 @@ export function Shell({ state }: { state: AppState }) {
       break;
     case "threads":
       page = <Threads state={state} go={go} />;
+      break;
+    case "inbox":
+      page = <InboxPage key={nav.address ?? "inbox"} state={state} go={go} address={nav.address ?? null} />;
       break;
     case "task":
       page = nav.taskId ? <Workspace key={nav.taskId} state={state} taskId={nav.taskId} go={go} /> : <Threads state={state} go={go} />;

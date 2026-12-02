@@ -25,8 +25,16 @@ const READS = new Set([
   "timeline", "switcher", "switcher:leftOff", "ui:enter", "ui:set", "ui:last", "workflows:list", "integrations:list",
   "integrations:sendTest", "integrations:browse", "integrations:item", "run:checkpoints", "repo:inspect", "files:pick",
   "team:savePatch", "team:copyResult", "agents:describe", "agents:openDocs", "copy", "hooks:plan", "needs:all", "task:copyFileDiff",
-  "app:openLicences", "app:openReleases", "git:openInstall", "workflows:example",
+  "app:openLicences", "app:openReleases", "git:openInstall", "workflows:example", "handoff:draft", "handoff:get",
 ]);
+
+test("a teammate's request, a handoff and the inbox are answered only from the main window", () => {
+  // needs:act and handoff:accept check which window asks, in the main process, not on the page's word.
+  assert.match(source, /ipcMain\.handle\("needs:act",[\s\S]{0,400}event\.sender === full\.webContents/);
+  assert.match(source, /ipcMain\.handle\("handoff:accept",[\s\S]{0,300}event\.sender !== full\.webContents/);
+  assert.match(body("act"), /\(source === "team" \|\| source === "inbox"\) && !fromWindow/);
+  assert.match(source, /\{ \.\.\.\(payload \?\? \{\}\), fromWindow \}/, "the page cannot claim to be the window");
+});
 
 test("handle() itself never pushes state; mutation() does, after the change", () => {
   assert.doesNotMatch(body("handle"), /pushState\(/);

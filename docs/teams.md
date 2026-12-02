@@ -23,6 +23,11 @@ used by anyone else.
   agent here (read-only, in the task's worktree), or a teammate.
 - **Borrow an agent.** On the Team page, ask a teammate to run a prompt in
   one of your repos.
+- **Hand a task off.** From a task's workspace, Hand off…: a teammate
+  carries on with it, in their own worktree at the same base commit, with
+  its diff applied, if they accept.
+- **Messages.** The inbox carries short messages between you, your agents
+  and teammates (and their agents). See [the inbox](guide/inbox.md).
 - **Leave or remove.** Leaving, or being removed by the team's owner,
   deletes your data on the relay; the others get a new team key.
 
@@ -59,6 +64,18 @@ One item at a time can go to one teammate on purpose:
 - **What comes back** is only what they choose to send after their task
   finishes: the review's text, or a patch and its branch name. You save
   the patch where you choose.
+- **A handoff** sends only the parts you tick in its preview: a summary
+  (the task's plan and its agent's last reply, which you can edit), the
+  repo's folder name, its tag and the commit the task started from, the
+  task's diff (only with that commit), a note, and, if you tick it, the
+  task's first prompt. Never its transcript, commands or folder paths.
+  At most 290 KB once sealed; a bigger one is refused before it is sent.
+  What comes back is only "accepted" or "declined".
+- **A message** carries its text, whether a person or an agent wrote it,
+  and, for an agent's, the agent's name and its task's id and title
+  (only a name you typed; otherwise "Untitled task"), and which of their
+  tasks it is for, if any. What comes back about it is only what became
+  of it: delivered, dropped, refused (with the reason) or failed.
 
 Each of these is sealed to that one teammate's own key (X25519), not
 under the team key, and names them inside the signature: other members
@@ -77,8 +94,25 @@ you do not share is never a target); a review runs read-only. Nothing is
 sent back until you choose Send. Declining, or keeping the result, sends
 nothing but the answer.
 
-Only a request interrupts you. Answers and results from teammates wait in
-the tray's digest, and quiet hours and muted projects apply as usual.
+A handoff waits the same way, and starts nothing until you pick your copy
+of the repo and your agent, read its first prompt (the sender's words
+fenced inside it, marked as theirs) and choose Accept and start. That
+start is yours (your agent's own rules count it as you driving it); the
+new task gets its own worktree at the sender's base commit, with their
+diff applied. A missing base commit is fetched from your `origin` only
+when you choose Fetch origin and accept.
+
+A teammate's message to one of your tasks, from them or from their
+agent, waits in Needs you for Deliver or Drop, and reaches the agent only
+between turns, fenced as their words. An agent that runs only when you
+drive it never takes a message from any agent. A teammate can write only
+to tasks in repos you share; a message for any other task comes to you.
+Nothing your own agents write leaves your computer until you choose Send.
+
+Only a request, a handoff or a message waiting for you interrupts you.
+Answers and results from teammates wait in the tray's digest, and quiet
+hours and muted projects apply as usual. None of these is answered from
+a notification, the tray or the pill: only in the main window.
 
 ## The conflict radar
 
@@ -101,11 +135,14 @@ members read; the addresses requests come from. From sizes and timing it
 can guess when someone is busy.
 
 **It cannot see:** names, team names, task titles, file paths, branches,
-test results, prompts, diffs, reviews or patches. Messages for everyone are
+test results, prompts, diffs, reviews, patches, handoffs (their summary,
+base commit or diff) or inbox messages. Messages for everyone are
 AES-256-GCM under a team key that is made on members' computers and never
-sent to it; messages for one member (requests, answers, results) are
-sealed to that member's X25519 key, so a member who also runs the relay
-reads none that were not for them.
+sent to it; messages for one member (requests, handoffs, inbox messages,
+answers, results) are sealed to that member's X25519 key, so a member
+who also runs the relay reads none that were not for them. It can see
+that one member sent another something, and how big it was: a handoff
+with a diff is larger than a message.
 An invite holds no team key: it holds a one-time key, sealed with a secret
 that travels only in the code you pass on; the relay keeps a hash of a
 separate half of that secret, which cannot open the invite.
@@ -196,6 +233,12 @@ inviter's computer, even if the relay did not hear the revoke or kept
 the invite anyway. We chose this over rotating the team key after each join:
 rotation would also keep a leaked invite from opening later traffic, but
 the invite would still carry the key that was current until then.
+
+**A teammate, or their agent, cannot make your agent act.** Their
+messages to your tasks wait for your Deliver; their handoffs start
+nothing until you accept; and what they wrote reaches your agent fenced,
+marked as theirs, never as your words. That fence tells the agent whose
+words they are; it is not a sandbox, so read what you deliver.
 
 **Not covered:** a teammate's own computer, or what they do with what you
 shared; traffic analysis by someone watching the network (use TLS to the

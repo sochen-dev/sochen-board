@@ -407,6 +407,17 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .decide-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 4px; }
 .acting { font-size: 12px; color: var(--ink-3); }
 
+/* ── Inbox and handoffs ─────────────────────────────────────── */
+.inbox-thread { display: flex; flex-direction: column; gap: 10px; }
+.inbox-msg.mine { background: var(--raised); }
+.inbox-compose { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: 0; padding-top: 8px; background: var(--bg); }
+.inbox-compose textarea { resize: vertical; min-height: 64px; }
+.dialog.wide { width: min(640px, calc(100vw - 48px)); max-height: calc(100vh - 80px); overflow-y: auto; }
+.part { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.part textarea { resize: vertical; font: 12px/18px var(--mono); }
+.part .files { font: 12px/18px var(--mono); color: var(--ink-3); max-height: 96px; overflow-y: auto; }
+.prompt-edit { font: 12px/18px var(--mono); resize: vertical; min-height: 140px; }
+
 /* ── Dialogs ────────────────────────────────────────────────── */
 .scrim { position: fixed; inset: 0; background: rgba(10, 8, 6, 0.62); display: flex; align-items: center; justify-content: center; z-index: 20; animation: fade 120ms var(--ease); }
 @keyframes fade { from { opacity: 0; } }

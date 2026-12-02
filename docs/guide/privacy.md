@@ -9,7 +9,8 @@ leaves your computer, and when.
 | What | Where | When |
 |---|---|---|
 | Requests to a service you connected, with your token | That service's own API (GitHub, Linear, Sentry, PostHog, HubSpot, Slack), or your own Sentry or PostHog server | Only when you use it: browsing issues, a workflow's `notify`, a factory's intake and measurements, Slack posts you turned on |
-| Encrypted team updates | The relay whose address you gave | Only after you make or join a team. The relay sees the team id, members' public keys, message sizes and timing; never a team key, a name, a task or a file |
+| Encrypted team updates | The relay whose address you gave | Only after you make or join a team. The relay sees the team id, members' public keys, message sizes and timing; never a team key, a name, a task or a file. A handoff or an inbox message to a teammate goes only when you send it (one your agent wrote, only after you choose Send), sealed to that teammate alone |
+| `git fetch origin` in your copy of a repo | That repo's own `origin` | Only when you accept a teammate's handoff whose base commit you do not have, and choose Fetch origin and accept |
 | The update check | `github.com` (and GitHub's release download hosts) | Only if you said yes; at most once a day. See below |
 | ACP adapters for Claude Code (API key) and Codex (API key) | npm, through `npx` | The first time you pick one of those two |
 
@@ -55,8 +56,19 @@ yourself starts with the environment as it is, all but `GEMINI_API_KEY`.
 
 Only on `127.0.0.1`, each with its own secret: the permission relay agents
 ask through, the window's own pages, the context help server once you turn it on,
-and, only if you turn on terminal sessions, a hook listener on a random
-port.
+the inbox's tools for the agents the app starts, and, only if you turn
+on terminal sessions, a hook listener on a random port.
+
+The inbox's tools are a small MCP server (Streamable HTTP) on a random
+port, for as long as the app runs. Each task the app starts gets its own
+random token when it starts and loses it when it ends; the token reaches
+only that agent (in Claude Code's owner-only per-task MCP config file, in
+a variable for Codex, in the session request for an ACP agent), never a
+file in another tool's settings. A request without a live task's token,
+from a browser (with an `Origin` header) or for a host name other than
+`127.0.0.1` is refused. The token says which task is calling, so an agent
+can write only as itself, and what it writes to another task or to a
+teammate waits for you. See [the inbox](inbox.md).
 
 Terminal sessions add hooks to `~/.claude/settings.json` (you see them
 first, the file is backed up and keeps its permissions). Each hook is a
@@ -80,8 +92,8 @@ nothing; the Windows uninstaller takes them out, and
 ## What stays on your computer
 
 - Settings and the local store (`board.db`: task names, prompts, replies,
-  test outcomes, where you were in each task, a registered passkey's
-  public key) in the app's data folder: `~/.config/Sochen Board` on Linux,
+  test outcomes, inbox messages, where you were in each task, a registered
+  passkey's public key) in the app's data folder: `~/.config/Sochen Board` on Linux,
   `%APPDATA%\Sochen Board` on Windows.
 - Integration tokens in `integrations.secrets.json` and team keys in
   `team.bin` there, encrypted with your keyring.

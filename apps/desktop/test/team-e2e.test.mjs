@@ -17,6 +17,7 @@ import { MISSED_KEY, Team } from "../main/team.mjs";
 import { relayClient } from "../main/team-client.mjs";
 import { currentKey, decodeInvite, newTeamKey, open, openFrom, openInvite, seal, wrapFor } from "../main/team-crypto.mjs";
 import { shareTask } from "../main/team-share.mjs";
+import { buildHandoff } from "../main/handoff.mjs";
 import { SECRET, secretSession } from "./team-fixtures.mjs";
 
 function memoryVault() {
@@ -554,6 +555,64 @@ test("the relay cannot turn back a teammate's shared state, or bring back a requ
   } finally {
     alice.stop();
     bob.stop();
+    await relay.close();
+  }
+});
+
+test("a handoff and inbox messages are sealed to one teammate: the relay and the others read none of it; decline is heard", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-relay-"));
+  const relay = await startSync({ port: 0, db: join(dir, "relay.db") });
+  const alice = member();
+  const bob = member();
+  const carol = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Acme", name: "Alice" });
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await carol.join({ code: (await alice.invite()).code, name: "Carol" });
+    await until("everyone to trust everyone", () =>
+      trusted(alice, bob.me) && trusted(alice, carol.me) && trusted(bob, carol.me) && trusted(carol, bob.me) && trusted(bob, alice.me) && trusted(carol, alice.me));
+    const teamId = alice.view().team.id;
+    const base = "0123456789abcdef0123456789abcdef01234567";
+    const body = buildHandoff({ id: "hand-1", title: "Add mul", summary: "HANDOFF-SUMMARY", note: "HANDOFF-NOTE", patch: "diff --git a/m b/m\n+HANDOFF-PATCH\n", repo: { name: "calc", tag: "TAG", base }, prompt: null, parts: { summary: true, note: true, diff: true, repo: true } });
+
+    // Declined: nothing ran, and alice hears it.
+    const asked = new Promise((done) => bob.once("request", done));
+    const out = await alice.handOff({ to: bob.me, body, taskId: "task-a" });
+    assert.equal(out.kind, "handoff");
+    assert.deepEqual(out.parts, { summary: true, diff: true, repo: true, note: true, prompt: false });
+    const incoming = await asked;
+    assert.equal(incoming.kind, "handoff");
+    assert.equal(incoming.state, "waiting");
+    assert.equal(incoming.base, base);
+    assert.match(incoming.patch, /HANDOFF-PATCH/);
+    assert.equal(incoming.summary, "HANDOFF-SUMMARY");
+    const row = relay.sync.db.prepare("SELECT blob FROM messages WHERE sender = ? AND recipient = ? ORDER BY seq DESC LIMIT 1").get(alice.me, bob.me);
+    assert.throws(() => openFrom(row.blob, { team: teamId, from: alice.me, me: carol.me, box: carol.keys.box, boxPrivate: carol.keys.boxPrivate }));
+    assert.equal(carol.view().requests.length, 0);
+    await bob.answer(incoming.id, false);
+    await until("alice to hear it was declined", () => alice.request(out.id).state === "declined");
+
+    // An inbox message, and what became of it, each sealed to one teammate.
+    const got = new Promise((done) => bob.once("message", done));
+    await alice.sendDirect(bob.me, { kind: "message", id: "msg-1", from: { kind: "person" }, to: { task: "t9" }, text: "INBOX-TEXT" });
+    const m = await got;
+    assert.equal(m.from, alice.me);
+    assert.equal(m.body.text, "INBOX-TEXT");
+    const state = new Promise((done) => alice.once("message-state", done));
+    await bob.sendDirect(alice.me, { kind: "message-state", id: "msg-1", state: "dropped" });
+    assert.equal((await state).body.state, "dropped");
+    await assert.rejects(alice.sendDirect(bob.me, { kind: "run-request", id: "x" }), /not a message/);
+    await assert.rejects(alice.sendDirect(alice.me, { kind: "message", id: "x", text: "me" }), /pick a teammate/);
+
+    // A handoff too big for the relay is refused before it is sent, in words.
+    const huge = { ...body, id: "hand-2", patch: `diff --git a/m b/m\n${"+x".repeat(200_000)}\n` };
+    await assert.rejects(alice.handOff({ to: bob.me, body: huge }), /KB once sealed; the relay takes at most 300 KB/);
+    assert.equal(alice.request("hand-2"), null);
+
+    const bytes = await relayBytes(dir, relay);
+    for (const plain of ["HANDOFF-SUMMARY", "HANDOFF-NOTE", "HANDOFF-PATCH", "Add mul", "INBOX-TEXT", base]) assert.ok(!bytes.includes(plain), `the relay's files contain "${plain}"`);
+  } finally {
+    for (const t of [alice, bob, carol]) t.stop();
     await relay.close();
   }
 });

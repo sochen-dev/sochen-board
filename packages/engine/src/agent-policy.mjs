@@ -9,7 +9,8 @@
  * change, so does one entry there.
  *
  *   use "any"           workflows, factories, queued Then… steps, reviews,
- *                       handoffs and teammates' requests may start it
+ *                       handoffs, teammates' requests and messages from
+ *                       other agents may start or prompt it
  *   use "interactive"   only a task the person starts from New task, and
  *                       every prompt the person types themselves
  *
@@ -101,6 +102,7 @@ export const STARTED_BY = {
   queue: "a queued Then… step",
   review: "a second-agent review",
   handoff: "a handoff from another agent",
+  message: "a message from another agent",
   teammate: "a teammate's request",
   restart: "an automatic retry or restart",
 };

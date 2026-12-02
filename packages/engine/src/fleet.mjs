@@ -376,6 +376,7 @@ export class AgentSession extends EventEmitter {
     handoffFrom = null,
     step = null,
     policy = policyFor(agent),
+    inbox = null,
     log = () => {},
   }) {
     super();
@@ -415,6 +416,8 @@ export class AgentSession extends EventEmitter {
       log: this.log,
       onFrame: (dir, msg) => this.onFrame(dir, msg),
       onPermission: (p) => this.onPermission(p),
+      // The app's inbox tools ({ url, token }), for an agent that takes MCP servers; null leaves them out.
+      inbox,
     };
     if (this.driverKind === "claude") {
       this.label = entry.label;
@@ -958,6 +961,8 @@ export class AgentSession extends EventEmitter {
       step: this.step ?? null,
       ports: this.ports,
       run: this.devRun?.snapshot() ?? null,
+      // Whether the agent was given the inbox tools (send_message, list_inbox, ask_person).
+      inboxTools: Boolean(this.driver.inboxTools),
       changes: this.changes,
       merged: this.merged ?? null,
       lastPrompt: this.builder.current?.prompt ?? null,
@@ -1052,6 +1057,9 @@ export class Fleet extends EventEmitter {
     const parked = handoff ? this.parked.get(handoff) : null;
     const client = opts.context ?? null;
     const resumes = Boolean(opts.resume);
+    // Only tasks get the inbox tools: a workflow step's agent answers to its run.
+    // A session that fails to construct leaves a token for no task, which the inbox refuses.
+    const inbox = step ? null : (opts.mcp?.open?.(id) ?? null);
     const s = new AgentSession({
       id,
       name: name?.trim() || nameFromPrompt(prompt) || `${basename(worktree?.repo ?? cwd) || "agent"}-${++this.counter}`,
@@ -1073,6 +1081,7 @@ export class Fleet extends EventEmitter {
       handoffFrom: client && parked && !resumes ? parked : null,
       step,
       policy: this.policy(agent),
+      inbox,
       log: this.log,
     });
     if (parked) {
@@ -1129,6 +1138,7 @@ export class Fleet extends EventEmitter {
     const s = this.sessions.get(id);
     if (!s) return false;
     s.close();
+    this.defaults.mcp?.close?.(id);
     this.releaseContext(s);
     this.portBlocks.release(s.ports);
     this.sessions.delete(id);

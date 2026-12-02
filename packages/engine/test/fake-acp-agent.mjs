@@ -27,6 +27,7 @@
  *   FAKE_ACP_DRIFT     a "drift" prompt moves the session to this mode itself
  *                      and says so (current_mode_update), before it asks
  *   FAKE_ACP_SET_MODE_FAILS  every session/set_mode after the first fails
+ *   FAKE_ACP_MCP_HTTP  initialize says it takes MCP servers over HTTP
  *   Every authenticate and set_mode is listed on stderr, never a key's value.
  *
  * It also emits a line of noise on stderr and a non-JSON line on stdout,
@@ -147,7 +148,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       id: req.id,
       result: {
         protocolVersion: 1,
-        agentCapabilities: { loadSession: false },
+        agentCapabilities: { loadSession: false, ...(process.env.FAKE_ACP_MCP_HTTP ? { mcpCapabilities: { http: true } } : {}) },
         agentInfo: { name: "fake-acp-agent", version: "1.0.0" },
         authMethods: process.env.FAKE_ACP_METHODS ? JSON.parse(process.env.FAKE_ACP_METHODS) : [],
       },

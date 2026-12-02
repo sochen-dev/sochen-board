@@ -17,6 +17,9 @@
  * so there is no message mid-turn. Stopping ends the run; the next
  * prompt resumes the thread, as any later turn does.
  *
+ * The desktop app's inbox tools reach it as a Streamable HTTP MCP server
+ * named with `-c` on each turn, its token in a variable Codex reads.
+ *
  * `SOCHEN_CODEX="…"` overrides the binary; `model` overrides the one
  * in ~/.codex/config.toml, which may name a model the plan cannot use.
  */
@@ -39,16 +42,29 @@ export function codexSpec() {
  */
 export const CODEX_SANDBOX = { "read-only": "read-only", ask: "workspace-write", edits: "workspace-write" };
 
+/** The variable Codex reads the inbox's bearer token from, so the token is never in argv. */
+export const INBOX_TOKEN_ENV = "SOCHEN_INBOX_TOKEN";
+
+/**
+ * The app's inbox as a Streamable HTTP MCP server, through Codex's own
+ * config overrides: `mcp_servers.<name>.url` and `bearer_token_env_var`
+ * (https://developers.openai.com/codex/mcp).
+ */
+export function codexInboxArgs(inbox) {
+  if (!inbox) return [];
+  return ["-c", `mcp_servers.sochen_inbox.url=${JSON.stringify(inbox.url)}`, "-c", `mcp_servers.sochen_inbox.bearer_token_env_var="${INBOX_TOKEN_ENV}"`];
+}
+
 /** The argv for one turn: a new thread, or a resumed one. */
-export function codexTurnArgs({ threadId = null, cwd, model = null, permission = "ask" }) {
+export function codexTurnArgs({ threadId = null, cwd, model = null, permission = "ask", inbox = null }) {
   if (!Object.hasOwn(CODEX_SANDBOX, permission)) throw new Error(`unknown permission mode: ${permission}`);
-  const common = ["--json", "-c", `sandbox_mode="${CODEX_SANDBOX[permission]}"`, ...(model ? ["-m", model] : [])];
+  const common = ["--json", "-c", `sandbox_mode="${CODEX_SANDBOX[permission]}"`, ...codexInboxArgs(inbox), ...(model ? ["-m", model] : [])];
   return threadId
     ? ["exec", "resume", threadId, ...common, "-"]
     : ["exec", ...common, "-C", cwd, "-"];
 }
 
-export function createCodexExecDriver({ cwd, model = null, permission = "ask", resume = null, env: extraEnv = {}, log, onFrame }) {
+export function createCodexExecDriver({ cwd, model = null, permission = "ask", resume = null, inbox = null, env: extraEnv = {}, log, onFrame }) {
   const spec = codexSpec();
   codexTurnArgs({ cwd, permission }); // an unknown mode fails now, not at the first turn
   let child = null;
@@ -57,7 +73,10 @@ export function createCodexExecDriver({ cwd, model = null, permission = "ask", r
   let stopping = false; // the run in flight was stopped on purpose
   // A thread to resume: the first turn is then `codex exec resume <thread>`.
   // No input mid-run; a stopped run's thread goes on with the next prompt.
-  const driver = { kind: "codex-exec", sessionId: resume, steering: { now: false, stop: true } };
+  const driver = { kind: "codex-exec", sessionId: resume, steering: { now: false, stop: true }, inboxTools: Boolean(inbox) };
+  // The inbox's token reaches Codex as a variable it is told to read, never in argv.
+  // `extraEnv` is the task's own object, filled in (its PORT) once it starts: read it at each turn.
+  const turnEnv = () => (inbox ? { ...extraEnv, [INBOX_TOKEN_ENV]: inbox.token } : extraEnv);
 
   driver.start = async ({ onExit }) => {
     // No long-lived process to start: each prompt is its own run.
@@ -66,7 +85,7 @@ export function createCodexExecDriver({ cwd, model = null, permission = "ask", r
 
   driver.prompt = (text) =>
     new Promise((resolve, reject) => {
-      const args = [...spec.args, ...codexTurnArgs({ threadId: driver.sessionId, cwd, model, permission })];
+      const args = [...spec.args, ...codexTurnArgs({ threadId: driver.sessionId, cwd, model, permission, inbox })];
       lastError = null;
       stopping = false;
       let buffered = "";
@@ -77,7 +96,7 @@ export function createCodexExecDriver({ cwd, model = null, permission = "ask", r
         fn(value);
       };
 
-      child = spawnAgent({ ...spec, args }, cwd, launchEnv("codex", { extra: extraEnv, withLogin: !spec.overridden }));
+      child = spawnAgent({ ...spec, args }, cwd, launchEnv("codex", { extra: turnEnv(), withLogin: !spec.overridden }));
       onFrame("c2a", { type: "prompt", text });
       child.stdin.end(text);
 

@@ -15,8 +15,8 @@
  */
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, lstat, mkdir, readdir, readFile, rmdir, symlink, unlink } from "node:fs/promises";
-import { homedir } from "node:os";
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 /** The ignored dependency folders a worktree links from the main checkout. */
@@ -114,6 +114,16 @@ export async function hasCommits(repo) {
   }
 }
 
+/** The full hash of `commit` when the repo has it, else null. Only a hex hash is looked up. */
+export async function commitIn(repo, commit) {
+  const sha = String(commit ?? "").trim();
+  if (!/^[0-9a-f]{7,64}$/i.test(sha)) return null;
+  return git(repo, ["rev-parse", "--verify", "--quiet", `${sha}^{commit}`]).catch((err) => {
+    if (err.code === "GIT_MISSING") throw err;
+    return null;
+  }).then((full) => full || null);
+}
+
 /**
  * A branch name the person typed, checked by git itself; throws with a
  * sentence when git would refuse it or the branch already exists.
@@ -134,12 +144,15 @@ export async function checkBranchName(repo, name) {
 /**
  * Create the task's worktree. Returns `{ repo, path, branch, base }`.
  * `branch` names the task's branch; `sochen/<id>` when not given.
+ * `base` is the commit it starts from (a teammate's handoff names one);
+ * the repo's HEAD when not given.
  */
-export async function createWorktree({ cwd, id, root = worktreeRoot(), branch: wanted = null }) {
+export async function createWorktree({ cwd, id, root = worktreeRoot(), branch: wanted = null, base: from = null }) {
   const repo = await repoRoot(cwd);
   if (!repo) throw new Error("this folder is not a git repo, so it cannot have a worktree");
   if (!(await hasCommits(repo))) throw new Error(NO_COMMITS);
-  const base = await git(repo, ["rev-parse", "HEAD"]);
+  const base = from ? await commitIn(repo, from) : await git(repo, ["rev-parse", "HEAD"]);
+  if (!base) throw new Error(`commit ${String(from).slice(0, 12)} is not in ${repo}`);
   const branch = wanted ? await checkBranchName(repo, wanted) : `sochen/${id}`;
   const path = join(root, id);
   await mkdir(root, { recursive: true });
@@ -243,6 +256,23 @@ export async function worktreePatch(wt) {
   const patch = await git(wt.path, ["diff", "--binary", wt.base]);
   // git() trims; a patch needs its last newline to apply.
   return patch ? `${patch}\n` : "";
+}
+
+/**
+ * Apply a patch (worktreePatch's, from a teammate's handoff) to the
+ * worktree's files, uncommitted. Nothing is changed when it does not apply
+ * cleanly: git checks the whole patch first.
+ */
+export async function applyPatch(wt, patch) {
+  if (!patch) return;
+  const dir = await mkdtemp(join(tmpdir(), "sochen-patch-"));
+  try {
+    const file = join(dir, "handoff.patch");
+    await writeFile(file, patch.endsWith("\n") ? patch : `${patch}\n`);
+    await git(wt.path, ["apply", "--whitespace=nowarn", file]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /**

@@ -38,7 +38,7 @@ import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
 import { testCommandFor } from "@sochen/engine/verify.mjs";
-import { GIT_INSTALL_URL, GIT_MISSING, git, gitVersion, hasCommits, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
+import { GIT_INSTALL_URL, GIT_MISSING, applyPatch, commitIn, createWorktree, git, gitVersion, hasCommits, removeWorktree, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
 import { Journal, digest } from "@sochen/engine/journal.mjs";
 import { adoptLoginPath } from "@sochen/engine/login-path.mjs";
 import { FleetRunner, Orchestrator, exampleWorkflow, formatError, writeExampleWorkflow } from "@sochen/orchestrator";
@@ -47,6 +47,9 @@ import { describeAgents, permissionsFor } from "./agents-info.mjs";
 import { agentEntry } from "@sochen/engine/agents/registry.mjs";
 import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
+import { buildHandoff, defaultSummary, handoffPrompt, patchStats, repoChoices, sealedSize, HANDOFF_LIMIT } from "./handoff.mjs";
+import { Inbox, fleetTasks, whoWrote } from "./inbox.mjs";
+import { startInboxMcp } from "./inbox-mcp.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
 import { createContextHelp } from "./context-help.mjs";
 import { createEffects } from "./effects.mjs";
@@ -133,6 +136,8 @@ let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
 let integrations = null; // connected services; their tokens never leave this process
 let team = null; // this computer's team, if any (team.mjs)
+let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
+let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inbox-mcp.mjs)
 let updates = null; // the update check, off until the person says yes (updates.mjs)
 let askedAboutUpdates = false;
 let loginItem = { kind: null, reason: null }; // how this copy starts at login (autostart.mjs)
@@ -193,6 +198,8 @@ const runIds = storeRead(() => new Set(store.sql("SELECT id FROM runs").all().ma
 const storedNeeds = storeRead(() => store.needsYou(), []);
 const recentTasks = storeRead(() => store.listTasks({ limit: 60 }), []);
 const passkeyCount = storeRead(() => (passkeys ? passkeys.registered().length : 0), 0);
+const inboxNeeds = storeRead(() => inbox?.needs() ?? [], []);
+const inboxView = storeRead(() => inbox?.view() ?? null, null);
 
 /** Past tasks for the Threads list: the store's, without workflow runs and live ones. */
 function history(live) {
@@ -312,6 +319,166 @@ async function sendBack(id) {
   await team.sendResult(id, { text: s.snapshot().lastReply ?? "", patch, branch: s.worktree.branch });
 }
 
+// ── The inbox ────────────────────────────────────────────────────────
+
+/** This computer's tasks as the inbox sees them: the fleet's own, never a workflow step's. */
+function inboxTasks() {
+  return fleetTasks(fleet, {
+    owns: (id) => Boolean(workflowRunner?.owns(id)),
+    onPrompt: (id, text) => journal.add({ type: "prompted", id, prompt: text, from: "inbox" }),
+  });
+}
+
+/** The team as the inbox sees it: trusted teammates, their shared tasks, and a send sealed to one of them. */
+function inboxTeam() {
+  return {
+    ready: () => Boolean(team?.data.team),
+    nameOf: (key) => team?.nameOf(key) ?? null,
+    mates() {
+      const v = team?.view();
+      if (!v?.team) return [];
+      return v.team.members.filter((m) => !m.you && m.trusted).map((m) => ({
+        key: m.key,
+        name: m.name,
+        tasks: (v.teammates.find((x) => x.key === m.key)?.tasks ?? []).map((x) => ({ id: x.id, title: x.title, repo: x.repo })),
+      }));
+    },
+    // A teammate may write only to a task they can see: one in a repo this person shares.
+    shared: (taskId) => sharedNow(liveSessions()).some((x) => x.id === taskId),
+    send: (key, body) => team.sendDirect(key, body),
+  };
+}
+
+/** A notification for a message that waits on the person: who, never what it says. */
+function inboxNote(m) {
+  return {
+    key: `inbox:${m.id}`,
+    kind: "team",
+    yourMove: true,
+    taskId: null,
+    project: null,
+    title: m.state === "asked" ? `${m.from.task?.name ? `"${m.from.task.name}"` : m.from.name} asks you` : m.direction === "out" ? `Your agent wants to message ${m.to.name}` : `${whoWrote(m)} wrote to "${m.to.name}"`,
+    body: "Open Needs you to answer it.",
+  };
+}
+
+// ── Handoffs ─────────────────────────────────────────────────────────
+
+/** A repo's tag for the team, worked out now (tagFor may not know it yet). */
+async function tagNow(repo) {
+  const identity = await git(repo, ["remote", "get-url", "origin"]).then((url) => normalizeRemote(url) || `path:${repo}`, () => `path:${repo}`);
+  return repoTag(team?.data.team?.id ?? "", identity);
+}
+
+/** The prompt a task started with, whole, from the store (the live transcript keeps only recent turns). */
+function firstPrompt(taskId) {
+  const started = store.events({ taskId }).find((e) => e.kind === "started");
+  return started?.payload?.prompt ?? fleet.get(taskId)?.builder.cells[0]?.prompt ?? null;
+}
+
+/** What a handoff of a task would carry, for the person to look at and tick. Nothing is sent. */
+async function handoffDraft(taskId) {
+  const s = ownTask(taskId);
+  const patch = s.worktree ? await worktreePatch(s.worktree) : "";
+  const summary = defaultSummary(s.snapshot());
+  const prompt = firstPrompt(taskId);
+  return {
+    title: s.name,
+    summary,
+    prompt,
+    diff: patchStats(patch),
+    repo: s.worktree ? { name: basename(s.worktree.repo), base: s.worktree.base } : null,
+    limitKb: Math.floor(HANDOFF_LIMIT / 1024),
+    sizeKb: Math.ceil(sealedSize({ summary, patch, prompt }) / 1024),
+  };
+}
+
+/** Hand a task off: only the parts the person ticked, sealed to that one teammate. */
+async function handoffSend(taskId, { to, title, summary = "", note = "", parts = {} } = {}) {
+  const s = ownTask(taskId);
+  if (!team?.data.team) throw new Error("you are not in a team");
+  const wanted = Object.fromEntries(Object.entries(parts ?? {}).map(([k, v]) => [k, v === true]));
+  const patch = wanted.diff && s.worktree ? await worktreePatch(s.worktree) : null;
+  const repo = s.worktree ? { name: basename(s.worktree.repo), tag: await tagNow(s.worktree.repo), base: s.worktree.base } : null;
+  const body = buildHandoff({ id: randomBytes(8).toString("hex"), title: String(title || s.name), summary: String(summary ?? ""), note: String(note ?? ""), parts: wanted, patch, repo, prompt: wanted.prompt ? firstPrompt(taskId) : null });
+  const r = await team.handOff({ to: String(to), body, taskId });
+  return { request: requestView(r) };
+}
+
+/** What the person needs to accept a handoff: all of it, their repos (the likely clone first) and their agents. */
+async function handoffDetails(id) {
+  const r = team?.request(String(id));
+  if (!r || r.kind !== "handoff" || r.direction !== "in") throw new Error("that handoff is gone");
+  const repos = settings.get().repos.map((x) => x.path).filter((p) => existsSync(p));
+  const choices = await repoChoices({ repo: { name: r.repo, tag: r.repoTag } }, repos, { tagOf: tagNow });
+  const handoff = { ...r, repo: r.base ? { name: r.repo, tag: r.repoTag, base: r.base } : null };
+  return {
+    handoff: { ...requestView(r), summary: r.summary, prompt: r.prompt, diff: patchStats(r.patch ?? "") },
+    repos: choices,
+    // Accepting is the person's own start: every ready agent of theirs is offered, the ones they must drive too.
+    agents: catalog().filter((a) => a.available && !a.assistant).map((a) => ({ id: a.id, label: a.label, use: a.use, permissions: a.permissions })),
+    defaultAgent: settings.get().defaultAgent ?? null,
+    firstPrompt: handoffPrompt(handoff),
+  };
+}
+
+/**
+ * Accept a handoff: a new task in the person's chosen clone, in its own
+ * worktree at the sender's base commit, with their diff applied, started
+ * by the person with the first prompt they saw. A missing base commit is
+ * fetched from origin only when the person asks (`fetch`).
+ */
+async function acceptHandoff(id, { repo, agent, prompt, permission = null, fetch = false } = {}) {
+  const r = team?.request(String(id));
+  if (!r || r.kind !== "handoff" || r.direction !== "in" || r.state !== "waiting") throw new Error("that handoff is gone");
+  if (!repo || !settings.get().repos.some((x) => x.path === repo)) throw new Error("pick one of your repos");
+  const info = catalog().find((a) => a.id === agent && a.available && !a.assistant);
+  if (!info) throw new Error("pick one of your agents that is set up");
+  const text = String(prompt ?? "").trim();
+  if (!text) throw new Error("the first prompt is empty");
+  if (permission && !PERMISSIONS.has(permission)) throw new Error(`unknown permission mode: ${permission}`);
+  const refusal = fleet.refusal({ agent, by: "person" });
+  if (refusal) throw new Error(refusal);
+  const short = r.base ? r.base.slice(0, 7) : null;
+  let base = null;
+  if (r.base) {
+    base = await commitIn(repo, r.base);
+    if (!base && fetch) {
+      await git(repo, ["fetch", "--quiet", "origin"], { timeout: 120_000 }).catch((err) => {
+        throw new Error(`git fetch origin failed: ${err.message}`);
+      });
+      base = await commitIn(repo, r.base);
+    }
+    if (!base && !fetch) return { needsFetch: true, reason: `Commit ${short}, where ${r.peerName}'s work starts, is not in your copy of ${basename(repo)}.` };
+    if (!base) throw new Error(`Commit ${short} is not in your copy of ${basename(repo)}, even after fetching origin. Ask ${r.peerName} to push it, then accept again.`);
+  }
+  const taskId = randomBytes(6).toString("hex");
+  const wt = await createWorktree({ cwd: repo, id: taskId, base });
+  let started;
+  try {
+    if (r.patch) {
+      await applyPatch(wt, r.patch).catch((err) => {
+        throw new Error(`${r.peerName}'s diff does not apply at ${short ?? "your HEAD"}: ${err.message}`);
+      });
+    }
+    started = fleet.launch({ agent, cwd: wt.path, id: taskId, worktree: wt, name: r.title, prompt: text, permission: permission ?? settings.get().defaultPermission?.[agent] ?? "ask", by: "person" });
+  } catch (err) {
+    await removeWorktree(wt);
+    throw err;
+  }
+  journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: repo, prompt: text, handoffFrom: r.peerName });
+  // The task runs either way; if the answer cannot go out now, this computer has still answered.
+  await team.answer(r.id, true).catch((err) => {
+    log(`handoff: the answer to ${r.peerName} did not go out (${err.message})`);
+    team.settle(r.id, true);
+  });
+  team.attach(r.id, started.id);
+  // The diff is in the new worktree now: the team's vault need not keep a copy.
+  r.patch = null;
+  team.persist();
+  return { taskId: started.id };
+}
+
 /** Everything that waits on the person, unbounded: tasks, runs, the store's and teammates' requests. */
 function needsNow(sessions, runs) {
   // The catalog as last read (agents:refresh reads it again): reading it looks through PATH.
@@ -319,6 +486,7 @@ function needsNow(sessions, runs) {
   return [
     ...needsQueue({ sessions, runs, stored: storedNeeds() }),
     ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: forRequests.agent?.label ?? null, refusal: forRequests.reason }),
+    ...inboxNeeds(),
   ].sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
 }
 
@@ -384,6 +552,7 @@ function sliceValues(names) {
         preview: sharedNow(sessions()),
       },
     }),
+    inbox: () => ({ inbox: inboxView() }),
     window: () => ({ window: { maximized: Boolean(full && !full.isDestroyed() && full.isMaximized()) } }),
   };
   return Object.fromEntries(names.map((n) => [n, build[n]()]));
@@ -962,8 +1131,17 @@ function answerRun(runId, step, approve, text = null, proof = null) {
 }
 
 /** One action on a Needs-you item; the item's own description says which apply. */
-async function act(key, actionId, { text = null, proof = null, option = null } = {}) {
+async function act(key, actionId, { text = null, proof = null, option = null, fromWindow = false } = {}) {
   const [source, id, step] = String(key).split(":");
+  // A teammate's request and anything in the inbox are answered in the window, never from the tray or the pill.
+  if ((source === "team" || source === "inbox") && !fromWindow) throw new Error("answer this in Sochen Board's window");
+  if (source === "inbox") {
+    if (!inbox) throw new Error("that message is gone");
+    if (actionId === "inboxApprove") return void (await inbox.approve(id));
+    if (actionId === "inboxDrop") return inbox.drop(id);
+    if (actionId === "inboxAnswer") return void (await inbox.answer(id, String(text ?? "")));
+    throw new Error(`unknown action ${actionId}`);
+  }
   if (source === "task") {
     const s = session(id);
     switch (actionId) {
@@ -1011,6 +1189,7 @@ async function act(key, actionId, { text = null, proof = null, option = null } =
   if (source === "team") {
     if (!team) throw new Error("that item is gone");
     if (actionId === "teamAccept") return acceptRequest(id);
+    if (actionId === "handoffAccept") throw new Error("pick your copy of the repo and your agent first, in Needs you");
     if (actionId === "teamDecline") return void (await team.answer(id, false));
     if (actionId === "teamSend") return sendBack(id);
     if (actionId === "teamKeep") return team.keep(id);
@@ -1403,7 +1582,18 @@ function registerIpc() {
     if (result.next) return { next: { ...result.next, expected: "", describe: "Now use the new passkey or security key to add it." } };
     return result;
   });
-  mutation("needs:act", (key, actionId, payload) => act(key, actionId, payload ?? {}));
+  // Which window asks is known here, not told by the page: only the main window may answer teammates and the inbox.
+  ipcMain.handle("needs:act", async (event, key, actionId, payload) => {
+    if (!onOrigin(event.senderFrame?.url, pageOrigin())) return { error: "refused" };
+    try {
+      const fromWindow = Boolean(full && !full.isDestroyed() && event.sender === full.webContents);
+      const result = await act(key, actionId, { ...(payload ?? {}), fromWindow });
+      pushState();
+      return { ok: true, ...(result ?? {}) };
+    } catch (err) {
+      return { error: String(err?.message ?? err) };
+    }
+  });
   handle("timeline", (zoom) => ({ timeline: timelineFor(["1h", "today", "since"].includes(zoom) ? zoom : "today") }));
   handle("switcher", (request) => switcher(request ?? {}));
   handle("switcher:leftOff", (id) => ({ card: leftOffFor(id) }));
@@ -1572,6 +1762,29 @@ function registerIpc() {
     }
     await inTeam().requestRun({ to: String(to), title, prompt, repo: basename(repo), repoTag: tag, note });
   });
+  // Hand a task off: a draft to look at first, then only the ticked parts, sealed to one teammate.
+  handle("handoff:draft", async (taskId) => ({ draft: await handoffDraft(String(taskId)) }));
+  mutation("handoff:send", (taskId, input) => handoffSend(String(taskId), input ?? {}));
+  handle("handoff:get", (id) => handoffDetails(String(id)));
+  // Accepting a teammate's handoff starts an agent: from the main window only, never the tray or a notification.
+  ipcMain.handle("handoff:accept", async (event, id, input) => {
+    if (!onOrigin(event.senderFrame?.url, pageOrigin()) || !full || full.isDestroyed() || event.sender !== full.webContents) return { error: "accept it in Sochen Board's window" };
+    try {
+      const result = await acceptHandoff(String(id), input ?? {});
+      pushState();
+      return { ok: true, ...(result ?? {}) };
+    } catch (err) {
+      return { error: String(err?.message ?? err) };
+    }
+  });
+  // The inbox: the person writes as themselves; agents write through the MCP server, as their task.
+  const needInbox = () => {
+    if (!inbox) throw new Error("the inbox needs the local store, which could not open");
+    return inbox;
+  };
+  mutation("inbox:send", async ({ to, text } = {}) => ({ message: await needInbox().send({ from: { kind: "person" }, to: String(to ?? ""), text: String(text ?? "") }) }));
+  mutation("inbox:read", (thread) => needInbox().markRead(String(thread)));
+  mutation("inbox:auto", (taskId, on) => needInbox().setAuto(String(taskId), on === true));
   // A patch a teammate sent back is saved only where the person chooses.
   handle("team:savePatch", async (id) => {
     const r = inTeam().request(String(id));
@@ -1885,6 +2098,22 @@ if (process.argv.includes("--remove-claude-hooks")) {
     fleet = new Fleet({ log, defaults: { verify: true }, policy: agentPolicy });
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
+    // The inbox, and its tools for the agents this app launches: 127.0.0.1, a fresh token per task.
+    if (typeof store.transaction === "function") {
+      inbox = new Inbox({ store, tasks: inboxTasks(), team: inboxTeam(), person: displayName, log });
+      // Messages reach a task between turns only: as its next prompt once a turn ends.
+      inbox.follow(fleet);
+      inbox.on("change", (m) => {
+        if (m && (m.state === "held" || m.state === "asked")) notifier?.team(inboxNote(m));
+        pushState();
+      });
+      try {
+        inboxMcp = await startInboxMcp({ inbox, log });
+        fleet.defaults.mcp = { open: (id) => inboxMcp.open(id), close: (id) => inboxMcp.close(id) };
+      } catch (err) {
+        log(`inbox tools: not started (${err.code ?? err.message})`);
+      }
+    }
     // Context help, once turned on, starts with the first task that asks for it, and fails open.
     contextHelp = createContextHelp({
       dataDir: app.getPath("userData"),
@@ -1914,6 +2143,9 @@ if (process.argv.includes("--remove-claude-hooks")) {
     for (const kind of ["request", "answer", "result"]) {
       team.on(kind, (r) => notifier.team(teamNote(kind, { ...r, peerName: team.nameOf(r.peer) ?? r.peerName })));
     }
+    // Teammates' messages go to the inbox, which holds any that would make an agent act.
+    team.on("message", ({ from, body, at }) => inbox?.receive(from, body, at));
+    team.on("message-state", ({ from, body }) => inbox?.receiveState(from, body));
     // Resumed runs launch agents: the login shell's PATH first.
     await loginPath;
     startOrchestrator();
@@ -1998,6 +2230,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
     pages?.close();
     // Takes the hook endpoint file away, so Claude Code's hooks go quiet.
     hookServer?.close();
+    inboxMcp?.stop();
   });
   app.on("will-quit", () => store?.close());
 }

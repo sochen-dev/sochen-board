@@ -10,6 +10,7 @@ const state = (over = {}) => ({
   runs: [], factories: { factories: [], errors: {} },
   history: [], repos: [],
   team: null, conflicts: {}, teamShare: { repos: [], preview: [] },
+  inbox: null,
   window: { maximized: false },
   ...over,
 });

@@ -13,11 +13,12 @@ const FINISHED = new Set(["done", "idle", "exited", "error"]);
 
 /** A request as the pages see it: big texts left out (they are fetched when opened). */
 export function requestView(r) {
-  const { patch, prompt, result, ...rest } = r;
+  const { patch, prompt, result, summary, ...rest } = r;
   return {
     ...rest,
     patchLines: patch ? patch.split("\n").length : 0,
     promptPreview: prompt ? prompt.slice(0, 400) : null,
+    summaryPreview: summary ? summary.slice(0, 600) : null,
     result: result ? { text: result.text, branch: result.branch, at: result.at, patchLines: result.patch ? result.patch.split("\n").length : 0 } : null,
   };
 }
@@ -34,6 +35,35 @@ export function teamItems(requests = [], { taskOf = () => null, agentLabel = "yo
   const items = [];
   for (const r of requests) {
     if (r.direction !== "in") continue;
+    if (r.kind === "handoff") {
+      if (r.state !== "waiting") continue;
+      items.push({
+        key: `team:${r.id}`,
+        source: "team",
+        id: r.id,
+        name: r.title,
+        tier: 0,
+        since: r.at,
+        meta: `${r.peerName} · ${r.repo || "no repo"}`,
+        project: null,
+        reply: false,
+        failing: [],
+        queue: [],
+        kind: "team-handoff",
+        title: `${r.peerName} hands "${r.title}" off to you`,
+        detail: r.summaryPreview ?? r.note ?? "",
+        chips: [
+          { text: r.patchLines ? `their diff · ${r.patchLines} lines` : "no diff", tone: "plain" },
+          ...(r.base ? [{ text: `base ${String(r.base).slice(0, 7)}`, tone: "plain" }] : []),
+          { text: "shared with you only", tone: "plain" },
+        ],
+        state: "asks",
+        note: "If you accept, pick your copy of the repo and your agent: a new task starts in its own worktree at their base commit, with their diff applied. You see its first prompt before it goes.",
+        // Accepting takes a choice of repo and agent, made in the window: there is no one-click accept.
+        actions: [{ id: "handoffAccept", label: "Accept…", primary: true }, { id: "teamDecline", label: "Decline" }],
+      });
+      continue;
+    }
     const review = r.kind === "review";
     const base = {
       key: `team:${r.id}`,
@@ -89,6 +119,11 @@ export function teamItems(requests = [], { taskOf = () => null, agentLabel = "yo
 /** What a team event amounts to for notify-policy: only a request is your move. */
 export function teamNote(kind, r) {
   const review = r.kind === "review";
+  if (r.kind === "handoff") {
+    if (kind === "request") return { key: `team:req:${r.id}`, kind: "team", yourMove: true, taskId: null, project: null, title: `${r.peerName} hands a task off to you`, body: `"${r.title}"` };
+    if (kind === "answer") return { key: `team:ans:${r.id}`, kind: "team", yourMove: false, taskId: r.taskId ?? null, project: null, title: `${r.peerName} ${r.state === "accepted" ? "took over" : "declined"}`, body: `"${r.title}"` };
+    return null;
+  }
   if (kind === "request") {
     return { key: `team:req:${r.id}`, kind: "team", yourMove: true, taskId: null, project: null, title: `${r.peerName} asks you`, body: review ? `Review "${r.title}"` : `Run "${r.title}" with your agent` };
   }

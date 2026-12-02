@@ -13,6 +13,7 @@ import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
+import { HandOffDialog } from "../Handoff";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
 type Tab = "diff" | "terminal" | "preview";
@@ -1006,7 +1007,10 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
   const confirm = useConfirm();
   const [editorsOpen, setEditorsOpen] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [handingOff, setHandingOff] = useState(false);
   const r = s.run;
+  // The latest handoff of this task, if any: the task stays here, to carry on with or discard.
+  const handoff = (state.team?.requests ?? []).find((x) => x.kind === "handoff" && x.direction === "out" && x.taskId === s.id) ?? null;
   const running = r?.status === "starting" || r?.status === "running";
   const finished = !["working", "checking", "blocked", "starting"].includes(s.status);
   const merge = async () => {
@@ -1029,6 +1033,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
           <button className="link step-link ellipsis" onClick={() => go({ route: "workflows", runId: s.step!.runId })} title="Open the run">{stepLine(s.step)}</button>
         )}
         {s.external && <Chip>from your terminal</Chip>}
+        {handoff && <Chip tone={handoff.state === "declined" ? "failed" : handoff.state === "accepted" ? "pass" : "plain"}>{handoff.state === "declined" ? `${handoff.peerName} declined the handoff` : handoff.state === "accepted" ? `handed off to ${handoff.peerName}` : `handing off to ${handoff.peerName}…`}</Chip>}
         <div className="ws-actions">
           <div style={{ position: "relative" }}>
             <button className="btn" aria-haspopup="menu" aria-expanded={editorsOpen} onClick={() => setEditorsOpen(!editorsOpen)}><Code /> Open in editor</button>
@@ -1050,6 +1055,12 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
             )
           )}
           {r?.url && r.status === "running" && <button className="link mono" onClick={() => api().openPreview(s.id)}>{r.url.replace(/^https?:\/\//, "")}</button>}
+          {!s.external && (
+            <button className="btn" title={`Write to this task's agent: it gets your message as its next prompt, after its turn. ${s.inboxTools ? "It has the inbox tools, so it can write back." : "It has no inbox tools, so it cannot write back."}`} onClick={() => go({ route: "inbox", address: `task:${s.id}` })}>Message…</button>
+          )}
+          {s.worktree && !s.external && state.team?.team && (
+            <button className="btn" disabled={!finished} title={finished ? "Send this task to a teammate: you see exactly what goes" : "Wait for the agent to finish first"} onClick={() => setHandingOff(true)}>Hand off…</button>
+          )}
           {s.worktree && !s.external && <ReviewMenu s={s} state={state} go={go} finished={finished} />}
           {s.worktree && (
             discarding ? (
@@ -1071,6 +1082,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
       <Evidence s={s} />
       {state.conflicts[s.id]?.length ? <div className="ws-overlap"><OverlapNote overlaps={state.conflicts[s.id]} long /></div> : null}
       {error && <span className="error" role="alert">{error}</span>}
+      {handingOff && <HandOffDialog s={s} state={state} onClose={() => setHandingOff(false)} />}
     </header>
   );
 }

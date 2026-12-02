@@ -184,6 +184,41 @@ test("a model picked for the task goes to Claude Code as --model, and shows on t
   assert.equal(s.snapshot().permission, "edits");
 });
 
+test("a task gets the inbox as an HTTP MCP server with its own token; its tools need no prompt; a workflow step gets none", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-claude-"));
+  const opened = [];
+  const closed = [];
+  const mcp = {
+    open: (id) => (opened.push(id), { url: "http://127.0.0.1:9/mcp", token: `token-for-${id}` }),
+    close: (id) => closed.push(id),
+  };
+  const fleet = new Fleet({ record: false, recordDir: dir, defaults: { mcp } });
+  fleets.push(fleet);
+  const snap = fleet.launch({ agent: "claude", cwd: process.cwd(), name: "inbox", verify: false, by: "person" });
+  const s = fleet.get(snap.id);
+  await until(() => s.status === "idle");
+  s.prompt("show your flags");
+  await until(() => s.status === "done");
+  const flags = s.snapshot().lastReply;
+  assert.match(flags, /--allowedTools mcp__sochen-inbox__send_message,mcp__sochen-inbox__list_inbox,mcp__sochen-inbox__ask_person/);
+  const file = /--mcp-config (\S+)/.exec(flags)[1];
+  const config = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(config.mcpServers["sochen-inbox"], { type: "http", url: "http://127.0.0.1:9/mcp", headers: { Authorization: `Bearer token-for-${snap.id}` } });
+  assert.equal(s.snapshot().inboxTools, true);
+  assert.deepEqual(opened, [snap.id]);
+  fleet.close(snap.id);
+  assert.deepEqual(closed, [snap.id], "the token goes when the task does");
+
+  const step = fleet.launch({ agent: "claude", cwd: dir, name: "a step", verify: false, by: "workflow", step: { runId: "r1", workflow: "w", step: "build", index: 0, total: 1, repo: dir } });
+  const t = fleet.get(step.id);
+  await until(() => t.status === "idle");
+  t.prompt("show your flags");
+  await until(() => t.status === "done");
+  assert.doesNotMatch(t.snapshot().lastReply, /sochen-inbox|--allowedTools/);
+  assert.equal(t.snapshot().inboxTools, false);
+  assert.deepEqual(opened, [snap.id]);
+});
+
 test("Claude Code's to-do list is the turn's plan", () => {
   const b = new ClaudeStreamBuilder();
   b.feed("c2a", { type: "user", message: { content: [{ type: "text", text: "fix it" }] } });

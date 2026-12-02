@@ -60,6 +60,8 @@ export interface Session {
   worktree: { branch: string; repo: string } | null;
   ports: { base: number; last: number } | null;
   run: RunState | null;
+  /** Whether the agent was given the inbox tools (send_message, list_inbox, ask_person). */
+  inboxTools?: boolean;
   changes: { files: number; added: number; removed: number } | null;
   merged: string | null;
   model: string | null;
@@ -324,11 +326,11 @@ export type Tone = "pass" | "failed" | "plain" | "needs" | "working";
 /** One thing waiting on the person, with what can be done about it. */
 export interface NeedItem {
   key: string;
-  source: "task" | "run" | "stored" | "team";
+  source: "task" | "run" | "stored" | "team" | "inbox";
   id: string;
   name: string;
   step?: string;
-  kind: "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result";
+  kind: "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question";
   tier: number;
   since: string | null;
   title: string;
@@ -414,7 +416,7 @@ export interface TeamMember {
 
 export interface TeamRequest {
   id: string;
-  kind: "review" | "run";
+  kind: "review" | "run" | "handoff";
   direction: "in" | "out";
   peer: string;
   peerName: string;
@@ -426,7 +428,79 @@ export interface TeamRequest {
   taskId: string | null;
   patchLines: number;
   promptPreview: string | null;
+  /** A handoff's summary, its start only. */
+  summaryPreview?: string | null;
+  /** A handoff: the commit it starts from, and the parts that went. */
+  base?: string | null;
+  parts?: { summary: boolean; diff: boolean; repo: boolean; note: boolean; prompt: boolean };
   result: { text: string; branch: string | null; at: string; patchLines: number } | null;
+}
+
+export interface PatchStats {
+  files: number;
+  added: number;
+  removed: number;
+  bytes: number;
+  paths: string[];
+}
+
+/** What a handoff of a task would carry, for the person to tick. */
+export interface HandoffDraft {
+  title: string;
+  summary: string;
+  prompt: string | null;
+  diff: PatchStats;
+  repo: { name: string; base: string } | null;
+  limitKb: number;
+  sizeKb: number;
+}
+
+export interface HandoffDetails {
+  handoff: TeamRequest & { summary: string | null; prompt: string | null; diff: PatchStats };
+  repos: { path: string; name: string; match: "remote" | "name" | null }[];
+  agents: { id: string; label: string; use: "any" | "interactive"; permissions: { id: Permission; label: string }[] }[];
+  defaultAgent: string | null;
+  firstPrompt: string;
+}
+
+export interface InboxParty {
+  address: string;
+  kind: "person" | "agent";
+  name: string;
+  task?: { id: string; name: string } | null;
+}
+
+export interface InboxMessage {
+  id: string;
+  thread: string;
+  at: string;
+  direction: "local" | "in" | "out";
+  from: InboxParty;
+  to: { address: string; name: string };
+  text: string;
+  state: "held" | "queued" | "delivered" | "dropped" | "refused" | "failed" | "sending" | "sent" | "unread" | "asked" | "answered";
+  reason: string | null;
+  read: boolean;
+  who: string;
+  question?: boolean;
+}
+
+export interface InboxThread {
+  address: string;
+  name: string;
+  kind: "me" | "task" | "mate" | "mate-task";
+  unread: number;
+  held: number;
+  count: number;
+  last: { text: string; at: string; state: string; from: string } | null;
+}
+
+export interface InboxView {
+  threads: InboxThread[];
+  unread: number;
+  messages: InboxMessage[];
+  addresses: { address: string; name: string; kind: string; note?: string }[];
+  auto: string[];
 }
 
 export interface TeamView {
@@ -571,6 +645,7 @@ export interface AppState {
   team: TeamView | null;
   conflicts: Record<string, Overlap[]>;
   teamShare: { repos: { path: string; name: string; shared: boolean }[]; preview: SharedTask[] };
+  inbox: InboxView | null;
   /** The name the person chose (null until they do), and what setup suggests. */
   me: { name: string | null; suggested: string };
   passkeys: number;
@@ -723,7 +798,7 @@ export type Proof =
   | { kind: "typed"; challenge: string; text: string };
 
 export type Go = { route?: Route; taskId?: string; runId?: string };
-export type Route = "timeline" | "needs" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "integrations" | "factory" | "settings" | "new";
+export type Route = "timeline" | "needs" | "inbox" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "integrations" | "factory" | "settings" | "new";
 
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
 
@@ -830,6 +905,13 @@ export interface Bridge {
   teamSavePatch(id: string): Result<{ saved: string | null }>;
   teamCopyResult(id: string): Result;
   reviewLocal(taskId: string, agent: string): Result<{ taskId: string }>;
+  handoffDraft(taskId: string): Result<{ draft: HandoffDraft }>;
+  handoffSend(taskId: string, spec: { to: string; title: string; summary: string; note: string; parts: Record<"summary" | "diff" | "repo" | "note" | "prompt", boolean> }): Result<{ request: TeamRequest }>;
+  handoffGet(id: string): Result<HandoffDetails>;
+  handoffAccept(id: string, spec: { repo: string; agent: string; prompt: string; permission?: Permission | null; fetch?: boolean }): Result<{ taskId?: string; needsFetch?: boolean; reason?: string }>;
+  inboxSend(spec: { to: string; text: string }): Result<{ message: InboxMessage }>;
+  inboxRead(thread: string): Result;
+  inboxAuto(taskId: string, on: boolean): Result;
   dismissDigest(): Result;
   clearDigest(): Result;
   updatesChoose(on: boolean): Result;

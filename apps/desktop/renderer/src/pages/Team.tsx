@@ -35,6 +35,7 @@ function RelaySees() {
       <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 6 }}>
         <li>A random team id, each member's public keys, and when and how much each sends.</li>
         <li>Not names, tasks, files, prompts or code: everything is encrypted on your computer with a team key the relay never gets.</li>
+        <li>Reviews, handoffs and messages for one teammate are sealed to that teammate's own key: the others cannot read them either.</li>
         <li>Run your own: <code className="mono">node apps/sync/src/main.mjs</code>, or its Dockerfile, on any machine your team can reach.</li>
       </ul>
     </div>
@@ -127,7 +128,7 @@ function NoTeam({ view, user }: { view: TeamView; user: string }) {
   );
 }
 
-function Members({ view }: { view: TeamView }) {
+function Members({ view, go }: { view: TeamView; go: Navigate }) {
   const t = view.team!;
   const [removing, setRemoving] = useState<string | null>(null);
   const { run, error, busy } = useAction();
@@ -151,6 +152,7 @@ function Members({ view }: { view: TeamView }) {
               </span>
             </span>
           </span>
+          {!m.you && m.trusted && <button className="btn small" onClick={() => go({ route: "inbox", address: `mate:${m.key}` })}>Message…</button>}
           {t.owner && !m.you && (
             removing === m.key ? (
               <span className="row">
@@ -205,7 +207,7 @@ function RequestRow({ r, go }: { r: TeamRequest; go: Navigate }) {
     <div className="setting-row" style={{ alignItems: "flex-start" }}>
       <span style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }} className="grow">
         <span className="row" style={{ gap: 6 }}>
-          <Chip>{r.kind === "review" ? "Review" : "Run"}</Chip>
+          <Chip>{r.kind === "review" ? "Review" : r.kind === "handoff" ? "Handoff" : "Run"}</Chip>
           <b className="ellipsis">{r.title}</b>
         </span>
         <span className="muted">
@@ -226,7 +228,7 @@ function RequestRow({ r, go }: { r: TeamRequest; go: Navigate }) {
       </span>
       <span className="row">
         {r.direction === "in" && (r.state === "waiting" || r.state === "accepted") && <button className="btn small" onClick={() => go({ route: "needs" })}>Answer in Needs you</button>}
-        {r.taskId && r.direction === "in" && <button className="btn small" onClick={() => go({ route: "task", taskId: r.taskId })}>Open the task</button>}
+        {r.taskId && <button className="btn small" onClick={() => go({ route: "task", taskId: r.taskId })}>Open the task</button>}
         {finished && <button className="btn small quiet" onClick={() => run(api().teamDismiss(r.id))}>Dismiss</button>}
       </span>
     </div>
@@ -271,7 +273,7 @@ function AskToRun({ state, view }: { state: AppState; view: TeamView }) {
   );
 }
 
-function TeammateTasks({ mates }: { mates: Teammate[] }) {
+function TeammateTasks({ mates, go }: { mates: Teammate[]; go: Navigate }) {
   if (!mates.length) return <p className="hint">Teammates' tasks show here and on the timeline once they share a repo.</p>;
   return (
     <section className="card card-pad" aria-label="Teammates' tasks">
@@ -293,6 +295,7 @@ function TeammateTasks({ mates }: { mates: Teammate[] }) {
               <span className="row">
                 {x.gate && <Chip tone={x.gate.verdict === "green" ? "pass" : x.gate.verdict === "red" ? "failed" : "plain"}>{x.gate.total !== null ? `${x.gate.passed}/${x.gate.total} tests` : `tests ${x.gate.verdict}`}</Chip>}
                 <span className="muted">{x.status}</span>
+                <button className="btn small" title={`Write to ${m.name}'s task: it waits for ${m.name}'s OK before their agent sees it`} onClick={() => go({ route: "inbox", address: `mate:${m.key}/task:${x.id}` })}>Message…</button>
               </span>
             </div>
           ))}
@@ -325,13 +328,13 @@ function InTeam({ state, view, go }: { state: AppState; view: TeamView; go: Navi
       <Notice view={view} />
       <div style={{ display: "flex", gap: 24, alignItems: "flex-start" }}>
         <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <Members view={view} />
+          <Members view={view} go={go} />
           <section className="card card-pad" aria-label="Requests">
-            <h2>Reviews and runs</h2>
-            {local.length ? local.map((r) => <RequestRow key={r.id} r={r} go={go} />) : <p className="hint" style={{ margin: 0 }}>Ask a teammate for a review from a task's workspace, or to run something below. Requests to you wait in Needs you.</p>}
+            <h2>Reviews, runs and handoffs</h2>
+            {local.length ? local.map((r) => <RequestRow key={r.id} r={r} go={go} />) : <p className="hint" style={{ margin: 0 }}>Ask a teammate for a review, or hand a task off, from its workspace; ask them to run something below. Requests to you wait in Needs you.</p>}
           </section>
           <AskToRun state={state} view={view} />
-          <TeammateTasks mates={view.teammates} />
+          <TeammateTasks mates={view.teammates} go={go} />
         </div>
         <aside className="aside">
           <Invite view={view} />

@@ -9,15 +9,34 @@ import { ago, api, isError, type AppState, type NeedItem } from "../api";
 import { useAct } from "../act";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip } from "../ui";
+import { HandoffAccept } from "../Handoff";
 
-function Decision({ item, user, go, replyRef }: { item: NeedItem; user: string | null; go: Navigate; replyRef: React.RefObject<HTMLInputElement | null> }) {
+/** Where an item opens: its run, Team, the inbox or its task. */
+const openOf = (item: NeedItem): Parameters<Navigate>[0] =>
+  item.source === "run" ? { route: "workflows", runId: item.id } : item.source === "team" ? { route: "team" } : item.source === "inbox" ? { route: "inbox" } : { route: "task", taskId: item.id };
+
+function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; user: string | null; go: Navigate; replyRef: React.RefObject<HTMLInputElement | null>; acceptRef: React.RefObject<HTMLButtonElement | null> }) {
   const { act, error, busy } = useAct();
   const [text, setText] = useState("");
   useEffect(() => setText(""), [item.key]);
   const agent = item.agentLabel ?? item.meta.split(" · ")[0];
   const risky = item.actions.some((a) => a.risky);
   const needsText = item.actions.some((a) => a.needsText);
-  const open = () => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : item.source === "team" ? go({ route: "team" }) : go({ route: "task", taskId: item.id }));
+  const open = () => go(openOf(item));
+  // A handoff is accepted with a choice of repo and agent, and its first prompt in view.
+  if (item.kind === "team-handoff") {
+    return (
+      <section className="decision" aria-label="Decision" aria-live="polite">
+        <div className="row">
+          <AgentChip label={item.agentLabel ?? item.meta.split(" · ")[0]} />
+          <span className="muted">{item.meta}{item.since ? ` · ${ago(item.since)} ago` : ""}</span>
+        </div>
+        <h2>{item.title}</h2>
+        {item.note && <p className="muted" style={{ margin: 0 }}>{item.note}</p>}
+        <HandoffAccept id={item.id} go={go} acceptRef={acceptRef} />
+      </section>
+    );
+  }
   return (
     <section className="decision" aria-label="Decision" aria-live="polite">
       <div className="row">
@@ -74,8 +93,8 @@ function Decision({ item, user, go, replyRef }: { item: NeedItem; user: string |
             {a.primary && <kbd>A</kbd>}
           </button>
         ))}
-        <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : "the thread"}</button>
-        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
+        <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>
+        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </section>
@@ -100,6 +119,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
   const current = items[index] ?? null;
   const { act } = useAct();
   const replyRef = useRef<HTMLInputElement>(null);
+  const acceptRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -116,6 +136,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
       const key = e.key.toLowerCase();
       if (key === "j") move(1);
       else if (key === "k") move(-1);
+      else if (key === "a" && current?.kind === "team-handoff") acceptRef.current?.click();
       else if (key === "a" && current) {
         const a = current.actions.find((x) => x.primary && !x.needsText);
         if (a) act(current, a);
@@ -126,7 +147,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
         e.preventDefault();
         replyRef.current?.focus();
       } else if (e.key === "Enter" && current && target.closest(".q-list")) {
-        current.source === "run" ? go({ route: "workflows", runId: current.id }) : current.source === "team" ? go({ route: "team" }) : go({ route: "task", taskId: current.id });
+        go(openOf(current));
       } else return;
       e.preventDefault();
     };
@@ -166,7 +187,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
               aria-selected={item === current}
               className="q-item"
               onClick={() => setPickedKey(item.key)}
-              onDoubleClick={() => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : item.source === "team" ? go({ route: "team" }) : go({ route: "task", taskId: item.id }))}
+              onDoubleClick={() => go(openOf(item))}
             >
               <span className={`mark ${["held", "red", "stopped"].includes(item.kind) ? "failed" : item.source === "stored" ? "idle" : "needs"}`} aria-hidden="true" />
               <span className="grow" style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
@@ -179,7 +200,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
         </div>
         <div className="keys" aria-label="Keys"><span>J K move</span><span>A approve</span><span>D deny</span><span>R reply</span><span>Enter open</span></div>
       </section>
-      {current && <Decision item={current} user={state.me.name} go={go} replyRef={replyRef} />}
+      {current && <Decision item={current} user={state.me.name} go={go} replyRef={replyRef} acceptRef={acceptRef} />}
     </div>
   );
 }

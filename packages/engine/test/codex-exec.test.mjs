@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { codexTurnArgs, readableError } from "../src/drivers/codex-exec.mjs";
+import { INBOX_TOKEN_ENV, codexTurnArgs, readableError } from "../src/drivers/codex-exec.mjs";
 
 test("the first turn starts a thread in the task folder; later turns resume it", () => {
   assert.deepEqual(codexTurnArgs({ cwd: "C:\\work\\repo" }), [
@@ -15,6 +15,16 @@ test("read-only runs in Codex's read-only sandbox; ask and edits in workspace-wr
   assert.ok(codexTurnArgs({ cwd: "/repo", permission: "read-only" }).includes('sandbox_mode="read-only"'));
   assert.ok(codexTurnArgs({ cwd: "/repo", permission: "edits" }).includes('sandbox_mode="workspace-write"'));
   assert.throws(() => codexTurnArgs({ cwd: "/repo", permission: "anything" }), /unknown permission mode/);
+});
+
+test("the inbox goes to Codex as an HTTP MCP server through its own config overrides; the token only by name", () => {
+  const inbox = { url: "http://127.0.0.1:9/mcp", token: "the-task-token" };
+  const args = codexTurnArgs({ cwd: "/repo", inbox });
+  assert.ok(args.includes('mcp_servers.sochen_inbox.url="http://127.0.0.1:9/mcp"'));
+  assert.ok(args.includes(`mcp_servers.sochen_inbox.bearer_token_env_var="${INBOX_TOKEN_ENV}"`));
+  assert.ok(!args.join(" ").includes("the-task-token"), "the token is never in argv");
+  assert.ok(codexTurnArgs({ threadId: "01a1", cwd: "/repo", inbox }).includes('mcp_servers.sochen_inbox.url="http://127.0.0.1:9/mcp"'), "every turn, resumed ones too");
+  assert.ok(!codexTurnArgs({ cwd: "/repo" }).join(" ").includes("mcp_servers"));
 });
 
 test("the prompt never goes in argv", () => {

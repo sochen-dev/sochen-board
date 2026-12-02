@@ -359,3 +359,38 @@ test("a store from before the title index keeps one title row per task when it i
   store.appendEvent({ kind: "note", taskId: "a", payload: { name: "third title" } });
   assert.deepEqual(store.sql("SELECT task_id, body FROM search WHERE field = 'title' ORDER BY task_id").all().map((r) => [r.task_id, r.body]), [["a", "third title"], ["b", "other"]]);
 });
+
+test("the inbox is derived from its events, without touching the task list", async (t) => {
+  const { store, cleanup } = await tempStore({ now: ticking() });
+  t.after(cleanup);
+  const message = { id: "m1", thread: "task:t1", from: { address: "me", kind: "person" }, to: { address: "task:t1" }, text: "use the fixture", state: "queued" };
+  store.appendEvent({ kind: "inbox-message", payload: { message } });
+  // The same id again changes nothing: a message is recorded once.
+  store.appendEvent({ kind: "inbox-message", payload: { message: { ...message, text: "replaced" } } });
+  store.appendEvent({ kind: "inbox-message", payload: { message: { id: "m2", thread: "mate:k", text: "hello", state: "held" } } });
+  // A message without an id or a thread is not one.
+  store.appendEvent({ kind: "inbox-message", payload: { message: { thread: "x", text: "no id" } } });
+  store.appendEvent({ kind: "inbox-state", payload: { id: "m1", state: "delivered" } });
+  store.appendEvent({ kind: "inbox-state", payload: { id: "m2", state: "refused", reason: "only when you drive it" } });
+  store.appendEvent({ kind: "inbox-read", payload: { thread: "mate:k" } });
+  const rows = store.inbox();
+  assert.deepEqual(rows.map((m) => [m.id, m.text, m.state, m.reason, m.read]), [
+    ["m1", "use the fixture", "delivered", null, false],
+    ["m2", "hello", "refused", "only when you drive it", true],
+  ]);
+  assert.equal(store.inboxMessage("m2").thread, "mate:k");
+  assert.equal(store.inboxMessage("nope"), null);
+  assert.equal(store.inbox({ limit: 1 })[0].id, "m2");
+  assert.deepEqual(store.listTasks(), []);
+  // The history stays: the state changes are events, not edits.
+  assert.equal(store.events().filter((e) => e.kind.startsWith("inbox-")).length, 7);
+});
+
+test("auto-delivery from the person's own agents is a per-task choice that can be taken back", async (t) => {
+  const { store, cleanup } = await tempStore();
+  t.after(cleanup);
+  store.appendEvent({ kind: "inbox-auto", payload: { task: "t1", on: true } });
+  store.appendEvent({ kind: "inbox-auto", payload: { task: "t2", on: true } });
+  store.appendEvent({ kind: "inbox-auto", payload: { task: "t2", on: false } });
+  assert.deepEqual(store.inboxAuto(), ["t1"]);
+});

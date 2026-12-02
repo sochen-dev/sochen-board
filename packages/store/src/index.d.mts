@@ -51,6 +51,17 @@ export type Passkey = {
   usedAt: string | null;
 };
 
+/** An inbox message as it was recorded, with where it is now. */
+export type InboxRow = Record<string, unknown> & {
+  id: string;
+  thread: string;
+  at: string;
+  state: string;
+  reason: string | null;
+  read: boolean;
+  updatedAt: string;
+};
+
 export type Migration ={ version: number; name: string; sql: string };
 
 export declare function migrations(dir?: URL): Migration[];
@@ -81,6 +92,11 @@ export interface Store {
   taskUi(taskId: string): TaskUi | null;
   recentTaskUi(options?: { limit?: number }): TaskUi[];
   passkeys(): Passkey[];
+  /** The newest `limit` inbox messages, oldest first (migrations/0006_inbox.sql). */
+  inbox(options?: { limit?: number }): InboxRow[];
+  inboxMessage(id: string): InboxRow | null;
+  /** Tasks that take messages from the person's own agents without asking first. */
+  inboxAuto(): string[];
   wasNotified(key: string): boolean;
   close(): void;
 }

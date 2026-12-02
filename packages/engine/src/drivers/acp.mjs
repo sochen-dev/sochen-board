@@ -148,6 +148,17 @@ export function withoutStripped(entry, env) {
   return Object.fromEntries(Object.entries(env).filter(([k]) => !drop.has(k.toUpperCase())));
 }
 
+/**
+ * The app's inbox in session/new's `mcpServers`, as ACP's HTTP transport,
+ * only for an agent whose initialize said it takes one
+ * (`agentCapabilities.mcpCapabilities.http`); an agent that did not gets
+ * none, since every ACP agent must take only stdio servers.
+ */
+export function acpInboxServers(inbox, init) {
+  if (!inbox || init?.agentCapabilities?.mcpCapabilities?.http !== true) return [];
+  return [{ type: "http", name: "sochen-inbox", url: inbox.url, headers: [{ name: "Authorization", value: `Bearer ${inbox.token}` }] }];
+}
+
 /** A session that leaves its asking mode more than this often within MODE_WINDOW is stopped. */
 const MODE_LEAVES = 3;
 const MODE_WINDOW = 10 * 60_000;
@@ -156,7 +167,7 @@ const MODE_WINDOW = 10 * 60_000;
  * `id` is the agent's registry id, so it gets only its own key variables
  * (launchEnv); null for a command the person named.
  */
-export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, passEnv = [], home = homedir(), log, onFrame, onPermission }) {
+export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, passEnv = [], home = homedir(), inbox = null, log, onFrame, onPermission }) {
   const entry = id ? agentEntry(id) : null;
   let child = null;
   let buffered = "";
@@ -165,7 +176,8 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
   let leaves = []; // when the session left its asking mode, for MODE_WINDOW
   let rpcId = 0;
   const pending = new Map();
-  const driver = { kind: "acp", sessionId: null };
+  // inboxTools: whether session/new gave it the inbox, known once it has started.
+  const driver = { kind: "acp", sessionId: null, inboxTools: false };
 
   const send = (msg) => {
     onFrame("c2a", msg);
@@ -301,7 +313,9 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
     });
     const label = entry?.label ?? spec.label ?? "The agent";
     // An entry's own session options, such as which settings files its adapter loads.
-    const newSession = { cwd, mcpServers: [], ...(entry?.sessionMeta ? { _meta: entry.sessionMeta } : {}) };
+    const servers = acpInboxServers(inbox, init);
+    const newSession = { cwd, mcpServers: servers, ...(entry?.sessionMeta ? { _meta: entry.sessionMeta } : {}) };
+    driver.inboxTools = servers.length > 0;
     let r;
     try {
       r = await rpc("session/new", newSession);

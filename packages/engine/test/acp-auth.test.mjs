@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askModeFor, authMethodFor, createAcpDriver, modeIn, ownHomeEnv, projectSettingsIn, signInHint, tightenOwnHome, withoutStripped } from "../src/drivers/acp.mjs";
+import { acpInboxServers, askModeFor, authMethodFor, createAcpDriver, modeIn, ownHomeEnv, projectSettingsIn, signInHint, tightenOwnHome, withoutStripped } from "../src/drivers/acp.mjs";
 import { agentEntry, launchFor } from "../src/agents/registry.mjs";
 
 const FAKE = join(import.meta.dirname, "fake-acp-agent.mjs");
@@ -24,7 +24,7 @@ const CODEX_METHODS = JSON.stringify([
 const modesOf = (current, ids) => JSON.stringify({ currentModeId: current, availableModes: ids.map((id) => ({ id, name: id })) });
 
 /** Start the fake agent as registry agent `id`; resolves to what it said and sent. */
-async function run({ id, passEnv = [], env = {}, cwd = process.cwd(), home = mkdtempSync(join(tmpdir(), "sochen-acp-home-")), spec = {}, prompt = null, prompts = prompt ? [prompt] : [] }) {
+async function run({ id, passEnv = [], env = {}, cwd = process.cwd(), home = mkdtempSync(join(tmpdir(), "sochen-acp-home-")), spec = {}, prompt = null, prompts = prompt ? [prompt] : [], inbox = null }) {
   const frames = [];
   const logs = [];
   const exits = [];
@@ -38,6 +38,7 @@ async function run({ id, passEnv = [], env = {}, cwd = process.cwd(), home = mkd
     passEnv,
     env,
     home,
+    inbox,
     log: (m) => logs.push(m),
     onFrame: (dir, msg) => frames.push({ dir, msg }),
     onPermission: () => {},
@@ -462,4 +463,18 @@ test("Auggie's launch env keeps it from updating itself mid-session", async () =
     driver.close();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("an ACP agent that takes HTTP MCP servers is given the inbox in session/new; one that does not gets none", async () => {
+  const inbox = { url: "http://127.0.0.1:9/mcp", token: "task-token" };
+  const yes = await run({ id: "opencode", env: { FAKE_ACP_MCP_HTTP: "1" }, inbox });
+  yes.cleanup();
+  assert.equal(yes.error, null);
+  assert.deepEqual(yes.sent("session/new")[0].mcpServers, [{ type: "http", name: "sochen-inbox", url: inbox.url, headers: [{ name: "Authorization", value: "Bearer task-token" }] }]);
+  assert.equal(yes.driver.inboxTools, true);
+  const no = await run({ id: "opencode", inbox });
+  no.cleanup();
+  assert.deepEqual(no.sent("session/new")[0].mcpServers, []);
+  assert.equal(no.driver.inboxTools, false);
+  assert.deepEqual(acpInboxServers(null, { agentCapabilities: { mcpCapabilities: { http: true } } }), []);
 });

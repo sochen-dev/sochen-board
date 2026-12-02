@@ -19,6 +19,10 @@
  * server's summary, which Claude Code adds as context right after its own
  * summary. An empty answer leaves its compaction as it was.
  *
+ * The inbox: the desktop app's inbox tools (send_message, list_inbox,
+ * ask_person) are a Streamable HTTP MCP server on 127.0.0.1, named in the
+ * same per-session config with this task's own bearer token.
+ *
  * `SOCHEN_CLAUDE="…"` overrides the binary (a pinned version, a
  * wrapper, or the fake used in tests).
  */
@@ -102,6 +106,19 @@ export function contextHooks({ fleetUrl, fleetToken = null, id }) {
   };
 }
 
+/** The app's inbox as Claude Code's MCP config names it, and its tools (the desktop's main/inbox-mcp.mjs). */
+export const INBOX_SERVER = "sochen-inbox";
+export const INBOX_TOOLS = ["send_message", "list_inbox", "ask_person"];
+
+/**
+ * The inbox as a Streamable HTTP server in Claude Code's MCP config: on
+ * 127.0.0.1, with this task's own token. The file it is written to is
+ * owner-only, like the permission relay's.
+ */
+export function inboxServer({ url, token }) {
+  return { type: "http", url, headers: { Authorization: `Bearer ${token}` } };
+}
+
 /**
  * @param {string | null} [opts.settingSources] e.g. "project,local" to start
  *   Claude Code without the user's own settings; null keeps them all.
@@ -111,8 +128,10 @@ export function contextHooks({ fleetUrl, fleetToken = null, id }) {
  * @param {string | null} [opts.resume] a session id to continue, with
  *   Claude Code's own `--resume`
  * @param {boolean} [opts.contextHook] add the context help hook (needs fleetUrl)
+ * @param {{ url: string, token: string } | null} [opts.inbox] the app's inbox
+ *   tools: an MCP server on 127.0.0.1 with this task's own token
  */
-export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, model = null, permission = "ask", resume = null, contextHook = false, env: extraEnv = {}, log, onFrame, onPermission }) {
+export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, model = null, permission = "ask", resume = null, contextHook = false, inbox = null, env: extraEnv = {}, log, onFrame, onPermission }) {
   const spec = claudeSpec();
   const permissionArgs = claudePermissionArgs(permission);
   let child = null;
@@ -121,7 +140,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
   const decisions = new Map(); // requestId → null | boolean
   const mcpFile = join(homedir(), ".sochen", `mcp-${id}.json`);
   const settingsFile = join(homedir(), ".sochen", `settings-${id}.json`);
-  const driver = { kind: "claude", sessionId: null };
+  const driver = { kind: "claude", sessionId: null, inboxTools: Boolean(inbox) };
 
   function receive(msg) {
     onFrame("a2c", msg);
@@ -163,32 +182,33 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
       await writeFile(settingsFile, JSON.stringify(extraSettings), { mode: 0o600 });
       args.push("--settings", settingsFile);
     }
+    const servers = {};
     if (fleetUrl) {
-      // The permission relay is registered as an MCP server; the config
-      // goes through a file because inline JSON does not survive shells.
-      await mkdir(join(homedir(), ".sochen"), { recursive: true, mode: 0o700 });
-      await writeFile(
-        mcpFile,
-        JSON.stringify({
-          mcpServers: {
-            sochen: {
-              command: process.execPath,
-              args: [MCP_SERVER],
-              env: {
-                SOCHEN_FLEET: fleetUrl,
-                SOCHEN_SESSION: id,
-                ...(fleetToken ? { SOCHEN_TOKEN: fleetToken } : {}),
-                // Inside the desktop app execPath is Electron, which runs
-                // the relay as plain Node only when asked to.
-                ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
-              },
-            },
-          },
-        }),
-        { mode: 0o600 },
-      );
-      args.push("--permission-prompt-tool", "mcp__sochen__permission", "--mcp-config", mcpFile);
+      // The permission relay is registered as an MCP server.
+      servers.sochen = {
+        command: process.execPath,
+        args: [MCP_SERVER],
+        env: {
+          SOCHEN_FLEET: fleetUrl,
+          SOCHEN_SESSION: id,
+          ...(fleetToken ? { SOCHEN_TOKEN: fleetToken } : {}),
+          // Inside the desktop app execPath is Electron, which runs
+          // the relay as plain Node only when asked to.
+          ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+        },
+      };
     }
+    if (inbox) servers[INBOX_SERVER] = inboxServer(inbox);
+    if (Object.keys(servers).length) {
+      // The config goes through a file because inline JSON does not survive shells.
+      await mkdir(join(homedir(), ".sochen"), { recursive: true, mode: 0o700 });
+      await writeFile(mcpFile, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
+      args.push("--mcp-config", mcpFile);
+    }
+    if (fleetUrl) args.push("--permission-prompt-tool", "mcp__sochen__permission");
+    // The inbox's own tools need no permission prompt: whatever they send
+    // waits for the person wherever it could make anything happen.
+    if (inbox) args.push("--allowedTools", INBOX_TOOLS.map((t) => `mcp__${INBOX_SERVER}__${t}`).join(","));
 
     // No API keys (they would bill the API, not the subscription), no
     // other vendor's keys, and no nesting marker (Claude Code refuses to

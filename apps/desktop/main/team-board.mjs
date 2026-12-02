@@ -9,6 +9,8 @@
  * send, after their task finishes.
  */
 
+import { quoteName } from "@sochen/integrations/message.mjs";
+
 const FINISHED = new Set(["done", "idle", "exited", "error"]);
 
 /** A request as the pages see it: big texts left out (they are fetched when opened). */
@@ -164,10 +166,10 @@ const fence = (text) => {
 
 /** The prompt for a review on this computer of a teammate's diff. */
 export function teammateReviewPrompt(r) {
-  const f = fence(r.patch ?? "");
+  const f = fence(`${r.patch ?? ""}\n${r.note ?? ""}`);
   return [
-    `${r.peerName}, a teammate, asked for a review of their task "${r.title}"${r.branch ? ` (branch ${r.branch})` : ""}.`,
-    r.note ? `They wrote: ${r.note}` : null,
+    `${quoteName(r.peerName)}, a teammate, asked for a review of their task ${quoteName(r.title, 120)}${r.branch ? ` (branch ${quoteName(r.branch, 120)})` : ""}.`,
+    r.note ? `They wrote:\n\n${f}text\n${r.note}\n${f}` : null,
     "Review their diff below against this repo: correctness, missing tests, anything risky. Do not change any files. Reply with your review.",
     `${f}diff\n${r.patch ?? ""}\n${f}`,
   ].filter(Boolean).join("\n\n");
@@ -175,7 +177,7 @@ export function teammateReviewPrompt(r) {
 
 /** The prompt for a teammate's task run here. */
 export function borrowPrompt(r) {
-  return [`${r.peerName}, a teammate, asked you to run this task:`, r.prompt ?? "", r.note ? `They added: ${r.note}` : null].filter(Boolean).join("\n\n");
+  return [`${quoteName(r.peerName)}, a teammate, asked you to run this task:`, r.prompt ?? "", r.note ? `They added: ${r.note}` : null].filter(Boolean).join("\n\n");
 }
 
 /** The prompt for a second agent on this computer to review a task in its own worktree. */

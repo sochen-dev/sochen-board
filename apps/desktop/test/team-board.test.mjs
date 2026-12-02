@@ -72,7 +72,7 @@ test("Ctrl K finds teammates' tasks by title or file", () => {
 
 test("prompts: a teammate's diff is fenced so it cannot close its own block", () => {
   const p = teammateReviewPrompt(review);
-  assert.match(p, /^Bob, a teammate, asked for a review of their task "Retry jitter" \(branch sochen\/jitter\)/);
+  assert.match(p, /^"Bob", a teammate, asked for a review of their task "Retry jitter" \(branch "sochen\/jitter"\)/);
   assert.ok(p.includes("````diff\n"), "the fence is longer than any run of backticks in the diff");
   assert.match(borrowPrompt(run), /asked you to run this task:\n\nAdd a CSV export/);
   assert.match(localReviewPrompt({ name: "Fix it", base: "abc123" }), /git diff abc123/);

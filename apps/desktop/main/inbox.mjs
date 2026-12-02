@@ -29,7 +29,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { fenceFor } from "@sochen/integrations/message.mjs";
+import { fenceFor, plainName, quoteName } from "@sochen/integrations/message.mjs";
 import { UNTITLED } from "./team-share.mjs";
 
 /** The longest message, in characters. Longer work goes as a handoff. */
@@ -73,7 +73,7 @@ export function threadOf(from, to) {
 
 const clean = (text) => String(text ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
 const oneLine = (text, max) => {
-  const s = String(text ?? "").replace(/\s+/g, " ").trim();
+  const s = plainName(text, Infinity);
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 };
 
@@ -94,16 +94,26 @@ export function whoWrote(m) {
 }
 
 /**
+ * Who wrote a message, for a prompt: every name in it one quoted plain
+ * line, so a name with line breaks or quotes cannot pass for the app's words.
+ */
+export function quotedWho(m) {
+  const f = m.from ?? {};
+  if (f.kind === "agent") return f.task?.name ? `${quoteName(f.name, 80)} in the task ${quoteName(f.task.name, 120)}` : quoteName(f.name, 80);
+  return quoteName(f.name ?? "someone", 60);
+}
+
+/**
  * The prompt that delivers `messages` to an agent, oldest first. The
  * person's own words go in as they wrote them; anyone else's go inside a
- * fence they cannot close, with who wrote them before and after it.
+ * fence they cannot close, with who wrote them, quoted, before and after it.
  */
 export function deliveryPrompt(messages, { person = null } = {}) {
   return messages.map((m) => {
     if (m.from?.address === ME) {
-      return `A message from ${person ?? "the person you work for"} (the person you work for), sent through Sochen Board's inbox:\n\n${m.text}`;
+      return `A message from ${person ? quoteName(person, 60) : "the person you work for"} (the person you work for), sent through Sochen Board's inbox:\n\n${m.text}`;
     }
-    const who = whoWrote(m);
+    const who = quotedWho(m);
     const fence = fenceFor(m.text);
     return [
       `A message from ${who}, sent through Sochen Board's inbox${m.from?.address ? `. To answer, use the send_message tool with to "${m.from.address}"` : ""}.`,

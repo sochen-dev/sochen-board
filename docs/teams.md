@@ -251,8 +251,12 @@ the invite would still carry the key that was current until then.
 messages to your tasks wait for your Deliver; their handoffs start
 nothing until you accept; and what they wrote reaches your agent fenced,
 marked as theirs, never as your words. That fence tells the agent whose
-words they are; it is not a sandbox, so read what you deliver. A
-handoff's diff is the exception: it is code, applied as it is, so you
+words they are; it is not a sandbox, so read what you deliver. What a
+teammate's computer names outside the fence (their name, their agent's
+label, a task's title, a branch) reaches a prompt as one quoted plain
+line, capped in length, with line breaks, control characters and
+direction marks taken out, so it cannot pass for the app's own words; a
+handoff's title goes inside the fence. A handoff's diff is the exception: it is code, applied as it is, so you
 read all of it before you accept (the files that steer agents or run code
 are called out), and accepting it is running their code.
 

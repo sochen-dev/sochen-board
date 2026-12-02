@@ -50,7 +50,7 @@ test("a message sent mid-turn waits, and is the next prompt once the turn ends",
   assert.equal(s.builder.cells.length, 1, "nothing was sent mid-turn");
   await until("the message to be delivered", () => inbox.get(m.id).state === "delivered");
   assert.equal(s.builder.cells.length, 2);
-  assert.match(s.builder.cells[1].prompt, /^A message from Riya \(the person you work for\)[\s\S]*Also add a test\.$/);
+  assert.match(s.builder.cells[1].prompt, /^A message from "Riya" \(the person you work for\)[\s\S]*Also add a test\.$/);
   await until("the second turn to end", () => s.status === "done");
 });
 

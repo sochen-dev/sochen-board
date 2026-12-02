@@ -31,6 +31,7 @@
  * messages are handed to inbox.mjs, which holds them for the person.
  */
 import { EventEmitter } from "node:events";
+import { plainName } from "@sochen/integrations/message.mjs";
 import { cleanHandoff } from "./handoff.mjs";
 import { cleanShared, fitTasks } from "./team-share.mjs";
 import { RelayError, plainHttp, relayClient, relayUrl } from "./team-client.mjs";
@@ -59,7 +60,8 @@ const text = (v, max) => {
   const s = typeof v === "string" ? v : "";
   return s.length > max ? `${s.slice(0, max)}\n… (cut at ${max} characters)` : s;
 };
-const short = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+// A name, title or label from another computer: one plain line, no breaks or control characters.
+const short = (v, max) => (typeof v === "string" ? plainName(v, max) : "");
 
 export class Team extends EventEmitter {
   /**

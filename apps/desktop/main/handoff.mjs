@@ -15,7 +15,7 @@
  * words are fenced as theirs. The person sees and may edit that prompt
  * before it goes, and it is sent as theirs.
  */
-import { fenceUntrusted } from "@sochen/integrations/message.mjs";
+import { fenceUntrusted, plainName, quoteName } from "@sochen/integrations/message.mjs";
 
 /** The most a sealed handoff may be, in bytes: the relay takes 300 KiB per message. */
 export const HANDOFF_LIMIT = 290 * 1024;
@@ -30,7 +30,7 @@ const text = (v, max) => {
   const s = typeof v === "string" ? v.replace(/\r\n?/g, "\n").trim() : "";
   return s.length > max ? `${s.slice(0, max)}\n… (cut at ${max} characters)` : s;
 };
-const oneLine = (v, max) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+const oneLine = (v, max) => plainName(v, max);
 
 /** What a handoff's summary says by default: the plan and the agent's last reply. */
 export function defaultSummary(s) {
@@ -201,11 +201,12 @@ export function cleanHandoff(body) {
 
 /**
  * The first prompt of the task a handoff starts. Everything the sender
- * wrote (summary, note, first prompt) is inside one fence, with who wrote
- * it before and after; the person accepting sees it and may change it.
+ * wrote (title, summary, note, first prompt) is inside one fence, with who
+ * wrote it before and after; their name, outside it, is one quoted line.
+ * The person accepting sees it and may change it.
  */
 export function handoffPrompt(r, { applied = Boolean(r.patch) } = {}) {
-  const peer = r.peerName ?? "A teammate";
+  const peer = r.peerName ? `${quoteName(r.peerName, 60)}, a teammate,` : "A teammate";
   const base = r.repo?.base ? r.repo.base.slice(0, 12) : null;
   const where = applied && base
     ? `Their changes so far are already in this folder, uncommitted, on top of commit ${base}: \`git diff\` shows them.`
@@ -213,14 +214,15 @@ export function handoffPrompt(r, { applied = Boolean(r.patch) } = {}) {
       ? `This folder is at commit ${base}, where they started.`
       : null;
   const theirs = [
+    `Title: ${plainName(r.title, 120) || "A task"}`,
     r.summary ? `Summary:\n${r.summary}` : null,
     r.note ? `Their note:\n${r.note}` : null,
     r.prompt ? `The task's first prompt:\n${r.prompt}` : null,
   ].filter(Boolean).join("\n\n");
   return [
-    `${peer}, a teammate, handed this task off to you: "${r.title}".`,
+    `${peer} handed this task off to you. Its title and everything they wrote are in the fenced block below.`,
     where,
-    theirs ? fenceUntrusted(`${peer} (a teammate)`, theirs) : null,
+    fenceUntrusted(r.peerName ? `${quoteName(r.peerName, 60)} (a teammate)` : "a teammate", theirs),
     "Carry on with the task from where they left it: look at the work so far first, and run the tests.",
   ].filter(Boolean).join("\n\n");
 }

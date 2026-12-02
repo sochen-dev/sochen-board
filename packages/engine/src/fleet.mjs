@@ -1121,10 +1121,22 @@ export class Fleet extends EventEmitter {
     }
     s.handoffKey = handoff;
     s.queue.push(...queue.map((q) => String(q).trim()).filter(Boolean));
-    s.on("change", () => this.emit("change", s));
+    // The task's inbox token goes once: when its agent exits or fails, when the
+    // driver lets go of the tools, or when the task closes, whichever comes first.
+    let revoked = !inbox;
+    s.revokeInbox = () => {
+      if (revoked) return;
+      revoked = true;
+      opts.mcp?.close?.(id);
+    };
+    s.on("change", () => {
+      // An agent that is gone has no use for its token; a task that lingers on the board must not keep it.
+      if (s.status === "exited" || s.status === "error") s.revokeInbox();
+      this.emit("change", s);
+    });
     s.on("event", (event) => {
       // A driver that let go of the inbox tools: its token goes now, not when the task closes.
-      if (event.type === "inbox-off") opts.mcp?.close?.(id);
+      if (event.type === "inbox-off") s.revokeInbox();
       this.emit("event", { ...event, id, name: s.name, agent: s.label });
     });
     this.sessions.set(id, s);
@@ -1173,7 +1185,7 @@ export class Fleet extends EventEmitter {
     const s = this.sessions.get(id);
     if (!s) return false;
     s.close();
-    this.defaults.mcp?.close?.(id);
+    s.revokeInbox?.();
     this.releaseContext(s);
     this.portBlocks.release(s.ports);
     this.sessions.delete(id);

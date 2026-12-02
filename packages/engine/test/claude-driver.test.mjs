@@ -219,6 +219,21 @@ test("a task gets the inbox as an HTTP MCP server with its own token; its tools 
   assert.deepEqual(opened, [snap.id]);
 });
 
+test("a task's inbox token is revoked when its agent exits, not only when the task is closed; once", async () => {
+  const closed = [];
+  const mcp = { open: (id) => ({ url: "http://127.0.0.1:9/mcp", token: `token-for-${id}` }), close: (id) => closed.push(id) };
+  const fleet = new Fleet({ record: false, defaults: { mcp } });
+  fleets.push(fleet);
+  const s = fleet.get(fleet.launch({ agent: "claude", cwd: process.cwd(), name: "short-lived", verify: false, by: "person" }).id);
+  await until(() => s.status === "idle");
+  s.prompt("crash-now");
+  await until(() => s.status === "error" || s.status === "exited");
+  assert.deepEqual(closed, [s.id], "gone with the agent, while the task is still on the board");
+  assert.ok(fleet.get(s.id));
+  fleet.close(s.id);
+  assert.deepEqual(closed, [s.id], "not twice");
+});
+
 test("Claude Code's to-do list is the turn's plan", () => {
   const b = new ClaudeStreamBuilder();
   b.feed("c2a", { type: "user", message: { content: [{ type: "text", text: "fix it" }] } });

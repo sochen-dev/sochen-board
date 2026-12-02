@@ -14,6 +14,7 @@
  *   "flags"        the reply is the arguments it was started with
  *   "write:<file>" it writes <file> in its folder, as a Write tool call
  *   "reply:"       the reply is "Done: <the prompt>", to tell turns apart
+ *   "crash-now"    the process exits with code 3 mid-turn
  *
  * And for an interrupt, by the stopped turn's prompt (as Claude Code 2.1
  * does unless it says otherwise: `cancel_queued` cancels the messages not
@@ -72,6 +73,7 @@ async function turn(first) {
   echo(first);
   const text = textOf(first);
   current = text;
+  if (text.includes("crash-now")) process.exit(3);
   const heard = [];
   // "late": messages written during this turn arrive too late for it.
   const take = () => (text.includes("late") ? [] : takeInbox());

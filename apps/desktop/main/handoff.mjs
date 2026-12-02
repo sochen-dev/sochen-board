@@ -228,6 +228,22 @@ export function handoffPrompt(r, { applied = Boolean(r.patch) } = {}) {
 }
 
 /**
+ * Run `fn` for `key` only when no run for it is under way: accepting a
+ * handoff awaits git and a worktree before its state moves on, so a second
+ * accept of the same one in that time (a double click, two windows) is
+ * refused instead of starting a second task. `running` is the caller's Set.
+ */
+export async function exclusive(running, key, fn) {
+  if (running.has(key)) throw new Error("that handoff is already being accepted");
+  running.add(key);
+  try {
+    return await fn();
+  } finally {
+    running.delete(key);
+  }
+}
+
+/**
  * The person's repos for a handoff, the likely clone first: the one whose
  * tag (from its origin remote) matches, else one with the same folder
  * name. `tagOf(path)` resolves to the repo's tag. The person picks; this

@@ -48,7 +48,7 @@ import { describeAgents, permissionsFor } from "./agents-info.mjs";
 import { agentEntry } from "@sochen/engine/agents/registry.mjs";
 import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
-import { buildHandoff, defaultSummary, handoffPrompt, patchStats, repoChoices, sealedSize, steeringFiles, steeringWarning, HANDOFF_LIMIT } from "./handoff.mjs";
+import { buildHandoff, defaultSummary, exclusive, handoffPrompt, patchStats, repoChoices, sealedSize, steeringFiles, steeringWarning, HANDOFF_LIMIT } from "./handoff.mjs";
 import { Inbox, fleetTasks, whoWrote } from "./inbox.mjs";
 import { startInboxMcp } from "./inbox-mcp.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
@@ -436,9 +436,16 @@ async function handoffDetails(id) {
  * Accept a handoff: a new task in the person's chosen clone, in its own
  * worktree at the sender's base commit, with their diff applied, started
  * by the person with the first prompt they saw. A missing base commit is
- * fetched from origin only when the person asks (`fetch`).
+ * fetched from origin only when the person asks (`fetch`). One accept at
+ * a time per handoff: a second while the first is under way is refused.
  */
-async function acceptHandoff(id, { repo, agent, prompt, permission = null, fetch = false } = {}) {
+const accepting = new Set(); // handoffs being accepted now
+
+function acceptHandoff(id, input = {}) {
+  return exclusive(accepting, String(id), () => startHandoff(id, input));
+}
+
+async function startHandoff(id, { repo, agent, prompt, permission = null, fetch = false } = {}) {
   const r = team?.request(String(id));
   if (!r || r.kind !== "handoff" || r.direction !== "in" || r.state !== "waiting") throw new Error("that handoff is gone");
   if (!repo || !settings.get().repos.some((x) => x.path === repo)) throw new Error("pick one of your repos");

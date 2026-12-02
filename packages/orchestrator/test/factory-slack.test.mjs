@@ -95,6 +95,7 @@ class FakeSlack {
   constructor() {
     this.messages = []; // { ts, text } already filtered to work, as the connector returns them
     this.lists = [];
+    this.gets = [];
     this.replies = [];
     this.canPost = true;
   }
@@ -111,9 +112,14 @@ class FakeSlack {
     return Object.assign(out, { readTo: this.messages.reduce((a, m) => laterTs(a, m.ts), null) });
   }
 
-  async get(service, ref) {
+  async get(service, ref, opts = {}) {
+    this.gets.push({ service, ref, opts });
     const ts = ref.split("/")[1];
     const m = this.messages.find((x) => x.ts === ts);
+    // As the connector does: an author not on the list as it is now is refused.
+    if (Array.isArray(opts.from) && !opts.from.includes(m.user ?? "U01AAAA")) {
+      throw Object.assign(new Error(`slack: ${m.user} is not among the people this factory takes work from now`), { code: "not_allowed" });
+    }
     return { prompt: `Reference: ${ref}\nPosted by Slack user U01AAAA\n\n${m.text}`, source: { service, ref, url: `https://example.invalid/archives/C0123456789/p${ts.replace(".", "")}`, title: m.text } };
   }
 
@@ -172,6 +178,19 @@ test("each Slack message is claimed once by its ts, and the channel is read on f
   assert.equal(ctx.slack.lists.at(-1).params.since, `${Number(second.split(".")[0]) - 60}.000300`);
   assert.equal(again.store.sql("SELECT count(*) AS n FROM factory_items").get().n, 2);
   assert.equal(again.store.sql("SELECT count(*) AS n FROM runs").get().n, 2);
+});
+
+test("before work starts, the message's author is checked against the factory's list as it is now; one not on it is skipped", async () => {
+  const ctx = await line();
+  // Claimed while its author was on the list; the list has changed since.
+  const ts = tsAt(ctx, 5);
+  ctx.slack.messages.push({ ts, text: "deploy it", user: "U09GONE" });
+  await ctx.f.pass();
+  assert.deepEqual(ctx.slack.gets[0].opts, { from: ["U01AAAA"] });
+  const [item] = items(ctx.store);
+  assert.equal(item.status, "skipped");
+  assert.match(item.reason, /U09GONE is not among the people this factory takes work from now/);
+  assert.equal(ctx.store.sql("SELECT count(*) AS n FROM runs").get().n, 0, "nothing ran");
 });
 
 test("a Slack message reaches the run fenced as a report, with its author and link", async () => {

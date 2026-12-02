@@ -227,8 +227,8 @@ export function createIntegrations({ secrets, getConfig, setConfig, store, log =
       return {
         connected: (svc) => Boolean(CONNECTORS[svc]) && secrets.has(svc),
         list: async (svc, params = {}) => issues(svc).list({ ...params, limit: 50 }),
-        async get(svc, ref) {
-          const item = await issues(svc).get(ref);
+        async get(svc, ref, opts = {}) {
+          const item = await issues(svc).get(ref, opts);
           return { prompt: promptFor(item), source: { service: svc, ref: item.ref, url: item.url, title: item.title } };
         },
         /**

@@ -172,8 +172,11 @@ export const slack = {
         params: ["channel", "keyword", "from"],
         /**
          * New messages since `since` (a Slack ts) that are work: from
-         * someone on `from`, starting with `keyword`. The array's `readTo`
-         * is the newest message read, work or not, to read on from.
+         * someone on `from`, starting with `keyword`, the oldest `limit`
+         * of them. The array's `readTo` is how far to read on from: the
+         * newest message read, work or not; or, when more than `limit`
+         * were work, the last one returned, so the next read starts after
+         * it and nothing past the first `limit` is skipped.
          */
         async list({ channel: name, keyword = "sochen:", from = [], since = null, limit = 50 } = {}) {
           const allowed = (Array.isArray(from) ? from : [from]).map((u) => String(u).trim()).filter(Boolean);
@@ -197,14 +200,27 @@ export const slack = {
           }
           // Oldest first, the order they were posted in.
           out.reverse();
-          return Object.assign(out.slice(0, limit), { readTo });
+          const taken = out.slice(0, Math.max(1, limit));
+          if (out.length > taken.length) readTo = taken.at(-1).ts;
+          return Object.assign(taken, { readTo });
         },
-        /** One message in full, with its author and link, for the agent's prompt. */
-        async get(ref) {
+        /**
+         * One message in full, with its author and link, for the agent's
+         * prompt. With `from` (the factory's list as it is now), its author
+         * is checked again before the work starts: someone taken off the
+         * list after the message was claimed no longer gets it run.
+         */
+        async get(ref, { from = null } = {}) {
           const { channel: id, ts } = parseRef(ref);
           const data = await read("conversations.history", { channel: id, latest: ts, oldest: ts, inclusive: true, limit: 1 });
           const m = (data.messages ?? []).find((x) => x?.ts === ts);
           if (!m) throw new IntegrationError(`slack: message ${ts} is no longer in the channel`, { service: "slack", code: "message_not_found" });
+          if (Array.isArray(from)) {
+            const allowed = from.map((u) => String(u).trim()).filter(Boolean);
+            if (!m.user || !allowed.includes(m.user) || m.subtype || m.bot_id) {
+              throw new IntegrationError(`slack: ${m.user ?? "its author"} is not among the people this factory takes work from now`, { service: "slack", code: "not_allowed", permanent: true });
+            }
+          }
           let url = null;
           try {
             url = (await read("chat.getPermalink", { channel: id, message_ts: ts })).permalink ?? null;

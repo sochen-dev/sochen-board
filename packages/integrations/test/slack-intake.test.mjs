@@ -110,6 +110,41 @@ test("list: a rate limit is waited out, as Slack's Retry-After says; a missing s
   assert.ok(!err.message.includes(TOKEN));
 });
 
+test("list: more work than `limit` is read on from the last one returned, so none is skipped", async () => {
+  // 120 messages that are all work, newest first, as Slack returns them.
+  const many = Array.from({ length: 120 }, (_, i) => ({ type: "message", user: "U01AAAA", text: `sochen: job ${119 - i}`, ts: `${1700001000 + 119 - i}.000100` }));
+  const s = await serve([
+    {
+      method: "GET",
+      path: "/api/conversations.history",
+      reply: (req) => ({ json: { ok: true, messages: many.filter((m) => !req.query.oldest || laterTs(m.ts, req.query.oldest) === m.ts && m.ts !== req.query.oldest), has_more: false } }),
+    },
+  ]);
+  const source = bot(s).sources.messages;
+  const seen = [];
+  let since = "1700000000.000000";
+  for (let read = 0; read < 4; read++) {
+    const found = await source.list({ channel: "C0123456789", from: ["U01AAAA"], since, limit: 50 });
+    seen.push(...found.map((i) => i.title));
+    since = found.readTo ?? since;
+    if (!found.length) break;
+  }
+  assert.deepEqual(seen, Array.from({ length: 120 }, (_, i) => `job ${i}`), "every one, oldest first, once");
+});
+
+test("get: with the factory's list, an author no longer on it is refused before the work starts", async () => {
+  const s = await serve([
+    { method: "GET", path: "/api/conversations.history", reply: (req) => ({ json: { ok: true, messages: CHANNEL.filter((m) => m.ts === req.query.latest) } }) },
+    { method: "GET", path: "/api/chat.getPermalink", reply: () => ({ json: { ok: true, permalink: null } }) },
+  ]);
+  const source = bot(s).sources.messages;
+  const ok = await source.get("C0123456789/1700000100.000200", { from: ["U02BBBB"] });
+  assert.equal(ok.author, "U02BBBB");
+  const err = await source.get("C0123456789/1700000100.000200", { from: ["U01AAAA"] }).catch((e) => e);
+  assert.equal(err.code, "not_allowed");
+  assert.match(err.message, /U02BBBB is not among the people this factory takes work from now/);
+});
+
 test("get: one message with its author and link, which becomes a prompt fenced as a report", async () => {
   const s = await serve([
     { method: "GET", path: "/api/conversations.history", reply: (req) => ({ json: { ok: true, messages: CHANNEL.filter((m) => m.ts === req.query.latest) } }) },

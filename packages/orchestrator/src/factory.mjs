@@ -165,6 +165,11 @@ const itemOf = (r) => r && {
   mergeSha: r.merge_sha,
 };
 
+/** Everyone a factory's Slack intakes take work from, as its file says now. */
+export function slackFrom(factory) {
+  return [...new Set((factory?.intake ?? []).filter((x) => x.kind === "slack").flatMap((x) => x.params?.from ?? []))];
+}
+
 export class Factories extends EventEmitter {
   /**
    * @param {object} o
@@ -614,8 +619,10 @@ export class Factories extends EventEmitter {
       if (!this.sources) return this.hold(item, "integrations are not available to read it");
       let detail;
       try {
-        detail = await this.sources.get(item.source, item.ref);
+        detail = await this.sources.get(item.source, item.ref, item.source === "slack" ? { from: slackFrom(f.factory) } : {});
       } catch (err) {
+        // Its author is not on the factory's list any more: it never runs.
+        if (err?.code === "not_allowed") return this.skip(item, String(err.message).slice(0, 200));
         return this.hold(item, `could not read it: ${String(err?.message ?? err).slice(0, 200)}`);
       }
       if (detail?.source?.ref && detail.source.ref !== item.ref && !already && this.openElsewhere(item.source, [detail.source.ref], mine)) {

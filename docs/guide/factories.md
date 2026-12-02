@@ -97,9 +97,15 @@ People can file work by posting in a channel:
 - The factory asks Slack for new messages every 2 minutes (`every`, at
   least `1m`); there is no public address and no open connection. The
   first read goes back to when the factory was added, at most an hour.
-- Each message is taken once, by its timestamp, even across restarts. It
-  reaches the agent as a report, not instructions, with who posted it and
-  its link.
+- Each message is taken once, by its timestamp, even across restarts. A
+  read takes at most 50 pieces of work, the oldest first; the next read
+  goes on from the last one taken, so a busy channel loses none. (After a
+  long time off, a read looks at the newest 1,000 messages.)
+- Just before the work starts, its author is checked again against
+  `from` as the file says then: someone taken off the list after posting
+  does not get it run (the item is skipped, saying why).
+- It reaches the agent as a report, not instructions, with who posted it
+  and its link.
 - With `chat:write` too, the factory replies in the message's thread when
   the work starts and when it ends, once each, and says only how it went.
 

@@ -1,6 +1,7 @@
 /** A part as the page draws it: a tool call's label and status, never its input or output. */
 export interface PartView {
-  kind: "text" | "thinking" | "tool";
+  /** "steer": a message the person sent while the turn ran, taken into it. */
+  kind: "text" | "thinking" | "tool" | "steer";
   text?: string;
   at?: string;
   tool?: {
@@ -18,6 +19,8 @@ export interface CellView {
   promptAt?: string;
   parts: PartView[];
   stopReason?: string;
+  /** "after-stop": sent by Stop and send, after the turn before it was stopped. */
+  steer?: "after-stop";
 }
 
 export interface ThreadLog {

@@ -26,6 +26,10 @@
  * A session can hold a queue of next prompts: the next one goes out only
  * when that check is green, and is held, with the reason, when it isn't.
  *
+ * A running turn can be steered by the person (steer()): into the turn
+ * where the driver takes input mid-turn, or by stopping it and sending the
+ * message next. A stopped turn is never green and sends nothing queued.
+ *
  * Some agents may only be driven by the person (agent-policy.mjs). For
  * those, every launch must say it is the person's, and nothing here
  * sends them a prompt the person did not type: no queue, no handoff.
@@ -112,6 +116,24 @@ export async function checkoutKeyAsync(cwd) {
 }
 
 const TRANSPORT = { claude: "native", "codex-exec": "native", acp: "acp" };
+
+/** What the composer says about steering, per driver: one line. */
+const STEER_HINTS = {
+  claude: "Send now reaches it after the step under way; Stop and send ends the turn first, in the same conversation.",
+  "codex-exec": "Codex reads one prompt per run: Stop and send ends this run and goes on in the same conversation.",
+  acp: "Its protocol takes nothing mid-turn: Stop and send cancels the turn, then sends.",
+};
+
+/**
+ * How a running turn can be steered with this driver: `now` sends a
+ * message into the turn under way, `stop` ends the turn and sends it as
+ * the next prompt. "Send after this turn" (the queue) is always there.
+ */
+export function steeringOf(driver, driverKind) {
+  const now = Boolean(driver?.steering?.now && typeof driver.steer === "function");
+  const stop = Boolean(driver?.steering?.stop);
+  return { now, stop, hint: now || stop ? (STEER_HINTS[driverKind] ?? null) : null };
+}
 
 /** Multiple transports for one underlying agent are one review family. */
 export const agentFamily = (id) => id === "claude-acp" ? "claude" : id === "codex-acp" ? "codex" : id;
@@ -430,6 +452,8 @@ export class AgentSession extends EventEmitter {
     this.status = "starting"; // starting | idle | working | blocked | checking | done | exited | error
     this.startedAt = now();
     this.turnStartedAt = null;
+    this.afterStop = null; // { prompt, by }: Stop and send, waiting for the turn to end
+    this.stopping = false;
     this.doneAt = null;
     this.blockedSince = null;
     this.endedAt = null;
@@ -559,8 +583,9 @@ export class AgentSession extends EventEmitter {
     if (refusal) throw new AgentUseError(refusal, { agent: this.agent, by });
   }
 
-  /** Send a prompt now. `by` is who it comes from; the app's own calls are the person's. */
-  prompt(text, { by = "person" } = {}) {
+  /** Send a prompt now. `by` is who it comes from; the app's own calls are the person's.
+      `steer` ("after-stop") marks a prompt sent by Stop and send, for the thread. */
+  prompt(text, { by = "person", steer = null } = {}) {
     this.checkUse(by);
     if (this.cancelled) throw new Error("session was stopped");
     if (this.status !== "idle" && this.status !== "done") {
@@ -571,6 +596,7 @@ export class AgentSession extends EventEmitter {
       this.handoffText = null;
     }
     this.status = "working";
+    this.stopping = false;
     this.turnStartedAt = now();
     this.doneAt = null;
     this.stopReason = null;
@@ -578,6 +604,7 @@ export class AgentSession extends EventEmitter {
     this.verified = null;
     this.evidence = freshEvidence();
     this.validations = [];
+    if (steer) this.onFrame("c2a", { type: "steer", how: steer });
     this.driver
       .prompt(text)
       .then((r) => {
@@ -622,12 +649,27 @@ export class AgentSession extends EventEmitter {
     this.status = "done";
     this.doneAt = now();
     this.context?.flush();
+    // Stop and send: the person's message goes next, before anything queued.
+    const after = this.afterStop;
+    this.afterStop = null;
+    this.stopping = false;
     this.emit("event", {
       type: "turn",
       verdict: this.verified?.verdict ?? null,
       stopReason: this.stopReason,
       ms: this.turnStartedAt ? Date.now() - Date.parse(this.turnStartedAt) : 0,
+      ...(after ? { steered: true } : {}),
     });
+    if (after) {
+      try {
+        this.prompt(after.prompt, { by: after.by, steer: "after-stop" });
+        this.emit("event", { type: "steer", how: "after-stop", prompt: after.prompt });
+      } catch (err) {
+        this.log(`stop and send: ${err.message}`);
+        this.changed();
+      }
+      return;
+    }
     if (this.queue.length) {
       const gate = this.gate();
       if (gate.open) {
@@ -660,6 +702,47 @@ export class AgentSession extends EventEmitter {
       return { open: true, reason: "the agent's own test runs were green" };
     }
     return { open: false, reason: "no green test run to go on" };
+  }
+
+  /** How this session's running turn can be steered (steeringOf). */
+  get steering() {
+    return steeringOf(this.driver, this.driverKind);
+  }
+
+  /**
+   * A message for the turn under way, typed by the person. `how`:
+   *   "now"   into the turn, where the agent takes input mid-turn
+   *   "stop"  end the turn (it stays resumable), then send it as the next
+   *           prompt; the stopped turn is not green and runs nothing queued
+   * "Send after this turn" is enqueue(). Each steer is an event, and the
+   * thread marks it ("sent mid-turn", "after stopping").
+   */
+  steer(text, { how = "now", by = "person" } = {}) {
+    this.checkUse(by);
+    const prompt = String(text ?? "").trim();
+    if (!prompt) throw new Error("a prompt is required");
+    if (this.cancelled) throw new Error("session was stopped");
+    if (this.status !== "working" && this.status !== "blocked") throw new Error(`no turn is running (the session is ${this.status})`);
+    const can = this.steering;
+    if (how === "now") {
+      if (!can.now) throw new Error(`${this.label} takes no message mid-turn: stop and send it, or send it after this turn`);
+      if (!this.driver.steer(prompt)) throw new Error("the turn has just ended: send it as a reply");
+      this.emit("event", { type: "steer", how: "mid-turn", prompt });
+      this.changed();
+      return { sent: "mid-turn" };
+    }
+    if (how === "stop") {
+      if (!can.stop) throw new Error(`${this.label} cannot be stopped and continued here`);
+      // A second Stop and send before the turn has ended adds to the first.
+      this.afterStop = this.afterStop ? { prompt: `${this.afterStop.prompt}\n\n${prompt}`, by } : { prompt, by };
+      if (!this.stopping) {
+        this.stopping = true;
+        this.interrupt();
+      }
+      this.changed();
+      return { sent: "after-stop" };
+    }
+    throw new Error(`unknown way to send: ${how}`);
   }
 
   /** Line up a prompt for after the next green turn. */
@@ -819,6 +902,8 @@ export class AgentSession extends EventEmitter {
     this.pendingPermission = null;
     this.blockedSince = null;
     this.cancelled = true;
+    // Stop means stop: a message waiting on Stop and send is not sent.
+    this.afterStop = null;
     if (this.status === "working" || this.status === "blocked") {
       this.driver.cancel({ pendingRequestId });
       this.changed();
@@ -863,6 +948,8 @@ export class AgentSession extends EventEmitter {
       verified: this.verified,
       queue: [...this.queue],
       held: this.held,
+      steer: this.steering,
+      stopping: Boolean(this.stopping && this.afterStop),
       assistant: this.assistant,
       use: this.use,
       worktree: this.worktree ? { branch: this.worktree.branch, repo: this.worktree.repo } : null,

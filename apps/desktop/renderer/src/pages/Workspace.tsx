@@ -119,7 +119,17 @@ const partLines = (p: PartView) => {
   return n;
 };
 
-type Block = { kind: "text"; parts: PartView[]; lines: number } | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] };
+type Block = { kind: "text"; parts: PartView[]; lines: number } | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] } | { kind: "steer"; text: string; at?: string };
+
+/** A message the person sent while the turn ran: it went into the turn, so it shows where the agent took it. */
+function SteerBlock({ text, at }: { text: string; at?: string }) {
+  return (
+    <div className="steer">
+      <div className="bubble">{text}</div>
+      <span className="hint steer-mark">You · sent mid-turn{at ? ` · ${clock(at)}` : ""}</span>
+    </div>
+  );
+}
 
 const sameItems = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -154,9 +164,9 @@ const ToolsBlock = memo(
 
 const GROUP = 20; // blocks per group
 const sameBlock = (a: Block, b: Block) =>
-  a.kind === "text" && b.kind === "text" ? sameItems(a.parts, b.parts) : a.kind === "tools" && b.kind === "tools" ? sameItems(a.tools, b.tools) : false;
+  a.kind === "text" && b.kind === "text" ? sameItems(a.parts, b.parts) : a.kind === "tools" && b.kind === "tools" ? sameItems(a.tools, b.tools) : a.kind === "steer" && b.kind === "steer" ? a.text === b.text : false;
 /** A block's height in px, near enough, before it is first drawn: 21 px a line (a reply shows at most 600), 34 px a tools line. */
-const blockGuess = (b: Block) => (b.kind === "text" ? Math.min(b.lines, FIRST_CHUNKS * CHUNK_LINES) * 21 : 34);
+const blockGuess = (b: Block) => (b.kind === "text" ? Math.min(b.lines, FIRST_CHUNKS * CHUNK_LINES) * 21 : b.kind === "steer" ? 64 : 34);
 
 /**
  * Up to GROUP blocks of a turn, keyed by their place in the turn. A group off
@@ -171,7 +181,7 @@ const BlockGroup = memo(
     const guess = blocks.reduce((h, b) => h + blockGuess(b), 0) + (blocks.length - 1) * 12;
     return (
       <div className="block-group" style={{ containIntrinsicSize: `auto ${guess}px` }}>
-        {blocks.map((b, k) => (b.kind === "text" ? <TextBlock key={from + k} parts={b.parts} /> : <ToolsBlock key={from + k} tools={b.tools} />))}
+        {blocks.map((b, k) => (b.kind === "text" ? <TextBlock key={from + k} parts={b.parts} /> : b.kind === "steer" ? <SteerBlock key={from + k} text={b.text} at={b.at} /> : <ToolsBlock key={from + k} tools={b.tools} />))}
       </div>
     );
   },
@@ -185,7 +195,9 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
     // The to-do list is shown as the plan, not as a tool call.
     if (part.kind === "tool" && part.tool?.name === "TodoWrite") continue;
     const prev = blocks.at(-1);
-    if (part.kind === "tool" && part.tool) {
+    if (part.kind === "steer") {
+      blocks.push({ kind: "steer", text: part.text ?? "", at: part.at });
+    } else if (part.kind === "tool" && part.tool) {
       if (prev?.kind === "tools") prev.tools.push(part.tool);
       else blocks.push({ kind: "tools", tools: [part.tool] });
     } else if (part.kind === "text" && part.text?.trim()) {
@@ -222,6 +234,7 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
   return (
     <div className="cell" ref={box} tabIndex={-1}>
       <div className="bubble">{cell.prompt}</div>
+      {cell.steer === "after-stop" && <span className="hint steer-mark">Sent after stopping the turn before</span>}
       <div className="agent-line">
         <AgentChip label={agent} />
         <span className="who">{agent}</span>
@@ -410,13 +423,26 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
   const done = plan?.filter((p) => p.status === "completed").length ?? 0;
   const agent = s?.agentLabel ?? "Agent";
   const working = s && ["working", "checking", "blocked", "starting"].includes(s.status);
-  const send = async () => {
-    if (!text.trim()) return;
-    const r = await run(api().prompt(id, text));
+  // Only a turn the agent is running can be steered; "checking" is Sochen Board's own test run.
+  const running = s && ["working", "blocked"].includes(s.status);
+  const steer = running ? s?.steer : undefined;
+  const sent = (r: unknown) => {
     if (!isError(r)) {
       setText("");
       save(id, { composer: null });
     }
+  };
+  const send = async () => {
+    if (!text.trim()) return;
+    sent(await run(api().prompt(id, text)));
+  };
+  const sendNow = async () => {
+    if (!text.trim() || !steer?.now) return;
+    sent(await run(api().steer(id, text, "now")));
+  };
+  const stopAndSend = async () => {
+    if (!text.trim() || !steer?.stop) return;
+    sent(await run(api().steer(id, text, "stop")));
   };
 
   return (
@@ -495,9 +521,17 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
                 save(id, { composer: e.target.value || null });
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                if (e.key !== "Enter") return;
+                // Ctrl Enter: as before. Alt Enter: send now. Ctrl Shift Enter: stop and send.
+                if ((e.ctrlKey || e.metaKey) && e.shiftKey && steer?.stop) {
+                  e.preventDefault();
+                  stopAndSend();
+                } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
                   e.preventDefault();
                   send();
+                } else if (e.altKey && !e.ctrlKey && !e.metaKey && steer?.now) {
+                  e.preventDefault();
+                  sendNow();
                 }
               }}
             />
@@ -506,8 +540,19 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
               <Chip>{s.agent === "codex" ? "edits in its sandbox" : s.permission === "edits" ? "edits in worktree" : s.permission === "read-only" ? "read-only" : "asks before edits"}</Chip>
               <span className="grow" />
               {working && <button type="button" className="btn" onClick={() => run(api().cancel(id))}><Stop /> Stop</button>}
-              <button type="submit" className="btn primary" disabled={!text.trim() || busy || !live} title="Ctrl Enter">Send</button>
+              {steer?.stop && (
+                <button type="button" className="btn" disabled={!text.trim() || busy || !live} title="Ctrl Shift Enter" onClick={stopAndSend}>
+                  Stop and send
+                </button>
+              )}
+              {steer?.now && (
+                <button type="button" className="btn" disabled={!text.trim() || busy || !live} title="Alt Enter" onClick={sendNow}>
+                  Send now
+                </button>
+              )}
+              <button type="submit" className="btn primary" disabled={!text.trim() || busy || !live} title="Ctrl Enter">{working ? "Send after this turn" : "Send"}</button>
             </div>
+            {s.stopping ? <span className="hint" role="status">Stopping the turn; your message goes next.</span> : steer?.hint ? <span className="hint">{steer.hint}</span> : null}
             {s.agent === "codex" && <span className="hint">Codex runs in its sandbox and can't ask mid-run; Sochen Board checks the tests after each turn.</span>}
             {error && <span className="error">{error}</span>}
           </form>

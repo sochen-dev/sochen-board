@@ -13,6 +13,10 @@
  * finished command arrives as an item with a real exit code, which is
  * what the evidence gate reads (see test-run.mjs).
  *
+ * Steering: a run reads its one prompt from stdin and nothing after it,
+ * so there is no message mid-turn. Stopping ends the run; the next
+ * prompt resumes the thread, as any later turn does.
+ *
  * `SOCHEN_CODEX="…"` overrides the binary; `model` overrides the one
  * in ~/.codex/config.toml, which may name a model the plan cannot use.
  */
@@ -50,8 +54,10 @@ export function createCodexExecDriver({ cwd, model = null, permission = "ask", r
   let child = null;
   let onExitOnce = null;
   let lastError = null;
+  let stopping = false; // the run in flight was stopped on purpose
   // A thread to resume: the first turn is then `codex exec resume <thread>`.
-  const driver = { kind: "codex-exec", sessionId: resume };
+  // No input mid-run; a stopped run's thread goes on with the next prompt.
+  const driver = { kind: "codex-exec", sessionId: resume, steering: { now: false, stop: true } };
 
   driver.start = async ({ onExit }) => {
     // No long-lived process to start: each prompt is its own run.
@@ -62,6 +68,7 @@ export function createCodexExecDriver({ cwd, model = null, permission = "ask", r
     new Promise((resolve, reject) => {
       const args = [...spec.args, ...codexTurnArgs({ threadId: driver.sessionId, cwd, model, permission })];
       lastError = null;
+      stopping = false;
       let buffered = "";
       let settled = false;
       const settle = (fn, value) => {
@@ -100,13 +107,19 @@ export function createCodexExecDriver({ cwd, model = null, permission = "ask", r
       child.on("error", (err) => settle(reject, err));
       child.on("exit", (code) => {
         child = null;
-        if (code === 0) settle(resolve, { stopReason: "end_turn" });
+        if (stopping) settle(resolve, { stopReason: "cancelled" });
+        else if (code === 0) settle(resolve, { stopReason: "end_turn" });
         else settle(resolve, { stopReason: "error", error: readableError(lastError) ?? `codex exited with ${code}` });
       });
     });
 
   driver.answerPermission = () => {}; // headless: nothing ever asks
-  driver.cancel = () => terminateProcessTree(child);
+  driver.cancel = () => {
+    if (!child) return;
+    stopping = true;
+    onFrame("c2a", { type: "stop" }); // for the thread: this run was stopped
+    terminateProcessTree(child);
+  };
   driver.close = () => {
     terminateProcessTree(child);
     onExitOnce?.(0);

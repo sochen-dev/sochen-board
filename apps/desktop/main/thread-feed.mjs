@@ -48,6 +48,7 @@ export function cellView(cell, cwd = null) {
     prompt: cell.prompt,
     ...(cell.promptAt ? { promptAt: cell.promptAt } : {}),
     ...(cell.stopReason ? { stopReason: cell.stopReason } : {}),
+    ...(cell.steer ? { steer: cell.steer } : {}),
     parts: cell.parts.map((p) => partView(p, cwd)),
   };
 }

@@ -317,6 +317,9 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .cell { display: flex; flex-direction: column; gap: 12px; flex: none; content-visibility: auto; contain-intrinsic-size: auto 240px; }
 .bubble { align-self: flex-end; max-width: 86%; padding: 10px 14px; border-radius: 10px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-line { display: flex; align-items: center; gap: 8px; }
+/* A message sent while the turn ran (Send now), and the mark on one sent by Stop and send. */
+.steer { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.steer-mark { align-self: flex-end; }
 .agent-line .who { font-weight: 600; }
 .reply { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 21px; }
 /* Up to 20 blocks of a turn: off screen, neither laid out nor painted. The size its blocks would take

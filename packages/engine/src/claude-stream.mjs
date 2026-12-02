@@ -15,6 +15,11 @@ import { doing, relativeIn, toolAction } from "./activity.mjs";
  *        {type:"assistant", message:{content:[text | thinking | tool_use]}}
  *        {type:"user", message:{content:[tool_result…]}}
  *        {type:"result", subtype, is_error, total_cost_usd, usage}
+ *   c2a  {type:"steer", how}  from the session, before a prompt it sent by
+ *        steering: "mid-turn" makes the next user message a part of the
+ *        turn under way; "after-stop" marks the turn it opens
+ *        {type:"control_request", request:{subtype:"interrupt"}}: the turn
+ *        ends as stopped ("cancelled"), not as an error
  */
 
 const textOf = (content) => {
@@ -74,7 +79,15 @@ export class ClaudeStreamBuilder {
   }
 
   openCell(prompt, at) {
-    this.current = { prompt, promptAt: at, parts: [], outputTokens: 0 };
+    // A steer marker (a "steer" frame from the session) says how this prompt was sent.
+    const steer = this.steer ?? null;
+    this.steer = null;
+    if (steer === "mid-turn" && this.current) {
+      // Taken into the turn under way: a part of it, not a turn of its own.
+      this.current.parts.push({ kind: "steer", text: prompt, at });
+      return this.current;
+    }
+    this.current = { prompt, promptAt: at, parts: [], outputTokens: 0, ...(steer ? { steer } : {}) };
     this.cells.push(this.current);
     return this.current;
   }
@@ -87,10 +100,20 @@ export class ClaudeStreamBuilder {
     if (!msg || typeof msg !== "object") return;
     this.entryCount++;
     if (dir === "c2a") {
+      if (msg.type === "steer") {
+        this.steer = msg.how ?? null;
+        return;
+      }
+      // The turn under way was interrupted: it ends as stopped, not as an error.
+      if (msg.type === "control_request" && msg.request?.subtype === "interrupt") {
+        if (this.current && !this.current.stopReason) this.interrupted = true;
+        return;
+      }
       if (msg.type === "user") {
         const text = textOf(msg.message?.content).trim();
+        const midTurn = this.steer === "mid-turn" && this.current;
         this.openCell(text || "(empty prompt)", at);
-        this.activity = { kind: "thinking", text: "starting the turn" };
+        if (!midTurn) this.activity = { kind: "thinking", text: "starting the turn" };
       }
       return;
     }
@@ -157,8 +180,12 @@ export class ClaudeStreamBuilder {
 
       case "result": {
         const cell = this.current;
+        const interrupted = this.interrupted;
+        this.interrupted = false;
         if (cell) {
-          cell.stopReason = msg.is_error
+          cell.stopReason = interrupted
+            ? "cancelled"
+            : msg.is_error
             ? "error"
             : msg.subtype === "success"
               ? "end_turn"

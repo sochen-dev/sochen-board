@@ -66,6 +66,9 @@ export class FleetRunner {
     });
     s.on("event", (event) => {
       if (stopping || event.type !== "turn") return;
+      // The person stopped the turn to send a message (Stop and send): the
+      // step goes on with their message, and that turn's end is reported.
+      if (event.steered) return;
       if (nudge !== null) {
         const text = nudge;
         nudge = null;

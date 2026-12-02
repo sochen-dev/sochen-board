@@ -165,7 +165,11 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
   let leaves = []; // when the session left its asking mode, for MODE_WINDOW
   let rpcId = 0;
   const pending = new Map();
-  const driver = { kind: "acp", sessionId: null };
+  // ACP has no message mid-turn (agentclientprotocol.com, "Prompt Turn",
+  // read 2 Dec 2026: the client's only mid-turn message is session/cancel,
+  // and the prompt then ends with stopReason "cancelled"). Stop and send is
+  // session/cancel, then session/prompt.
+  const driver = { kind: "acp", sessionId: null, steering: { now: false, stop: true } };
 
   const send = (msg) => {
     onFrame("c2a", msg);

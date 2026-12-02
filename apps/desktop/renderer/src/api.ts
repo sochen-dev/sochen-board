@@ -54,6 +54,10 @@ export interface Session {
   validations: { key: string; command: string; verdict: Verdict; reason: string }[];
   queue: string[];
   held: { reason: string } | null;
+  /** How a running turn can be steered: "now" into it, "stop" ends it and sends next; a one-line hint. */
+  steer?: { now: boolean; stop: boolean; hint: string | null };
+  /** Stop and send was pressed: the turn is ending, the message goes next. */
+  stopping?: boolean;
   assistant: boolean;
   /** "interactive": every prompt comes from you; nothing is queued or sent on its own. */
   use?: AgentUse;
@@ -621,7 +625,8 @@ export interface Timeline {
 }
 
 export interface ThreadPart {
-  kind: "text" | "thinking" | "tool";
+  /** "steer": a message the person sent while the turn ran, taken into it. */
+  kind: "text" | "thinking" | "tool" | "steer";
   text?: string;
   at?: string;
   tool?: {
@@ -638,7 +643,7 @@ export interface ThreadPart {
 }
 
 export interface Thread {
-  cells: { prompt: string; promptAt?: string; parts: ThreadPart[]; stopReason?: string }[];
+  cells: { prompt: string; promptAt?: string; parts: ThreadPart[]; stopReason?: string; steer?: "after-stop" }[];
   plan: PlanItem[] | null;
   model: string | null;
   total: number;
@@ -738,6 +743,8 @@ export interface Bridge {
   prompt(id: string, text: string): Result<{ sent?: boolean; queued?: boolean }>;
   comment(id: string, comment: { path: string; line: number | null; text: string; code?: string }): Result<{ sent?: boolean; queued?: boolean }>;
   enqueue(id: string, text: string): Result;
+  /** Into the running turn ("now"), or stop it and send next ("stop"). */
+  steer(id: string, text: string, how: "now" | "stop"): Result<{ sent: "mid-turn" | "after-stop" }>;
   dequeue(id: string, index: number): Result;
   editQueued(id: string, index: number, text: string): Result;
   moveQueued(id: string, from: number, to: number): Result;

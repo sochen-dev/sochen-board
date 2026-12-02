@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("sochen", {
   prompt: call("task:prompt"),
   comment: call("task:comment"),
   enqueue: call("task:enqueue"),
+  steer: call("task:steer"),
   dequeue: call("task:dequeue"),
   editQueued: call("task:editQueued"),
   moveQueued: call("task:moveQueued"),

@@ -53,7 +53,15 @@ export class TranscriptBuilder {
   }
 
   openCell(prompt, at) {
-    this.current = { prompt, promptAt: at, parts: [], outputTokens: 0 };
+    // A steer marker (a "steer" frame from the session) says how this prompt was sent.
+    const steer = this.steer ?? null;
+    this.steer = null;
+    if (steer === "mid-turn" && this.current) {
+      // Taken into the turn under way: a part of it, not a turn of its own.
+      this.current.parts.push({ kind: "steer", text: prompt, at });
+      return this.current;
+    }
+    this.current = { prompt, promptAt: at, parts: [], outputTokens: 0, ...(steer ? { steer } : {}) };
     this.cells.push(this.current);
     return this.current;
   }
@@ -71,6 +79,10 @@ export class TranscriptBuilder {
   }
 
   fromClient(msg, at) {
+    if (msg.type === "steer") {
+      this.steer = msg.how ?? null;
+      return;
+    }
     if (msg.method === "session/prompt") {
       const text = textOf(msg.params?.prompt).trim();
       const cell = this.openCell(text || "(empty prompt)", at);

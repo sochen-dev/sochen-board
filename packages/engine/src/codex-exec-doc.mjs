@@ -4,6 +4,8 @@ import { doing } from "./activity.mjs";
  * From `codex exec --json` events to a document.
  *
  *   c2a  {type:"prompt", text}                       (drivers/codex-exec.mjs)
+ *        {type:"stop"}  the run was stopped (its process ended)
+ *        {type:"steer", how}  how the next prompt was sent (fleet.mjs)
  *   a2c  {type:"thread.started", thread_id}
  *        {type:"turn.started"} / {type:"turn.completed", usage}
  *        {type:"turn.failed", error} / {type:"error", message}
@@ -28,7 +30,15 @@ export class CodexExecBuilder {
   }
 
   openCell(prompt, at) {
-    this.current = { prompt, promptAt: at, parts: [], outputTokens: 0 };
+    // A steer marker (a "steer" frame from the session) says how this prompt was sent.
+    const steer = this.steer ?? null;
+    this.steer = null;
+    if (steer === "mid-turn" && this.current) {
+      // Taken into the turn under way: a part of it, not a turn of its own.
+      this.current.parts.push({ kind: "steer", text: prompt, at });
+      return this.current;
+    }
+    this.current = { prompt, promptAt: at, parts: [], outputTokens: 0, ...(steer ? { steer } : {}) };
     this.cells.push(this.current);
     return this.current;
   }
@@ -52,6 +62,15 @@ export class CodexExecBuilder {
     this.entryCount++;
 
     if (dir === "c2a") {
+      if (msg.type === "steer") {
+        this.steer = msg.how ?? null;
+        return;
+      }
+      if (msg.type === "stop") {
+        if (this.current && !this.current.stopReason) this.current.stopReason = "cancelled";
+        this.activity = null;
+        return;
+      }
       if (msg.type === "prompt") {
         this.openCell(String(msg.text ?? "").trim() || "(empty prompt)", at);
         this.activity = { kind: "thinking", text: "thinking" };

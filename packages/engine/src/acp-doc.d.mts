@@ -10,6 +10,8 @@ export declare class TranscriptBuilder {
     parts: Array<
       | { kind: "text"; text: string; at?: string }
       | { kind: "thinking"; text: string; at?: string }
+      /** A message the person sent while this turn ran, taken into it. */
+      | { kind: "steer"; text: string; at?: string }
       | {
           kind: "tool";
           at?: string;
@@ -25,6 +27,8 @@ export declare class TranscriptBuilder {
     >;
     outputTokens: number;
     stopReason?: string;
+    /** "after-stop": the person stopped the turn before to send this prompt. */
+    steer?: "after-stop";
   }>;
   entryCount: number;
   plan: Array<{ content: string; priority?: string; status?: string }> | null;

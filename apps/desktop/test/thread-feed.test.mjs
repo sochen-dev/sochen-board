@@ -171,3 +171,26 @@ test("a session that lets go of its early turns keeps the page's indexes those o
   const fresh = new ThreadFeed({ source }).open("x", "t1");
   assert.deepEqual(strip(page), strip(fresh));
 });
+
+test("a message sent mid-turn and one sent after stopping reach the page marked as such", () => {
+  const b = new ClaudeStreamBuilder({ cwd: "/work" });
+  const at = "2026-11-29T10:00:00.000Z";
+  const user = (text) => ({ type: "user", message: { content: [{ type: "text", text }] } });
+  const feed = new ThreadFeed({ source: () => ({ cells: b.cells, plan: null, model: null, cwd: "/work" }) });
+  b.feed("c2a", user("Fix the totals"), at);
+  let page = feed.open(1, "t1");
+  b.feed("a2c", { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/work/a.mjs" } }] } }, at);
+  b.feed("c2a", { type: "steer", how: "mid-turn" }, at);
+  b.feed("c2a", user("use cents, not floats"), at);
+  b.feed("c2a", { type: "control_request", request_id: "r1", request: { subtype: "interrupt" } }, at);
+  b.feed("a2c", { type: "result", subtype: "error_during_execution", is_error: true }, at);
+  b.feed("c2a", { type: "steer", how: "after-stop" }, at);
+  b.feed("c2a", user("start from the tests"), at);
+  page = applyThread(page, feed.next(1));
+  assert.deepEqual(strip(page), strip(fresh(b)));
+  assert.equal(page.cells.length, 2);
+  assert.deepEqual(page.cells[0].parts.at(-1), { kind: "steer", text: "use cents, not floats", at });
+  assert.equal(page.cells[0].stopReason, "cancelled");
+  assert.equal(page.cells[1].steer, "after-stop");
+  assert.equal(page.cells[1].prompt, "start from the tests");
+});

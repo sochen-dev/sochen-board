@@ -28,6 +28,33 @@ your checkout, and its own block of ten ports from 4100 up (`PORT` and
 - When the agent asks something, it shows in **Needs you** (`Ctrl 2`), the
   tray, the pill and a notification. See [Approvals and passkeys](approvals.md).
 
+## Steering a running turn
+
+While the agent works, the reply box offers what its agent supports, with
+a one-line hint under it:
+
+| Button | Keys | What it does | Offered for |
+| --- | --- | --- | --- |
+| **Send after this turn** | `Ctrl Enter` | Lines it up under **Then…**, as before: it goes when the turn ends green. | every agent |
+| **Send now** | `Alt Enter` | Into the turn under way: the agent reads it after the step it is on (a tool call, say) and goes on with it in the same turn. | Claude Code |
+| **Stop and send** | `Ctrl Shift Enter` | Ends the turn, keeps the conversation, and sends your message as the next prompt. | Claude Code, Codex, ACP agents |
+
+`Enter` alone still starts a new line. **Stop** on its own still stops the
+task for good.
+
+- *Claude Code* takes a message mid-turn in its own stream-json input, and
+  stops a turn with its interrupt request; the session goes on.
+- *Codex* (`codex exec`) reads one prompt per run, so there is no Send
+  now. Stop and send ends the run and continues the same conversation
+  (`codex exec resume`).
+- *ACP agents*: the protocol has no message mid-turn, only
+  `session/cancel`. Stop and send cancels the turn, then sends the prompt.
+
+The thread marks each such message ("sent mid-turn", "sent after stopping
+the turn before"), and the task's history keeps it. The test gate keeps
+its rules: a stopped turn is never green and sends nothing queued under
+**Then…**; the turn your message starts is checked like any other.
+
 ## The test gate
 
 After every turn Sochen Board runs the repo's own tests itself, outside

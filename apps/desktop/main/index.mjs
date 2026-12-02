@@ -1033,6 +1033,10 @@ function thread(id) {
   const cells = [];
   for (const e of events) {
     if (e.payload.prompt && ["started", "prompted"].includes(e.kind)) cells.push({ prompt: e.payload.prompt, promptAt: e.ts, parts: [] });
+    if (e.kind === "steer" && e.payload.prompt) {
+      if (e.payload.how === "after-stop") cells.push({ prompt: e.payload.prompt, promptAt: e.ts, parts: [], steer: "after-stop" });
+      else cells.at(-1)?.parts.push({ kind: "steer", text: e.payload.prompt, at: e.ts });
+    }
     if (e.kind === "turn" && e.payload.reply && cells.length) cells.at(-1).parts.push({ kind: "text", text: e.payload.reply, at: e.ts });
   }
   return { cells, plan: null, model: null, total: cells.length, stored: true };
@@ -1343,6 +1347,8 @@ function registerIpc() {
     return promptOrQueue(id, `A comment on ${where}:${quoted}\n\n${words}`, { comment: { path, line, text: words } });
   });
   mutation("task:enqueue", (id, text) => session(id).enqueue(text));
+  // Into the running turn, or stop it and send next; the fleet's "steer" event journals it.
+  mutation("task:steer", (id, text, how) => ownTask(id).steer(text, { how: how === "stop" ? "stop" : "now", by: "person" }));
   mutation("task:dequeue", (id, index) => session(id).dequeue(index));
   mutation("task:editQueued", (id, index, text) => ownTask(id).editQueued(index, text));
   mutation("task:moveQueued", (id, from, to) => ownTask(id).moveQueued(from, to));

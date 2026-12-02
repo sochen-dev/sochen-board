@@ -19,6 +19,14 @@
  * server's summary, which Claude Code adds as context right after its own
  * summary. An empty answer leaves its compaction as it was.
  *
+ * Steering: a user message written to stdin while a turn runs is taken
+ * by Claude Code at its next step (after the tool call under way), in the
+ * same turn; `--replay-user-messages` echoes each one as it is taken, so
+ * a message that arrives as the turn ends is known to start the next one
+ * (checked against Claude Code 2.1, 2 Dec 2026). The stream-json control
+ * request `interrupt` ends the turn and keeps the process and the
+ * session, so the next message continues the same conversation.
+ *
  * `SOCHEN_CLAUDE="…"` overrides the binary (a pinned version, a
  * wrapper, or the fake used in tests).
  */
@@ -118,22 +126,39 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
   let child = null;
   let buffered = "";
   let turn = null; // { resolve, reject } for the in-flight prompt
+  let written = 0; // user messages written to stdin
+  let echoed = 0; // ...and replayed back as Claude Code took them
+  let replays = false; // this build echoes user messages (--replay-user-messages)
+  let interrupting = false; // an interrupt was asked for the turn in flight
   const decisions = new Map(); // requestId → null | boolean
   const mcpFile = join(homedir(), ".sochen", `mcp-${id}.json`);
   const settingsFile = join(homedir(), ".sochen", `settings-${id}.json`);
-  const driver = { kind: "claude", sessionId: null };
+  // Mid-turn messages and an interrupt that keeps the session.
+  const driver = { kind: "claude", sessionId: null, steering: { now: true, stop: true } };
 
   function receive(msg) {
     onFrame("a2c", msg);
     if (msg.type === "system" && msg.subtype === "init") {
       driver.sessionId = msg.session_id ?? null;
     }
+    if (msg.type === "user" && msg.isReplay) {
+      replays = true;
+      // Only our own messages count: a resumed session may replay its history.
+      if (echoed < written) echoed++;
+    }
     if (msg.type === "result" && turn) {
+      // A message Claude Code has not taken yet starts a turn of its own
+      // right after this one: the turn in flight ends with that one.
+      // An interrupted turn ends here whatever was still waiting.
+      if (replays && echoed < written && !interrupting) return;
+      echoed = written;
       const t = turn;
       turn = null;
       let stopReason = "end_turn";
-      if (msg.is_error) stopReason = "error";
+      if (interrupting) stopReason = "cancelled";
+      else if (msg.is_error) stopReason = "error";
       else if (msg.subtype && msg.subtype !== "success") stopReason = msg.subtype;
+      interrupting = false;
       t.resolve({ stopReason });
     }
   }
@@ -147,6 +172,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
       "--input-format",
       "stream-json",
       "--verbose",
+      "--replay-user-messages",
       ...permissionArgs,
       ...(model ? ["--model", model] : []),
       ...(resume ? ["--resume", resume] : []),
@@ -225,16 +251,33 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
     // No handshake: the first message starts the conversation.
   };
 
+  const writeUser = (text) => {
+    const msg = {
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text }] },
+    };
+    onFrame("c2a", msg);
+    written++;
+    child?.stdin.write(JSON.stringify(msg) + "\n");
+  };
+
   driver.prompt = (text) =>
     new Promise((resolve, reject) => {
       turn = { resolve, reject };
-      const msg = {
-        type: "user",
-        message: { role: "user", content: [{ type: "text", text }] },
-      };
-      onFrame("c2a", msg);
-      child?.stdin.write(JSON.stringify(msg) + "\n");
+      interrupting = false;
+      writeUser(text);
     });
+
+  /**
+   * A message for the turn in flight: Claude Code reads it at its next
+   * step. False when no turn is running (send it as a prompt instead).
+   */
+  driver.steer = (text) => {
+    if (!turn || !child) return false;
+    onFrame("c2a", { type: "steer", how: "mid-turn" });
+    writeUser(text);
+    return true;
+  };
 
   /** Called by the permission relay: register the question, block. */
   driver.ask = ({ tool_name = "tool", input = {}, tool_use_id } = {}) => {
@@ -267,6 +310,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
 
   driver.cancel = ({ pendingRequestId } = {}) => {
     if (pendingRequestId !== undefined) decisions.set(pendingRequestId, false);
+    if (turn) interrupting = true;
     // Claude Code's stream-json control channel; ignored by older builds.
     const msg = {
       type: "control_request",

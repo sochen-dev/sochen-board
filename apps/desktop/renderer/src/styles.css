@@ -319,6 +319,7 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .agent-line { display: flex; align-items: center; gap: 8px; }
 /* A message sent while the turn ran (Send now), and the mark on one sent by Stop and send. */
 .steer { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.steer.unsent .bubble { opacity: 0.6; border-style: dashed; }
 .steer-mark { align-self: flex-end; }
 .agent-line .who { font-weight: 600; }
 .reply { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 21px; }

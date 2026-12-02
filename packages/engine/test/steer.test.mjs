@@ -196,3 +196,103 @@ test("ACP: no Send now; Stop and send is session/cancel, then session/prompt", a
   const again = await replay(dir, s.id, new TranscriptBuilder());
   assert.equal(again.cells[1].steer, "after-stop");
 });
+
+// ── Send now, then a stop before the agent took the message ─────────
+
+const texts = (cell) => cell.parts.filter((p) => p.kind === "text").map((p) => p.text);
+
+test("Claude Code: a message sent mid-turn and not taken when the turn is stopped is not sent: it comes back, marked", async () => {
+  const { s, dir, events } = await start("claude");
+  s.prompt("do it in steps");
+  await until(() => tools(s.builder.current).length >= 1);
+  s.steer("use tabs, not spaces", { how: "now" });
+  s.interrupt(); // before the step under way ends, so before the agent takes it
+  await until(() => events.some((e) => e.type === "steer-returned"));
+  await until(() => s.status === "done");
+  assert.deepEqual(events.find((e) => e.type === "steer-returned").prompts, ["use tabs, not spaces"]);
+  assert.deepEqual(s.snapshot().returned.texts, ["use tabs, not spaces"]);
+  const part = s.builder.cells[0].parts.find((p) => p.kind === "steer");
+  assert.equal(part.unsent, true);
+  assert.equal(s.builder.cells.length, 1);
+  assert.equal(s.stopReason, "cancelled");
+  // The recording says so too.
+  await s.recorder.queue;
+  const again = await replay(dir, s.id, new ClaudeStreamBuilder());
+  assert.equal(again.cells[0].parts.find((p) => p.kind === "steer").unsent, true);
+});
+
+test("Claude Code: one that was taken before the stop stays sent", async () => {
+  const { s, events } = await start("claude");
+  s.prompt("do it in steps");
+  await until(() => tools(s.builder.current).length >= 1);
+  s.steer("taken in time", { how: "now" });
+  await until(() => tools(s.builder.current).length >= 2); // the agent took it after the first step
+  s.interrupt();
+  await until(() => s.status === "done");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(events.some((e) => e.type === "steer-returned"), false);
+  assert.equal(s.builder.cells[0].parts.find((p) => p.kind === "steer").unsent, undefined);
+  assert.equal(s.snapshot().returned, null);
+});
+
+test("Claude Code: a build that answers an interrupt without a receipt is taken to have dropped it", async () => {
+  const { s, events } = await start("claude");
+  s.prompt("oldcli steps");
+  await until(() => tools(s.builder.current).length >= 1);
+  s.steer("lost otherwise", { how: "now" });
+  s.interrupt();
+  await until(() => events.some((e) => e.type === "steer-returned"));
+  assert.deepEqual(s.snapshot().returned.texts, ["lost otherwise"]);
+});
+
+test("Claude Code (still_queued): a message the agent kept runs first, and the Stop and send turn waits for its own message", async () => {
+  const { s, events } = await start("claude");
+  const order = [];
+  const onFrame = s.onFrame.bind(s);
+  s.onFrame = (dir, msg) => {
+    if (dir === "a2c" && msg.type === "result") order.push(`result:${msg.subtype}`);
+    onFrame(dir, msg);
+  };
+  s.on("event", (e) => e.type === "turn" && order.push(`turn:${e.stopReason}`));
+  s.prompt("keep steps");
+  await until(() => tools(s.builder.current).length >= 1);
+  // "late": its turn does not take the next message in, so that one gets a turn of its own.
+  s.steer("reply: late, kept one", { how: "now" });
+  s.steer("reply: new direction", { how: "stop" });
+  await until(() => events.filter((e) => e.type === "turn").length >= 2);
+  await until(() => s.status === "done");
+  // Kept by the agent, so not handed back.
+  assert.equal(events.some((e) => e.type === "steer-returned"), false);
+  // The stopped turn; then the kept message's turn and the new one's, and only then the turn ends.
+  assert.deepEqual(order, ["result:error_during_execution", "turn:cancelled", "result:success", "result:success", "turn:end_turn"]);
+  assert.equal(s.builder.cells[1].prompt, "reply: new direction");
+  assert.equal(s.builder.cells[1].steer, "after-stop");
+  assert.match(texts(s.builder.cells[1]).join(" "), /Done: reply: late, kept one[\s\S]*Done: reply: new direction/);
+  assert.match(s.snapshot().lastReply, /Done: reply: new direction$/);
+});
+
+test("Claude Code (still_queued): when the kept message's turn takes the new one in, that turn is the new one's", async () => {
+  const { s, events } = await start("claude");
+  s.prompt("keep steps");
+  await until(() => tools(s.builder.current).length >= 1);
+  s.steer("reply: kept one", { how: "now" });
+  s.steer("reply: new direction", { how: "stop" });
+  await until(() => events.filter((e) => e.type === "turn").length >= 2 && s.status === "done");
+  assert.equal(events.some((e) => e.type === "steer-returned"), false);
+  assert.equal(events.at(-1).type === "turn" ? events.at(-1).stopReason : events.filter((e) => e.type === "turn").at(-1).stopReason, "end_turn");
+  assert.equal(s.builder.cells.length, 2);
+});
+
+test("Claude Code (still_queued): after a plain Stop, a message the agent kept is withdrawn and comes back; nothing runs", async () => {
+  const { s, events } = await start("claude");
+  s.prompt("keep steps");
+  await until(() => tools(s.builder.current).length >= 1);
+  s.steer("reply: withdraw me", { how: "now" });
+  s.interrupt();
+  await until(() => events.some((e) => e.type === "steer-returned"));
+  assert.deepEqual(s.snapshot().returned.texts, ["reply: withdraw me"]);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(s.status, "done");
+  assert.equal(s.builder.cells.length, 1);
+  assert.ok(!texts(s.builder.cells[0]).some((t) => t.includes("Done: reply: withdraw me")), "the agent never ran it");
+});

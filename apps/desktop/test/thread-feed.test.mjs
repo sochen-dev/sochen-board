@@ -194,3 +194,19 @@ test("a message sent mid-turn and one sent after stopping reach the page marked 
   assert.equal(page.cells[1].steer, "after-stop");
   assert.equal(page.cells[1].prompt, "start from the tests");
 });
+
+test("a message sent mid-turn that a stop handed back is sent again to the page, marked as not sent", () => {
+  const b = new ClaudeStreamBuilder({ cwd: "/work" });
+  const at = "2026-11-29T10:00:00.000Z";
+  const feed = new ThreadFeed({ source: () => ({ cells: b.cells, plan: b.plan, model: b.model, cwd: "/work" }) });
+  b.feed("c2a", { type: "user", message: { content: [{ type: "text", text: "Fix it" }] } }, at);
+  b.feed("c2a", { type: "steer", how: "mid-turn" }, at);
+  b.feed("c2a", { type: "user", message: { content: [{ type: "text", text: "use tabs" }] } }, at);
+  let page = feed.open(1, "t1");
+  assert.equal(page.cells[0].parts[0].unsent, undefined);
+  b.feed("c2a", { type: "steer-returned", text: "use tabs" }, at);
+  const msg = feed.next(1);
+  assert.deepEqual(msg.ops, [{ op: "part", index: 0, part: 0, value: { kind: "steer", text: "use tabs", at, unsent: true } }]);
+  page = applyThread(page, msg);
+  assert.equal(page.cells[0].parts[0].unsent, true);
+});

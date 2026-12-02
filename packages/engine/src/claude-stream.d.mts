@@ -12,3 +12,6 @@ export declare class ClaudeStreamBuilder {
   totalOutputTokens: number;
   feed(dir: "c2a" | "a2c", msg: unknown, at?: string): void;
 }
+
+/** Marks the newest unmarked part for a message sent mid-turn with `text` as not sent; whether one was found. */
+export declare function markUnsent(cells: TranscriptBuilder["cells"], text: string): boolean;

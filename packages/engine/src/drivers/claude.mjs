@@ -27,6 +27,20 @@
  * request `interrupt` ends the turn and keeps the process and the
  * session, so the next message continues the same conversation.
  *
+ * Each message carries its own `uuid`, and the driver follows each one
+ * until it is echoed. A turn ends only on a result after its own message
+ * was taken, so the turn of a message Claude Code still had queued never
+ * ends the turn of a later one. At an interrupt, a message sent mid-turn
+ * and not taken yet is not "sent": the interrupt asks Claude Code to
+ * cancel what is queued (`cancel_queued`), and its answer says which went
+ * (`cancelled`) and which it kept (`still_queued`, from Claude Code 2.1
+ * builds that report it). One that went comes back to the person
+ * (`onSteerReturned`), to their composer. One it kept runs in a turn of
+ * its own: after Stop and send, before the person's new message, whose
+ * turn waits for it; after a plain Stop it is withdrawn
+ * (`cancel_async_message`) and comes back too. An older build that says
+ * neither is taken to have dropped it.
+ *
  * The inbox: the desktop app's inbox tools (send_message, list_inbox,
  * ask_person) are a Streamable HTTP MCP server on 127.0.0.1, named in the
  * same per-session config with this task's own bearer token.
@@ -34,6 +48,7 @@
  * `SOCHEN_CLAUDE="…"` overrides the binary (a pinned version, a
  * wrapper, or the fake used in tests).
  */
+import { randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -139,16 +154,23 @@ export function inboxServer({ url, token }) {
  * @param {{ url: string, token: string } | null} [opts.inbox] the app's inbox
  *   tools: an MCP server on 127.0.0.1 with this task's own token
  */
-export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, model = null, permission = "ask", resume = null, contextHook = false, inbox = null, env: extraEnv = {}, log, onFrame, onPermission }) {
+/** How long an interrupt's answer, or a withdrawal's, is waited for before it is taken as not coming. */
+const ANSWER_MS = 3_000;
+
+export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSources = null, model = null, permission = "ask", resume = null, contextHook = false, inbox = null, env: extraEnv = {}, log, onFrame, onPermission, onSteerReturned = () => {} }) {
   const spec = claudeSpec();
   const permissionArgs = claudePermissionArgs(permission);
   let child = null;
   let buffered = "";
-  let turn = null; // { resolve, reject } for the in-flight prompt
-  let written = 0; // user messages written to stdin
-  let echoed = 0; // ...and replayed back as Claude Code took them
+  let turn = null; // { resolve, reject, own } for the in-flight prompt; `own` is its message
+  // Every user message written to stdin, in order, until Claude Code takes it:
+  // { uuid, text, steer, echoed }. A carried one (`carried`) was kept queued by
+  // Claude Code at an interrupt and runs in a turn of its own.
+  let sent = [];
   let replays = false; // this build echoes user messages (--replay-user-messages)
-  let interrupting = false; // an interrupt was asked for the turn in flight
+  let ownUuids = false; // ...with the uuid each was sent with (Claude Code 2.1 does)
+  let interrupting = null; // { requestId, then, answer?, stopped? } for an interrupt asked of the turn in flight
+  const asked = new Map(); // control request id → (response) => void
   const decisions = new Map(); // requestId → null | boolean
   const mcpFile = join(homedir(), ".sochen", `mcp-${id}.json`);
   const settingsFile = join(homedir(), ".sochen", `settings-${id}.json`);
@@ -163,23 +185,100 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
     if (msg.type === "user" && msg.isReplay) {
       replays = true;
       // Only our own messages count: a resumed session may replay its history.
-      if (echoed < written) echoed++;
+      // By the uuid it was sent with; a build that does not echo those, in order.
+      const byUuid = msg.uuid ? sent.find((x) => x.uuid === msg.uuid) : null;
+      if (byUuid) ownUuids = true;
+      const m = byUuid ?? (ownUuids ? null : sent.find((x) => !x.echoed));
+      if (m) m.echoed = true;
+    }
+    if (msg.type === "control_response") {
+      const r = msg.response ?? {};
+      const answer = asked.get(r.request_id);
+      if (answer) {
+        asked.delete(r.request_id);
+        answer(r.subtype === "success" ? (r.response ?? {}) : null);
+      }
     }
     if (msg.type === "result" && turn) {
+      if (interrupting) return endInterrupted();
       // A message Claude Code has not taken yet starts a turn of its own
-      // right after this one: the turn in flight ends with that one.
-      // An interrupted turn ends here whatever was still waiting.
-      if (replays && echoed < written && !interrupting) return;
-      echoed = written;
+      // right after this one: the turn in flight ends with that one. And a
+      // turn whose own message is not taken yet is another one's (a message
+      // Claude Code kept queued at an interrupt): it is not this turn's end.
+      if (replays && (sent.some((x) => !x.echoed) || (turn.own && !turn.own.echoed))) return;
+      sent = sent.filter((x) => !x.echoed);
       const t = turn;
       turn = null;
       let stopReason = "end_turn";
-      if (interrupting) stopReason = "cancelled";
-      else if (msg.is_error) stopReason = "error";
+      if (msg.is_error) stopReason = "error";
       else if (msg.subtype && msg.subtype !== "success") stopReason = msg.subtype;
-      interrupting = false;
       t.resolve({ stopReason });
     }
+  }
+
+  /** Ask Claude Code something on its control channel; `onAnswer` gets its response, or null when none came in time. */
+  function control(request, onAnswer = () => {}) {
+    const requestId = `${request.subtype}-${randomUUID()}`;
+    const msg = { type: "control_request", request_id: requestId, request };
+    let done = false;
+    const once = (r) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      onAnswer(r);
+    };
+    const timer = setTimeout(() => {
+      asked.delete(requestId);
+      once(null);
+    }, ANSWER_MS);
+    timer.unref?.();
+    asked.set(requestId, once);
+    onFrame("c2a", msg);
+    child?.stdin.write(JSON.stringify(msg) + "\n");
+    return requestId;
+  }
+
+  /** The interrupted turn's result: it ends as stopped; what was sent mid-turn and not taken is settled once the interrupt is answered. */
+  function endInterrupted() {
+    const stop = interrupting;
+    interrupting = null;
+    const t = turn;
+    turn = null;
+    stop.untaken = sent.filter((x) => !x.echoed && x.steer);
+    // Whatever else was not taken went with the turn (the interrupt cancels what is queued).
+    sent = [];
+    stop.ended = true;
+    if (stop.answered) settleStop(stop);
+    t.resolve({ stopReason: "cancelled" });
+  }
+
+  /**
+   * What became of the messages sent mid-turn that the stopped turn had
+   * not taken: back to the person, or, kept queued by Claude Code, run in
+   * a turn of their own before the next message (Stop and send) or
+   * withdrawn and back to the person (a plain Stop).
+   */
+  function settleStop(stop) {
+    const r = stop.answer;
+    const cancelled = new Set(Array.isArray(r?.cancelled) ? r.cancelled : []);
+    const kept = Array.isArray(r?.still_queued) ? new Set(r.still_queued) : null;
+    const back = [];
+    for (const m of stop.untaken) {
+      if (cancelled.has(m.uuid) || !kept || !kept.has(m.uuid)) back.push(m);
+      else if (stop.then) {
+        m.carried = true;
+        sent.unshift(m); // its turn comes before the next message's, which waits for it
+      } else {
+        control({ subtype: "cancel_async_message", message_uuid: m.uuid }, (answer) => {
+          if (answer?.cancelled === true) return onSteerReturned([{ uuid: m.uuid, text: m.text }]);
+          // Already taken off the queue for a turn: it runs, and that turn is the agent's own.
+          m.carried = true;
+          sent.unshift(m);
+          log(`a message sent mid-turn could not be withdrawn after the stop (${answer ? "Claude Code had already started it" : "no answer"}); it runs in a turn of its own`);
+        });
+      }
+    }
+    if (back.length) onSteerReturned(back.map((m) => ({ uuid: m.uuid, text: m.text })));
   }
 
   driver.start = async ({ onExit }) => {
@@ -271,21 +370,25 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
     // No handshake: the first message starts the conversation.
   };
 
-  const writeUser = (text) => {
+  const writeUser = (text, { steer = false } = {}) => {
+    const uuid = randomUUID();
     const msg = {
       type: "user",
+      uuid,
       message: { role: "user", content: [{ type: "text", text }] },
     };
     onFrame("c2a", msg);
-    written++;
+    const m = { uuid, text, steer, echoed: false };
+    sent.push(m);
     child?.stdin.write(JSON.stringify(msg) + "\n");
+    return m;
   };
 
   driver.prompt = (text) =>
     new Promise((resolve, reject) => {
-      turn = { resolve, reject };
-      interrupting = false;
-      writeUser(text);
+      turn = { resolve, reject, own: null };
+      interrupting = null;
+      turn.own = writeUser(text);
     });
 
   /**
@@ -295,7 +398,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
   driver.steer = (text) => {
     if (!turn || !child) return false;
     onFrame("c2a", { type: "steer", how: "mid-turn" });
-    writeUser(text);
+    writeUser(text, { steer: true });
     return true;
   };
 
@@ -328,23 +431,30 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
     decisions.set(requestId, /allow/i.test(optionId));
   };
 
-  driver.cancel = ({ pendingRequestId } = {}) => {
+  /**
+   * Stop the turn in flight. `then`: a message of the person's follows it
+   * (Stop and send), so a message Claude Code keeps queued may run first.
+   */
+  driver.cancel = ({ pendingRequestId, then = false } = {}) => {
     if (pendingRequestId !== undefined) decisions.set(pendingRequestId, false);
-    if (turn) interrupting = true;
+    const stop = turn ? { then: Boolean(then), answered: false, ended: false } : null;
+    if (stop) interrupting = stop;
     // Claude Code's stream-json control channel; ignored by older builds.
-    const msg = {
-      type: "control_request",
-      request_id: `cancel-${Date.now()}`,
-      request: { subtype: "interrupt" },
-    };
-    onFrame("c2a", msg);
-    child?.stdin.write(JSON.stringify(msg) + "\n");
+    // `cancel_queued`: what was sent and not taken goes too, and the answer says which.
+    control({ subtype: "interrupt", cancel_queued: true }, (answer) => {
+      if (!stop) return;
+      stop.answer = answer;
+      stop.answered = true;
+      if (stop.ended) settleStop(stop);
+    });
   };
 
   driver.close = () => {
     terminateProcessTree(child);
     turn?.reject(new Error("session closed"));
     turn = null;
+    for (const answer of asked.values()) answer(null);
+    asked.clear();
     unlink(mcpFile).catch(() => {});
     unlink(settingsFile).catch(() => {});
   };

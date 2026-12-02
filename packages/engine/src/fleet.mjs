@@ -412,6 +412,7 @@ export class AgentSession extends EventEmitter {
     this.handoffFrom = handoffFrom;
     this.handoffText = null;
     this.inboxOff = null; // why the driver let go of the inbox tools, if it did
+    this.returned = null; // { at, texts }: messages sent mid-turn that a stop handed back, for the composer
     const hooks = {
       env: this.taskEnv,
       log: this.log,
@@ -425,6 +426,8 @@ export class AgentSession extends EventEmitter {
         this.emit("event", { type: "inbox-off", reason });
         this.changed();
       },
+      // Messages sent mid-turn that a stop left untaken: not sent, back to the person.
+      onSteerReturned: (list) => this.steerReturned(list),
     };
     if (this.driverKind === "claude") {
       this.label = entry.label;
@@ -897,9 +900,26 @@ export class AgentSession extends EventEmitter {
     const pendingRequestId = this.pendingPermission?.requestId;
     this.pendingPermission = null;
     this.blockedSince = null;
-    this.driver.cancel({ pendingRequestId });
+    // `then`: Stop and send, the person's message follows the stop.
+    this.driver.cancel({ pendingRequestId, then: Boolean(this.afterStop) });
     this.changed();
     return true;
+  }
+
+  /**
+   * Messages the person sent mid-turn ("Send now") that the agent had not
+   * taken when the turn was stopped: they were not sent. The thread marks
+   * them so (a frame, so the recording says so too), and they go back to
+   * the person's composer (`returned`), with an event for the journal.
+   */
+  steerReturned(list) {
+    const texts = list.map((m) => m.text).filter(Boolean);
+    if (!texts.length) return;
+    for (const m of list) this.onFrame("c2a", { type: "steer-returned", uuid: m.uuid ?? null, text: m.text });
+    this.returned = { at: now(), texts };
+    this.log(`${texts.length === 1 ? "a message" : `${texts.length} messages`} sent mid-turn not taken before the stop: back to the composer`);
+    this.emit("event", { type: "steer-returned", prompts: texts });
+    this.changed();
   }
 
   /**
@@ -972,6 +992,8 @@ export class AgentSession extends EventEmitter {
       // Whether the agent was given the inbox tools (send_message, list_inbox, ask_person).
       inboxTools: Boolean(this.driver.inboxTools),
       ...(this.inboxOff ? { inboxOff: this.inboxOff } : {}),
+      // Messages sent mid-turn that a stop handed back, for the composer (newest `at` wins).
+      returned: this.returned,
       changes: this.changes,
       merged: this.merged ?? null,
       lastPrompt: this.builder.current?.prompt ?? null,

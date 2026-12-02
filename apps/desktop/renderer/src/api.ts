@@ -68,6 +68,8 @@ export interface Session {
   inboxTools?: boolean;
   /** Why the agent's inbox tools were turned off after it started (an older Codex), if they were. */
   inboxOff?: string;
+  /** Messages sent mid-turn that a stop handed back before the agent took them: they go back in the composer. */
+  returned?: { at: string; texts: string[] } | null;
   changes: { files: number; added: number; removed: number } | null;
   merged: string | null;
   model: string | null;
@@ -723,7 +725,9 @@ export interface ThreadPart {
     /** What it did, in plain words: "Read src/total.mjs". */
     label?: string;
     group?: "read" | "edit" | "run" | "search" | "web" | "plan" | "helper" | "other";
-  };
+    /** A message sent mid-turn that a stop left untaken: it was not sent, and went back to the composer. */
+  unsent?: boolean;
+};
 }
 
 export interface Thread {

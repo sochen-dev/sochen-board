@@ -40,7 +40,7 @@ export function partView(part, cwd = null) {
   }
   // Thinking is not shown; its words stay here.
   if (part.kind === "thinking") return { kind: "thinking", at: part.at };
-  return { kind: part.kind, text: part.text ?? "", at: part.at };
+  return { kind: part.kind, text: part.text ?? "", at: part.at, ...(part.unsent ? { unsent: true } : {}) };
 }
 
 export function cellView(cell, cwd = null) {
@@ -60,7 +60,7 @@ function partSig(part, cwd) {
   }
   if (part.kind === "thinking") return { key: "thinking" };
   const text = part.text ?? "";
-  return { key: part.kind, len: text.length, tail: text.slice(-TAIL) };
+  return { key: part.unsent ? `${part.kind}|unsent` : part.kind, len: text.length, tail: text.slice(-TAIL) };
 }
 
 const cellSig = (cell, cwd) => ({ prompt: cell.prompt, stop: cell.stopReason ?? null, parts: cell.parts.map((p) => partSig(p, cwd)) });

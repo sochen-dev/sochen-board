@@ -120,14 +120,18 @@ const partLines = (p: PartView) => {
   return n;
 };
 
-type Block = { kind: "text"; parts: PartView[]; lines: number } | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] } | { kind: "steer"; text: string; at?: string };
+type Block = { kind: "text"; parts: PartView[]; lines: number } | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] } | { kind: "steer"; text: string; at?: string; unsent?: boolean };
 
-/** A message the person sent while the turn ran: it went into the turn, so it shows where the agent took it. */
-function SteerBlock({ text, at }: { text: string; at?: string }) {
+/**
+ * A message the person sent while the turn ran: it went into the turn, so
+ * it shows where the agent took it. One the turn was stopped before taking
+ * was not sent, and says so: it went back to the composer.
+ */
+function SteerBlock({ text, at, unsent = false }: { text: string; at?: string; unsent?: boolean }) {
   return (
-    <div className="steer">
+    <div className={`steer ${unsent ? "unsent" : ""}`}>
       <div className="bubble">{text}</div>
-      <span className="hint steer-mark">You · sent mid-turn{at ? ` · ${clock(at)}` : ""}</span>
+      <span className="hint steer-mark">{unsent ? "You · not sent: the turn stopped before the agent took it, so it is back in your message box" : `You · sent mid-turn${at ? ` · ${clock(at)}` : ""}`}</span>
     </div>
   );
 }
@@ -165,7 +169,7 @@ const ToolsBlock = memo(
 
 const GROUP = 20; // blocks per group
 const sameBlock = (a: Block, b: Block) =>
-  a.kind === "text" && b.kind === "text" ? sameItems(a.parts, b.parts) : a.kind === "tools" && b.kind === "tools" ? sameItems(a.tools, b.tools) : a.kind === "steer" && b.kind === "steer" ? a.text === b.text : false;
+  a.kind === "text" && b.kind === "text" ? sameItems(a.parts, b.parts) : a.kind === "tools" && b.kind === "tools" ? sameItems(a.tools, b.tools) : a.kind === "steer" && b.kind === "steer" ? a.text === b.text && a.unsent === b.unsent : false;
 /** A block's height in px, near enough, before it is first drawn: 21 px a line (a reply shows at most 600), 34 px a tools line. */
 const blockGuess = (b: Block) => (b.kind === "text" ? Math.min(b.lines, FIRST_CHUNKS * CHUNK_LINES) * 21 : b.kind === "steer" ? 64 : 34);
 
@@ -182,7 +186,7 @@ const BlockGroup = memo(
     const guess = blocks.reduce((h, b) => h + blockGuess(b), 0) + (blocks.length - 1) * 12;
     return (
       <div className="block-group" style={{ containIntrinsicSize: `auto ${guess}px` }}>
-        {blocks.map((b, k) => (b.kind === "text" ? <TextBlock key={from + k} parts={b.parts} /> : b.kind === "steer" ? <SteerBlock key={from + k} text={b.text} at={b.at} /> : <ToolsBlock key={from + k} tools={b.tools} />))}
+        {blocks.map((b, k) => (b.kind === "text" ? <TextBlock key={from + k} parts={b.parts} /> : b.kind === "steer" ? <SteerBlock key={from + k} text={b.text} at={b.at} unsent={b.unsent} /> : <ToolsBlock key={from + k} tools={b.tools} />))}
       </div>
     );
   },
@@ -197,7 +201,7 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
     if (part.kind === "tool" && part.tool?.name === "TodoWrite") continue;
     const prev = blocks.at(-1);
     if (part.kind === "steer") {
-      blocks.push({ kind: "steer", text: part.text ?? "", at: part.at });
+      blocks.push({ kind: "steer", text: part.text ?? "", at: part.at, unsent: part.unsent });
     } else if (part.kind === "tool" && part.tool) {
       if (prev?.kind === "tools") prev.tools.push(part.tool);
       else blocks.push({ kind: "tools", tools: [part.tool] });
@@ -354,6 +358,24 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
   useEffect(() => {
     if (ui && !restored.current) setText(ui.composer ?? "");
   }, [ui]);
+
+  // Messages a stop handed back (sent mid-turn, never taken) go back in the box, ahead of what is there.
+  // One handed back before this page opened shows in the thread, marked "not sent", and is not put in again.
+  const [handedBack, setHandedBack] = useState<number>(0);
+  const backAt = useRef<string | null>(null);
+  const openedAt = useRef(Date.now());
+  useEffect(() => {
+    const r = s?.returned;
+    if (!r?.at || backAt.current === r.at) return;
+    backAt.current = r.at;
+    if (Date.parse(r.at) < openedAt.current) return;
+    setText((was) => {
+      const next = [...r.texts, was.trim()].filter(Boolean).join("\n\n");
+      save(id, { composer: next || null });
+      return next;
+    });
+    setHandedBack(r.texts.length);
+  }, [s?.returned, id]);
 
   // Put the scroll back once, then follow the newest message while the view is at the bottom.
   // Following waits for the next frame, once per frame: reading scrollHeight right after each
@@ -554,6 +576,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
               <button type="submit" className="btn primary" disabled={!text.trim() || busy || !live} title="Ctrl Enter">{working ? "Send after this turn" : "Send"}</button>
             </div>
             {s.stopping ? <span className="hint" role="status">Stopping the turn; your message goes next.</span> : steer?.hint ? <span className="hint">{steer.hint}</span> : null}
+            {handedBack > 0 && <span className="hint" role="status">{handedBack === 1 ? "A message you sent mid-turn was" : `${handedBack} messages you sent mid-turn were`} not taken before the turn stopped: {handedBack === 1 ? "it is" : "they are"} back in the box, not sent.</span>}
             {s.agent === "codex" && <span className="hint">Codex runs in its sandbox and can't ask mid-run; Sochen Board checks the tests after each turn.</span>}
             {error && <span className="error">{error}</span>}
           </form>

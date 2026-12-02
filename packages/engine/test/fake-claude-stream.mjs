@@ -13,6 +13,16 @@
  *   "edit"         an Edit tool call with old_string/new_string (a diff)
  *   "flags"        the reply is the arguments it was started with
  *   "write:<file>" it writes <file> in its folder, as a Write tool call
+ *   "reply:"       the reply is "Done: <the prompt>", to tell turns apart
+ *
+ * And for an interrupt, by the stopped turn's prompt (as Claude Code 2.1
+ * does unless it says otherwise: `cancel_queued` cancels the messages not
+ * taken yet, and the answer lists them under `cancelled`):
+ *   "keep"         it keeps them instead (a build without cancel_queued):
+ *                  the answer lists them under `still_queued`, and each
+ *                  runs in a turn of its own, first, unless withdrawn with
+ *                  cancel_async_message
+ *   "oldcli"       it drops them and its answer says nothing (no receipt)
  *
  * As the real one does (checked against Claude Code 2.1):
  *   - a user message written while a turn runs is taken after the tool
@@ -22,6 +32,7 @@
  *     `isReplay: true` when it is taken
  *   - the control request `interrupt` is answered, and the turn ends with
  *     `error_during_execution`; the process and the session stay
+ *   - each echo carries the uuid the message was sent with
  *
  * `--resume <id>` continues that session id, as the real one does.
  */
@@ -37,6 +48,7 @@ const SID = resumed >= 0 ? argv[resumed + 1] : "fake-claude-session";
 const replay = argv.includes("--replay-user-messages");
 let running = false;
 let generation = 0; // the turn under way; an interrupt moves it on
+let current = ""; // the prompt of the turn under way
 const inbox = []; // user messages written while a turn runs
 
 send({ type: "system", subtype: "init", session_id: SID, model: "fake-model-1", cwd: process.cwd(), tools: ["Bash", "Edit"] });
@@ -59,6 +71,7 @@ async function turn(first) {
   const cancelled = () => mine !== generation;
   echo(first);
   const text = textOf(first);
+  current = text;
   const heard = [];
   // "late": messages written during this turn arrive too late for it.
   const take = () => (text.includes("late") ? [] : takeInbox());
@@ -96,7 +109,7 @@ async function turn(first) {
   if (cancelled()) return;
   send({ type: "user", session_id: SID, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_t1", is_error: red, content: red ? "Exit code 1\n      Tests  2 failed | 9 passed (11)\n FAIL tests/a.ts" : "      Tests  11 passed (11)" }] } });
   heard.push(...take());
-  const reply = text.includes("flags") ? `started with: ${argv.join(" ")}` : heard.length ? `Heard: ${heard.join(" / ")}` : red ? "Two tests are red." : "All green.";
+  const reply = text.includes("flags") ? `started with: ${argv.join(" ")}` : text.startsWith("reply:") ? `Done: ${text}` : heard.length ? `Heard: ${heard.join(" / ")}` : red ? "Two tests are red." : "All green.";
   send({ type: "assistant", session_id: SID, message: { role: "assistant", content: [{ type: "text", text: reply }], usage: { output_tokens: 8 } } });
   send({ type: "result", subtype: "success", is_error: false, session_id: SID, num_turns: 1, total_cost_usd: 0.0042, usage: { output_tokens: 20 } });
   endTurn();
@@ -117,17 +130,30 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (msg.type === "user") {
-    if (running) inbox.push(msg);
-    else turn(msg);
+    // In order: one it kept queued at an interrupt goes before this one.
+    inbox.push(msg);
+    if (!running) turn(inbox.shift());
   }
   if (msg.type === "control_request" && msg.request?.subtype === "interrupt") {
-    send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { still_queued: [] } } });
+    const answer = (response) => send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response } });
+    const waiting = inbox.map((m) => m.uuid).filter(Boolean);
+    const keep = running && (current.includes("keep") || !msg.request.cancel_queued);
+    if (running && current.includes("oldcli")) answer({});
+    else if (keep) answer({ still_queued: waiting });
+    else answer({ still_queued: [], ...(msg.request.cancel_queued ? { cancelled: running ? waiting : [] } : {}) });
     if (!running) return;
     generation++;
-    inbox.splice(0);
+    if (!keep) inbox.splice(0);
     send({ type: "user", session_id: SID, message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] } });
     send({ type: "result", subtype: "error_during_execution", is_error: true, session_id: SID, num_turns: 1, usage: { output_tokens: 0 } });
     running = false;
+    // What it kept goes back to the front of the queue and runs in a turn of its own, shortly.
+    if (keep) setTimeout(() => !running && inbox.length && turn(inbox.shift()), 100);
+  }
+  if (msg.type === "control_request" && msg.request?.subtype === "cancel_async_message") {
+    const at = inbox.findIndex((m) => m.uuid === msg.request.message_uuid);
+    if (at >= 0) inbox.splice(at, 1);
+    send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { cancelled: at >= 0, ...(at >= 0 ? { message_uuid: msg.request.message_uuid } : {}) } } });
   }
 });
 

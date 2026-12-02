@@ -4,6 +4,8 @@ export interface PartView {
   kind: "text" | "thinking" | "tool" | "steer";
   text?: string;
   at?: string;
+  /** A "steer" that a stop left untaken: it was not sent, and went back to the composer. */
+  unsent?: boolean;
   tool?: {
     id: string;
     name: string;

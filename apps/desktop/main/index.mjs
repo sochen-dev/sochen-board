@@ -33,6 +33,7 @@ import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rank } from "@sochen/engine/attention.mjs";
+import { markUnsent } from "@sochen/engine/claude-stream.mjs";
 import { fileDiffText, parseDiff, taskDiff } from "@sochen/engine/diff.mjs";
 import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
@@ -1225,6 +1226,7 @@ function thread(id) {
       if (e.payload.how === "after-stop") cells.push({ prompt: e.payload.prompt, promptAt: e.ts, parts: [], steer: "after-stop" });
       else cells.at(-1)?.parts.push({ kind: "steer", text: e.payload.prompt, at: e.ts });
     }
+    if (e.kind === "steer-returned") for (const text of e.payload.prompts ?? []) markUnsent(cells, text);
     if (e.kind === "turn" && e.payload.reply && cells.length) cells.at(-1).parts.push({ kind: "text", text: e.payload.reply, at: e.ts });
   }
   return { cells, plan: null, model: null, total: cells.length, stored: true };

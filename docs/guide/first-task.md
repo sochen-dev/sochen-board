@@ -43,7 +43,14 @@ a one-line hint under it:
 task for good.
 
 - *Claude Code* takes a message mid-turn in its own stream-json input, and
-  stops a turn with its interrupt request; the session goes on.
+  stops a turn with its interrupt request; the session goes on. A
+  message sent with **Send now** shows as sent once the agent has taken
+  it. If the turn is stopped before the agent took it, it was not sent:
+  the thread marks it "not sent" and it goes back into your message box.
+  If Claude Code kept it queued instead (some builds do), after **Stop
+  and send** it runs first, in a turn of its own, and your new message's
+  turn ends only when that message's own turn does; after a plain stop
+  it is withdrawn and comes back to your box.
 - *Codex* (`codex exec`) reads one prompt per run, so there is no Send
   now. Stop and send ends the run and continues the same conversation
   (`codex exec resume`).

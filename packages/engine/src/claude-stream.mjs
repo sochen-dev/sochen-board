@@ -20,7 +20,21 @@ import { doing, relativeIn, toolAction } from "./activity.mjs";
  *        turn under way; "after-stop" marks the turn it opens
  *        {type:"control_request", request:{subtype:"interrupt"}}: the turn
  *        ends as stopped ("cancelled"), not as an error
+ *        {type:"steer-returned", text}  a message sent mid-turn that the
+ *        stop left untaken: its part is marked `unsent`
  */
+
+/** The newest part for a message sent mid-turn with `text` that is not marked yet: it was not sent after all. */
+export function markUnsent(cells, text) {
+  for (let i = cells.length - 1; i >= 0; i--) {
+    const part = [...cells[i].parts].reverse().find((p) => p.kind === "steer" && !p.unsent && p.text === text);
+    if (part) {
+      part.unsent = true;
+      return true;
+    }
+  }
+  return false;
+}
 
 const textOf = (content) => {
   if (typeof content === "string") return content;
@@ -102,6 +116,10 @@ export class ClaudeStreamBuilder {
     if (dir === "c2a") {
       if (msg.type === "steer") {
         this.steer = msg.how ?? null;
+        return;
+      }
+      if (msg.type === "steer-returned") {
+        markUnsent(this.cells, msg.text);
         return;
       }
       // The turn under way was interrupted: it ends as stopped, not as an error.

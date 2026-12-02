@@ -470,7 +470,10 @@ test("an ACP agent that takes HTTP MCP servers is given the inbox in session/new
   const yes = await run({ id: "opencode", env: { FAKE_ACP_MCP_HTTP: "1" }, inbox });
   yes.cleanup();
   assert.equal(yes.error, null);
-  assert.deepEqual(yes.sent("session/new")[0].mcpServers, [{ type: "http", name: "sochen-inbox", url: inbox.url, headers: [{ name: "Authorization", value: "Bearer task-token" }] }]);
+  // The agent gets the token; the frames the thread and the recording keep do not.
+  assert.deepEqual(yes.sent("session/new")[0].mcpServers, [{ type: "http", name: "sochen-inbox", url: inbox.url, headers: [{ name: "Authorization", value: "[redacted]" }] }]);
+  const given = yes.logs.find((l) => l.includes("fake-acp-agent: mcpServers"));
+  assert.deepEqual(JSON.parse(given.slice(given.indexOf("[")).split("\n")[0]), [{ type: "http", name: "sochen-inbox", url: inbox.url, headers: [{ name: "Authorization", value: "Bearer task-token" }] }]);
   assert.equal(yes.driver.inboxTools, true);
   const no = await run({ id: "opencode", inbox });
   no.cleanup();

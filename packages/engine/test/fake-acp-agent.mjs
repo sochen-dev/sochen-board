@@ -164,6 +164,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
 
   if (req.method === "session/new") {
+    // What it was given, for a test to check that what reached the agent is what was sent.
+    if (req.params?.mcpServers?.length) process.stderr.write(`fake-acp-agent: mcpServers ${JSON.stringify(req.params.mcpServers)}\n`);
     if (!signedIn) {
       send({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "Authentication required" } });
       return;

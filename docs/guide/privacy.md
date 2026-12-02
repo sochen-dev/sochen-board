@@ -64,7 +64,9 @@ port, for as long as the app runs. Each task the app starts gets its own
 random token when it starts and loses it when it ends; the token reaches
 only that agent (in Claude Code's owner-only per-task MCP config file, in
 a variable for Codex, in the session request for an ACP agent), never a
-file in another tool's settings. A request without a live task's token,
+file in another tool's settings, and never a session's recording: the
+recording keeps that request with its `Authorization` header (and any
+other credential header or bearer string) replaced by `[redacted]`. A request without a live task's token,
 from a browser (with an `Origin` header) or for a host name other than
 `127.0.0.1` is refused. The token says which task is calling, so an agent
 can write only as itself, and what it writes to another task or to a
@@ -104,7 +106,9 @@ nothing; the Windows uninstaller takes them out, and
   crash reporter is started, so nothing in it is ever sent; it may hold a
   random `client_id` Chromium writes there, which never leaves the
   computer.
-- Recordings of the sessions it ran under `~/.sochen/acp`; task worktrees
+- Recordings of the sessions it ran under `~/.sochen/acp`, each readable
+  by you only (mode 0600, in a 0700 folder where the system has modes),
+  with credentials taken out; task worktrees
   under `~/.local/share/sochen/wt` or `%LOCALAPPDATA%\sochen\wt`; hidden
   checkpoint refs `refs/sochen/checkpoints/` in your repos.
 - A downloaded update in `sochen-board-updater` under your cache folder,

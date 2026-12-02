@@ -15,7 +15,7 @@
  */
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { appendFile } from "node:fs/promises";
+import { appendFile, chmod } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { commandFromLine, splitCommandLine, windowsCmdLine } from "./agent-bin.mjs";
@@ -88,10 +88,43 @@ export function spawnAgent(spec, cwd, env = process.env) {
   return spawn("cmd.exe", ["/d", "/s", "/c", line], { cwd, stdio, env: childEnv, windowsHide: true, windowsVerbatimArguments: true });
 }
 
+// Headers whose value is a credential: an MCP server's bearer token, a key, a cookie.
+const SECRET_HEADER = /^(authorization|proxy-authorization|x-api-key|api-key|cookie|x-sochen-token)$/i;
+const REDACTED = "[redacted]";
+// A cheap look at a frame's JSON before walking it: most frames carry none of these.
+const MAYBE_SECRET = /authorization|api-key|cookie|bearer|x-sochen-token/i;
+
+/**
+ * `msg` with every credential in it replaced: the value of a header named
+ * as one (as `{ name, value }`, as ACP's `mcpServers[].headers` are, or as
+ * a key of a `headers` object), and any "Bearer …" string. Recordings and
+ * the thread never hold an MCP server's token. Returns `msg` itself when
+ * there is nothing to take out.
+ */
+export function redactSecrets(msg) {
+  if (!MAYBE_SECRET.test(JSON.stringify(msg) ?? "")) return msg;
+  const walk = (v, key = null) => {
+    if (typeof v === "string") return /^bearer\s+\S/i.test(v.trim()) ? `Bearer ${REDACTED}` : v;
+    if (Array.isArray(v)) return v.map((x) => walk(x));
+    if (!v || typeof v !== "object") return v;
+    const out = {};
+    const named = typeof v.name === "string" && SECRET_HEADER.test(v.name) && "value" in v;
+    for (const [k, x] of Object.entries(v)) {
+      if (named && k === "value") out[k] = REDACTED;
+      else if (key === "headers" && SECRET_HEADER.test(k)) out[k] = REDACTED;
+      else out[k] = walk(x, k);
+    }
+    return out;
+  };
+  return walk(msg);
+}
+
 /**
  * A recorder writes one line per frame, plus a header, in batches. It is
  * append-only and never blocks the session: a failed write loses the
- * recording, never the work.
+ * recording, never the work. The file is the owner's only (0600: it holds
+ * the whole conversation), and no frame in it carries a credential
+ * (redactSecrets).
  */
 export class Recorder {
   constructor(file, header, { everyMs = 100, maxBytes = 64 * 1024 } = {}) {
@@ -102,7 +135,9 @@ export class Recorder {
     this.bytes = 0;
     this.timer = null;
     this.inflight = 1;
-    this.chain = appendFile(file, JSON.stringify(header) + "\n")
+    // The mode applies when the file is made; chmod covers one that was already there.
+    this.chain = appendFile(file, JSON.stringify(header) + "\n", { mode: 0o600 })
+      .then(() => chmod(file, 0o600))
       .catch(() => {})
       .finally(() => this.inflight--);
   }
@@ -111,8 +146,8 @@ export class Recorder {
    * write each: an agent streaming 200 messages a second was 200 appends.
    */
   frame(dir, msg) {
-    const line =
-      JSON.stringify({ t: new Date().toISOString(), dir, msg }) + "\n";
+    let line = JSON.stringify({ t: new Date().toISOString(), dir, msg }) + "\n";
+    if (MAYBE_SECRET.test(line)) line = JSON.stringify({ t: new Date().toISOString(), dir, msg: redactSecrets(msg) }) + "\n";
     this.pending.push(line);
     this.bytes += line.length;
     if (this.bytes >= this.maxBytes) this.flush();
@@ -132,7 +167,7 @@ export class Recorder {
       // Serialize appends so frames keep their order on disk.
       this.inflight++;
       this.chain = this.chain.then(() =>
-        appendFile(this.file, chunk)
+        appendFile(this.file, chunk, { mode: 0o600 })
           .catch(() => {})
           .finally(() => this.inflight--),
       );
@@ -154,7 +189,7 @@ export class Recorder {
     this.pending = [];
     this.bytes = 0;
     try {
-      appendFileSync(this.file, chunk);
+      appendFileSync(this.file, chunk, { mode: 0o600 });
     } catch {
       // A failed write loses the recording, never the work.
     }

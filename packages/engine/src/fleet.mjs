@@ -498,7 +498,8 @@ export class AgentSession extends EventEmitter {
       Object.assign(this.taskEnv, portEnv(this.ports));
     }
     if (this.record) {
-      await mkdir(this.recordDir, { recursive: true });
+      // Owner-only, as each recording in it is.
+      await mkdir(this.recordDir, { recursive: true, mode: 0o700 });
       this.recorder = new Recorder(join(this.recordDir, `${this.id}.jsonl`), {
         type: "sochen-acp",
         version: 1,

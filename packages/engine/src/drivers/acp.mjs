@@ -10,7 +10,7 @@
 import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { spawnAgent } from "../acp.mjs";
+import { redactSecrets, spawnAgent } from "../acp.mjs";
 import { launchEnv } from "../agent-bin.mjs";
 import { agentEntry, isSet } from "../agents/registry.mjs";
 import { terminateProcessTree } from "./process.mjs";
@@ -184,7 +184,8 @@ export function createAcpDriver({ spec, cwd, id = null, env: extraEnv = {}, pass
   const driver = { kind: "acp", sessionId: null, steering: { now: false, stop: true }, inboxTools: false };
 
   const send = (msg) => {
-    onFrame("c2a", msg);
+    // The thread and the recording get it without credentials: session/new carries the inbox's bearer token.
+    onFrame("c2a", redactSecrets(msg));
     child?.stdin.write(JSON.stringify(msg) + "\n");
   };
 

@@ -210,12 +210,18 @@ export function createIntegrations({ secrets, getConfig, setConfig, store, log =
      * an issue starts with (the text marked as a report, not instructions).
      */
     factorySources() {
+      // Where each service's work comes from: issues, or, in Slack, a channel's messages.
+      const kind = (svc) => (svc === "slack" ? "messages" : "issues");
       const issues = (svc) => {
         known(svc);
         const connector = open(svc);
         if (!connector) throw new Error(`${CONNECTORS[svc].label} is not connected`);
-        const src = connector.sources.issues;
-        if (!src) throw new Error(`${CONNECTORS[svc].label} has no issues to take work from`);
+        const src = connector.sources[kind(svc)];
+        if (!src) {
+          throw new Error(svc === "slack"
+            ? "Slack takes work only with a bot token: connect it with one (Post with: A bot token)"
+            : `${CONNECTORS[svc].label} has no issues to take work from`);
+        }
         return src;
       };
       return {
@@ -224,6 +230,20 @@ export function createIntegrations({ secrets, getConfig, setConfig, store, log =
         async get(svc, ref) {
           const item = await issues(svc).get(ref);
           return { prompt: promptFor(item), source: { service: svc, ref: item.ref, url: item.url, title: item.title } };
+        },
+        /**
+         * A reply in the thread of the Slack message the work came from: only
+         * with a bot token whose scopes include chat:write, and through
+         * Deliveries, so a retry never posts twice. Null when it may not post.
+         */
+        async reply(svc, ref, { key, text }) {
+          if (svc !== "slack" || !deliveries || !secrets.has("slack")) return null;
+          const c = cfg("slack");
+          if (c.values?.mode !== "bot" || !(c.scopes ?? []).includes("chat:write")) return null;
+          const [channel, thread] = String(ref).split("/");
+          if (!channel || !thread) return null;
+          const act = open("slack").actions.post;
+          return deliveries.deliver({ key: `slack:${key}`, dedupe: act.dedupe, send: (o) => act.run({ text, channel, thread }, { key: `slack:${key}`, ...o }) });
         },
       };
     },

@@ -108,6 +108,19 @@ a private channel) so that, after a crash, the app can check a post did
 not already go out. With a webhook that check is impossible, so such a
 post is skipped and shown as maybe sent.
 
+A [factory](factories.md#work-from-slack) can also take work from a
+channel's messages. That needs a bot token (a webhook cannot read) with:
+
+| Scope | For |
+|---|---|
+| `channels:history` | reading a public channel's messages (and checking a reply did not already go out) |
+| `groups:history` | the same, for a private channel |
+| `channels:read`, `groups:read` | only when the factory names the channel (`"#eng-requests"`) instead of its id |
+| `chat:write` | replying in the message's thread when the work starts and ends; without it the factory only reads |
+
+Invite the app to the channel (`/invite`). The factory reads the channel
+at most once a minute and waits out Slack's rate limits as Slack asks.
+
 Webhook:
 
 1. Open [Your Apps](https://api.slack.com/apps) → **Create New App → From

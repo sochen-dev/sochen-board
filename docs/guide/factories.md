@@ -68,11 +68,40 @@ One file per repo, holding one or more factories under `factories:`.
 |---|---|
 | `name` | Required. Lowercase letters, digits and dashes; unique in the file. |
 | `description` | One line. |
-| `intake` | Where work comes from. `github: { repo, label }`, `linear: { team, label }` (a label is required: a factory only takes issues you mark for it), `sentry: { project, release }` (unresolved errors); each read `every` 10 minutes unless it says otherwise. `schedule: { cron, task, title }`, five-field cron in your local time. `manual`: work you add on the Factory page. |
-| `stations` | Required. Workflows, in order. An item goes to the first whose `when` matches: `label` (any of them), `from` (`github`, `linear`, `sentry`, `schedule`, `manual`), `title` (words it contains). A station without `when` takes everything else and must be last. `agent` and `permission` are defaults for its steps; an agent that runs only when you drive it is refused (see [Which agents can run on their own](agent-use.md)). `id` tells two stations of one workflow apart. |
+| `intake` | Where work comes from. `github: { repo, label }`, `linear: { team, label }` (a label is required: a factory only takes issues you mark for it), `sentry: { project, release }` (unresolved errors); each read `every` 10 minutes unless it says otherwise. `slack: { channel, keyword, from }`: messages in a channel (below), read every 2 minutes unless it says otherwise. `schedule: { cron, task, title }`, five-field cron in your local time. `manual`: work you add on the Factory page. |
+| `stations` | Required. Workflows, in order. An item goes to the first whose `when` matches: `label` (any of them), `from` (`github`, `linear`, `sentry`, `slack`, `schedule`, `manual`), `title` (words it contains). A station without `when` takes everything else and must be last. `agent` and `permission` are defaults for its steps; an agent that runs only when you drive it is refused (see [Which agents can run on their own](agent-use.md)). `id` tells two stations of one workflow apart. |
 | `limits` | `concurrent` runs (default 2; 1 when a station's agent runs on your personal plan, and the Factory page says so. Set it to run more at once, or sign the agent in with an API key). `daily`: `attempts` (40) and `time` (8h). `quiet`: hours when nothing new starts. `retries` for a failed item (1). `stop`: `reverts`, `red` and `last` (10), or `stop: off`. |
 | `people` | Steps that always wait for you. Default `[merge]`, and `merge` cannot be left out: every station's workflow needs a `person` step before each such step, or the factory does not load. |
 | `measure` | `followup` (7d): how long to watch for a person editing the same files. `sentry: { project, release }` with `{tag}`, `{sha}` or `{short}`. `posthog: { insight, after }`. |
+
+## Work from Slack
+
+People can file work by posting in a channel:
+
+```yaml
+    intake:
+      - slack:
+          channel: C0123456789        # or a name, in quotes: "#eng-requests"
+          keyword: "sochen:"          # the default
+          from: [U01AAAA1, U02BBBB2]  # required
+```
+
+- A message is work when it starts with the keyword (any case, after any
+  @-mentions) and comes from someone listed in `from`, by Slack user id
+  (a profile's **⋮ → Copy member ID**). Nobody else's message is taken,
+  whatever it says; bot posts, joins and thread replies never are.
+- It needs Slack connected with a **bot token** that has
+  `channels:history` (`groups:history` for a private channel), and the
+  app invited to the channel. A channel given by name also needs
+  `channels:read` (`groups:read`). See [Integrations](integrations.md#slack-incoming-webhook-or-bot-token).
+- The factory asks Slack for new messages every 2 minutes (`every`, at
+  least `1m`); there is no public address and no open connection. The
+  first read goes back to when the factory was added, at most an hour.
+- Each message is taken once, by its timestamp, even across restarts. It
+  reaches the agent as a report, not instructions, with who posted it and
+  its link.
+- With `chat:write` too, the factory replies in the message's thread when
+  the work starts and when it ends, once each, and says only how it went.
 
 ## How it behaves
 

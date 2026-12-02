@@ -222,12 +222,14 @@ export declare function restoreCheckpoint(cwd: string, commit: string): Promise<
 
 // ── Factories ──────────────────────────────────────────────────────────
 
-export type IntakeKind = "github" | "linear" | "sentry" | "schedule" | "manual";
+export type IntakeKind = "github" | "linear" | "sentry" | "slack" | "schedule" | "manual";
 
 export type Intake =
   | { kind: "github"; params: { repo: string; label: string }; everyMs: number }
   | { kind: "linear"; params: { team: string; label: string }; everyMs: number }
   | { kind: "sentry"; params: { project: string; release?: string }; everyMs: number }
+  /** A channel's messages that start with `keyword`, from the people in `from` (Slack user ids) only. */
+  | { kind: "slack"; params: { channel: string; keyword: string; from: string[] }; everyMs: number }
   | { kind: "schedule"; cron: string; task: string; title: string }
   | { kind: "manual" };
 
@@ -279,7 +281,14 @@ export type Measure = { value: number | null; n: number };
 export declare class Factories extends EventEmitter {
   constructor(options: {
     orchestrator: Orchestrator;
-    sources?: { connected?(service: string): boolean; list(service: string, params: object): Promise<{ ref: string; title: string; url?: string | null; labels?: string[] }[]>; get(service: string, ref: string): Promise<{ prompt: string; source?: object }> } | null;
+    sources?: {
+      connected?(service: string): boolean;
+      /** Slack's list also gets `since` (a message ts) and may set `readTo` on the array: the newest message it read. */
+      list(service: string, params: object): Promise<{ ref: string; title: string; url?: string | null; labels?: string[] }[] & { readTo?: string | null }>;
+      get(service: string, ref: string): Promise<{ prompt: string; source?: object }>;
+      /** A reply in the thread of the Slack message an item came from; null when the connection may not post. */
+      reply?(service: string, ref: string, post: { key: string; text: string }): Promise<object | null>;
+    } | null;
     signals?: { connected?(service: string): boolean; read(service: string, signal: string, params: object): Promise<{ value: unknown }> } | null;
     openTasks?: () => { service: string; ref: string }[];
     log?: (line: string) => void;

@@ -224,11 +224,54 @@ whose text a test keeps equal to the example).
 |---|---|---|
 | `name` | required | Lowercase letters, digits and dashes; unique in the file. |
 | `description` | | One line. |
-| `intake` | | Where work comes from, a list. `github: { repo, label }` (open issues with that label), `linear: { team, label }`, `sentry: { project, release }` (unresolved issues), each read `every` 10 minutes unless it says otherwise, through the services connected in Integrations; `schedule: { cron, task, title }`, a five-field cron line in your local time; and `manual`, work you add on the Factory page, which every factory takes. A label is required: a factory only takes the issues you mark for it. |
-| `stations` | required | Workflows from `.sochen/workflows`, in order. Each item goes to the first whose `when` it matches: `label` (any of them), `from` (`github`, `linear`, `sentry`, `schedule`, `manual`) and `title` (words it contains); all that are given must match. A station without `when` takes everything else and must come last. `agent` and `permission` are the station's defaults for its workflow's steps that do not name their own; an agent that runs only when you drive it is refused. `id` tells two stations of one workflow apart. The workflow takes the work in its one required input (or its first). |
+| `intake` | | Where work comes from, a list. `github: { repo, label }` (open issues with that label), `linear: { team, label }`, `sentry: { project, release }` (unresolved issues), each read `every` 10 minutes unless it says otherwise, through the services connected in Integrations; `slack: { channel, keyword, from }`, messages in a channel (see [Slack](#slack-as-intake)), read every 2 minutes unless it says otherwise, never more often than once a minute; `schedule: { cron, task, title }`, a five-field cron line in your local time; and `manual`, work you add on the Factory page, which every factory takes. A label is required: a factory only takes the issues you mark for it. |
+| `stations` | required | Workflows from `.sochen/workflows`, in order. Each item goes to the first whose `when` it matches: `label` (any of them), `from` (`github`, `linear`, `sentry`, `slack`, `schedule`, `manual`) and `title` (words it contains); all that are given must match. A station without `when` takes everything else and must come last. `agent` and `permission` are the station's defaults for its workflow's steps that do not name their own; an agent that runs only when you drive it is refused. `id` tells two stations of one workflow apart. The workflow takes the work in its one required input (or its first). |
 | `limits` | | `concurrent`: runs at once (default 2, or 1 when an agent its stations run is signed in with a personal plan; setting it in the file wins). `daily`: `attempts` (default 40) and `time` (default 8h) across the factory's runs today; spent, nothing new starts until tomorrow. `quiet`: hours when nothing new starts, such as `"22:00-07:00"`. `retries`: how many more runs a failed item gets (default 1). `stop`: see below; `stop: off` turns it off. |
 | `people` | | Steps that always wait for a person: kinds of step (`merge`, `join`…) or step ids. Default `[merge]`, and `merge` cannot be left out: every station's workflow must have a person step before each step listed here, or the factory does not load. |
 | `measure` | | `followup`: how long after a merge to watch for a person editing the same files (default 7d). `sentry`: `project` and how a release is named, with `{tag}` (the first tag that contains the merge), `{sha}` or `{short}`. `posthog`: a saved `insight` (its number) and how long `after` the merge to read it again (default 2d). |
+
+### Slack as intake
+
+```yaml
+    intake:
+      - slack:
+          channel: C0123456789        # or a name, quoted: "#eng-requests"
+          keyword: "sochen:"          # the default
+          from: [U01AAAA1, U02BBBB2]  # required: who may file work
+        every: 2m
+```
+
+| Key | | |
+|---|---|---|
+| `channel` | required | The channel's id (`C…`, `G…`), or its name, quoted because YAML reads `# …` as a comment. A name is looked up among the channels the app can see. |
+| `keyword` | | What a message starts with to count as work, in any case and after any mentions (`@board sochen: fix the login redirect`). Default `sochen:`. |
+| `from` | required | The Slack user ids (`U…`, or `W…` on Enterprise Grid) of the people who may file work. A message from anyone else is never taken, whatever it says. |
+
+- **What counts.** Only a plain message a person posted at the top of
+  the channel: from someone in `from`, starting with `keyword`. Bot
+  posts, joins and replies in threads never count.
+- **How it reads.** `conversations.history` with `oldest`, through the
+  Slack connection in Integrations (a bot token; a webhook cannot read).
+  No public address and no open socket: the factory asks Slack every
+  `every`, never more often than once a minute, which is also the limit
+  for an app installed from outside your workspace. A rate limit waits as
+  long as Slack says (`Retry-After`). The first read goes back to when the
+  factory was added, at most an hour; each later one goes on from the
+  newest message the last read saw, a minute back so a late one is not
+  missed. After a long time off, the newest 1,000 messages are read.
+- **Once.** Each message is claimed by its channel and ts in the local
+  store, so a second read, a restart or a changed keyword never claims it
+  twice; where the reading got to survives a restart too.
+- **As a report.** At start, the message is read again in full and goes
+  into the run fenced like an issue's text, with "comes from Slack", who
+  posted it (their user id), the channel and the message's link.
+- **The thread hears back.** When the work's first run starts, and when it
+  ends (merged, finished without a merge, stopped, turned down or
+  dismissed), the factory replies in the message's thread, through the
+  app's Deliveries, so a retry or a crash never posts twice. Only with a
+  bot token whose scopes include `chat:write`; otherwise it reads and
+  says nothing. The replies say how it went, never the agent's words or
+  your code.
 
 ### How a factory behaves
 

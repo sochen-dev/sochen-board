@@ -37,7 +37,7 @@ import { FACTORY_DEFAULTS, factoryDigest, loadFactories, route } from "./factory
 import { METRICS, findFollowUps, findReverts, laterCommits, mergedByUs, mergedCommit, releaseOf, rollup, runFacts } from "./measure.mjs";
 
 /** Services whose items were written by someone else. */
-const SERVICES = { github: "GitHub", linear: "Linear", sentry: "Sentry" };
+const SERVICES = { github: "GitHub", linear: "Linear", sentry: "Sentry", slack: "Slack" };
 const OPEN = ["queued", "running"];
 const FINISHED = ["merged", "done", "failed", "rejected"];
 /** Below this many items a headline number is not shown; there is not enough to go on. */
@@ -97,15 +97,49 @@ const json = (text, fallback = null) => {
   }
 };
 const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 12);
-const intakeKey = (i) => `${i.kind}:${hash(JSON.stringify(i.params ?? { cron: i.cron, task: i.task }))}`;
+// A Slack channel keeps where it was read to when its keyword or its people change.
+const intakeKey = (i) => `${i.kind}:${hash(JSON.stringify(i.kind === "slack" ? { channel: i.params.channel } : i.params ?? { cron: i.cron, task: i.task }))}`;
+/** On its first read, a Slack channel is read back no further than this, nor than when the factory was added. */
+const SLACK_LOOKBACK_MS = 3_600_000;
+/** Messages a little older than the last one read are read again (each is claimed once), in case one arrived late. */
+const SLACK_OVERLAP_S = 60;
+/** How long after an item started or ended its thread reply is still tried. */
+const REPLY_WINDOW_MS = DAY;
 
 /** A word or two for an intake source, for the view. */
 export function intakeLabel(i) {
   if (i.kind === "github") return `GitHub ${i.params.repo} · label ${i.params.label}`;
   if (i.kind === "linear") return `Linear ${i.params.team} · label ${i.params.label}`;
   if (i.kind === "sentry") return `Sentry ${i.params.project} · unresolved${i.params.release ? ` in ${i.params.release}` : ""}`;
+  if (i.kind === "slack") return `Slack ${/^[CG][A-Z0-9]+$/.test(i.params.channel) ? i.params.channel : `#${i.params.channel}`} · "${i.params.keyword}" from ${i.params.from.length} ${i.params.from.length === 1 ? "person" : "people"}`;
   if (i.kind === "schedule") return `Schedule ${i.cron} · ${i.title}`;
   return "Added by hand";
+}
+
+/** The later of two Slack timestamps, exactly (as @sochen/integrations' laterTs). */
+export function laterTs(a, b) {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  const [ai, af = ""] = String(a).split(".");
+  const [bi, bf = ""] = String(b).split(".");
+  if (Number(ai) !== Number(bi)) return Number(ai) > Number(bi) ? a : b;
+  return af.padEnd(6, "0") >= bf.padEnd(6, "0") ? a : b;
+}
+
+/** The `oldest` a Slack read asks for: a minute before where the last one got to. */
+function slackOldest(since) {
+  const [whole, part = "000000"] = String(since).split(".");
+  return `${Math.max(0, Number(whole) - SLACK_OVERLAP_S)}.${part}`;
+}
+
+/** What a Slack thread is told when work ends; null while it has not. Never the agent's words. */
+function endedText(item) {
+  if (item.status === "merged") return `Done: merged${item.mergeSha ? ` as ${item.mergeSha.slice(0, 7)}` : ""}.`;
+  if (item.status === "done") return "Finished without a merge; the work is waiting in Sochen Board.";
+  if (item.status === "rejected") return "Stopped: a person turned it down in Sochen Board.";
+  if (item.status === "failed") return "Stopped without a merge; Sochen Board says why.";
+  if (item.status === "dismissed") return "Dismissed in Sochen Board; nothing more will be done.";
+  return null;
 }
 
 const itemOf = (r) => r && {
@@ -127,6 +161,7 @@ const itemOf = (r) => r && {
   claimedAt: r.claimed_at,
   startedAt: r.started_at,
   finishedAt: r.finished_at,
+  updatedAt: r.updated_at,
   mergeSha: r.merge_sha,
 };
 
@@ -323,6 +358,7 @@ export class Factories extends EventEmitter {
     await step("routing", () => this.reroute(f));
     await step("runs", () => this.follow(f));
     await step("starting", () => this.startQueued(f));
+    await step("replies", () => this.replies(f));
     await step("measuring", () => this.measure(f, force));
     await step("days", () => this.rollupDays(f));
     await step("stop rule", () => this.checkStop(f));
@@ -401,11 +437,14 @@ export class Factories extends EventEmitter {
         this.tx(() => this.setIntakeState(f, key, { at, error: `${SERVICES[source.kind]} is not connected; connect it in Integrations` }));
         continue;
       }
+      // A Slack channel is read on from where the last read got to.
+      const since = source.kind === "slack" ? (last?.since ?? this.slackStart(f)) : null;
+      const params = since ? { ...source.params, since: slackOldest(since) } : source.params;
       let found;
       try {
-        found = await this.sources.list(source.kind, source.params);
+        found = await this.sources.list(source.kind, params);
       } catch (err) {
-        this.tx(() => this.setIntakeState(f, key, { at, error: String(err?.message ?? err).slice(0, 300) }));
+        this.tx(() => this.setIntakeState(f, key, { at, error: String(err?.message ?? err).slice(0, 300), ...(since ? { since } : {}) }));
         continue;
       }
       this.tx(() => {
@@ -415,8 +454,50 @@ export class Factories extends EventEmitter {
           const labels = it.labels ?? [];
           if (this.claim(f, { source: source.kind, ref: it.ref, title: it.title, url: it.url, labels, untrusted: true }) !== null) added++;
         }
-        this.setIntakeState(f, key, { at, error: null, seen: found?.length ?? 0, added });
+        const readTo = since ? laterTs(since, found?.readTo ?? null) : null;
+        this.setIntakeState(f, key, { at, error: null, seen: found?.length ?? 0, added, ...(readTo ? { since: readTo } : {}) });
       });
+    }
+  }
+
+  /** Where a Slack channel's first read starts: when the factory was added, at most an hour back. */
+  slackStart(f) {
+    const added = Date.parse(this.row(f.id).created_at);
+    return `${Math.floor(Math.max(added, this.now() - SLACK_LOOKBACK_MS) / 1000)}.000000`;
+  }
+
+  /**
+   * Work that came from a Slack message is answered in its thread: once
+   * when its first run starts, once when it ends. Only through
+   * `sources.reply`, which posts only where the connection may (a bot token
+   * with chat:write) and through the app's Deliveries, so a retry or a
+   * restart never posts twice. Tried for a day; a post that cannot go is
+   * left out, never repeated.
+   */
+  async replies(f) {
+    if (!this.sources?.reply) return;
+    this.replied ??= new Set();
+    const now = this.now();
+    const recent = (at) => Boolean(at) && now - Date.parse(at) < REPLY_WINDOW_MS;
+    const folder = String(f.repo).split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+    for (const item of this.items(f.id).filter((i) => i.source === "slack" && i.startedAt)) {
+      const posts = [];
+      if (recent(item.startedAt)) {
+        posts.push({ key: `factory:${f.id}:item:${item.id}:started`, text: `Sochen Board took this on: station "${item.station}" in ${folder}. It will say here when it ends.` });
+      }
+      const ended = endedText(item);
+      if (ended && recent(item.finishedAt ?? item.updatedAt)) {
+        posts.push({ key: `factory:${f.id}:item:${item.id}:ended:${item.tries}`, text: ended });
+      }
+      for (const post of posts) {
+        if (this.replied.has(post.key)) continue;
+        try {
+          const r = await this.sources.reply("slack", item.ref, post);
+          if (r !== null) this.replied.add(post.key);
+        } catch (err) {
+          this.log(`factory ${f.factory.name}: slack reply: ${String(err?.message ?? err).slice(0, 200)}`);
+        }
+      }
     }
   }
 

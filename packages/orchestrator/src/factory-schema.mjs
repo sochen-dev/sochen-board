@@ -26,7 +26,13 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const STATION_ID = /^[a-z][a-z0-9-]{0,39}$/;
 const PERMISSIONS = ["read-only", "ask", "edits"];
 /** Where work can come in from: services, a schedule, or a person typing it. */
-export const INTAKE_KINDS = ["github", "linear", "sentry", "schedule", "manual"];
+export const INTAKE_KINDS = ["github", "linear", "sentry", "slack", "schedule", "manual"];
+/** A Slack channel: its id (C…, G…), or its name, with or without "#". */
+const SLACK_CHANNEL = /^(?:[CG][A-Z0-9]{6,}|#?[a-z0-9][a-z0-9._-]{0,79})$/;
+/** A Slack user id (U…, or W… on Enterprise Grid). */
+const SLACK_USER = /^[UW][A-Z0-9]{2,}$/;
+/** How often a Slack channel is read when the file does not say, and never more often than once a minute. */
+const SLACK_EVERY_MS = 2 * 60_000;
 /** What each service source takes, and which of it is required. */
 const SOURCE_PARAMS = {
   github: { keys: ["repo", "label"], required: ["repo", "label"] },
@@ -254,6 +260,33 @@ export function parseFactories(source, { file = null, agents = knownAgents(), wo
             const task = text(s.get("task"), "a schedule's task");
             const title = s.has("title") ? text(s.get("title"), "a schedule's title") : null;
             intake.push({ kind: "schedule", cron: cron ? parseCronSafe(cron) : null, task, title: title ?? (task ? task.split(/\r?\n/)[0].slice(0, 80) : null) });
+          } else if (kind === "slack") {
+            onlyKeys(fields, ["slack", "every"], "a slack intake");
+            const p = isEmpty(fields.get("slack").node) ? new Map() : entries(fields.get("slack").node, "a slack intake");
+            if (!p) continue;
+            onlyKeys(p, ["channel", "keyword", "from"], "a slack intake");
+            const at = where(fields.get("slack"));
+            let channel = null;
+            if (!p.has("channel")) error(at, 'a slack intake needs "channel": its id (C0123456789) or its name (#requests)');
+            else if (isEmpty(p.get("channel").node)) {
+              // In YAML, "# …" after a space is a comment.
+              error(where(p.get("channel")), 'slack\'s channel is empty; a name that starts with "#" needs quotes: "#requests"');
+            } else {
+              channel = text(p.get("channel"), "slack's channel");
+              if (channel && !SLACK_CHANNEL.test(channel)) error(where(p.get("channel")), "slack's channel is a channel id, such as C0123456789, or a name, such as #requests");
+            }
+            let keyword = "sochen:";
+            if (p.has("keyword")) {
+              keyword = text(p.get("keyword"), "slack's keyword");
+              if (keyword && keyword.length > 40) error(where(p.get("keyword")), "slack's keyword should be a short word, such as sochen:");
+            }
+            const from = words(p.get("from"), "slack's from");
+            if (!p.has("from") || !from.length) {
+              error(p.has("from") ? where(p.get("from")) : at, 'a slack intake needs "from": the Slack user ids (U0123ABCD) of the people who may file work; nothing from anyone else is taken');
+            }
+            for (const u of from) if (!SLACK_USER.test(u.value)) error(u.node, `"${u.value}" is not a Slack user id; they look like U0123ABCD (a profile's "Copy member ID")`);
+            const everyMs = duration(fields.get("every"), "every", SLACK_EVERY_MS, 60_000);
+            intake.push({ kind, params: { channel: channel ? channel.replace(/^#/, "") : null, keyword, from: [...new Set(from.map((u) => u.value))] }, everyMs });
           } else {
             onlyKeys(fields, [kind, "every"], `a ${kind} intake`);
             const spec = SOURCE_PARAMS[kind];

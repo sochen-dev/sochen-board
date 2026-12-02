@@ -11,7 +11,7 @@ import { ago, api, duration, folderName, isError, type AppState, type FactoryIte
 import type { Navigate } from "../Shell";
 import { AutomationAgents, Chip, useAction } from "../ui";
 
-const SOURCE: Record<string, string> = { github: "GitHub", linear: "Linear", sentry: "Sentry", schedule: "Schedule", manual: "Added" };
+const SOURCE: Record<string, string> = { github: "GitHub", linear: "Linear", sentry: "Sentry", slack: "Slack", schedule: "Schedule", manual: "Added" };
 const STATUS: Record<FactoryItem["status"], { label: string; tone: "pass" | "failed" | "plain" }> = {
   queued: { label: "queued", tone: "plain" },
   running: { label: "running", tone: "plain" },

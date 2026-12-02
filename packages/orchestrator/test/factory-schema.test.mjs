@@ -98,7 +98,7 @@ test("mistakes come back all at once, each on its line, in plain words", () => {
     '4:17 a github intake needs "label": a factory takes only the issues you label for it, such as agent',
     "4:25 a GitHub repo looks like owner/repo",
     "5:27 the minute should be from 0 to 59, not 61",
-    '6:9 an intake source needs one of "github", "linear", "sentry", "schedule", "manual"',
+    '6:9 an intake source needs one of "github", "linear", "sentry", "slack", "schedule", "manual"',
     '8:19 there is no workflow "nope" in .sochen/workflows; there is "implement-review-merge", "fix-with-test"',
     '9:9 station "implement-review-merge" comes after "nope", which takes everything, so no work would reach it',
     '10:9 station "fix-with-test" comes after "implement-review-merge", which takes everything, so no work would reach it',

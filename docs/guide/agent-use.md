@@ -9,17 +9,22 @@ the agent in **New task**, **Agents and settings** and the first-run setup.
 An agent is one of two kinds:
 
 - **May run on its own.** Workflows, factories (scheduled ones too),
-  **Then…** steps, second-agent reviews, handoffs and teammates' requests
-  may start it.
+  **Then…** steps, second-agent reviews, handoffs, teammates' requests
+  and messages from other agents ([the inbox](inbox.md)) may start or
+  prompt it.
 - **Only when you drive it.** You start it yourself from **New task**, and
   every prompt it gets is one you typed. Sochen Board refuses anything
   else, in the app itself and not just on the page: a workflow or factory
   file naming it lists an error with the step, the agent and why; a
   **Then…** step, a review, a handoff or a teammate's request is refused;
-  it is never retried, restarted or resumed on its own (after a restart,
-  **Threads** offers **Continue** instead). The repo's tests still run
-  after every turn and show their result; they just never send the next
-  prompt.
+  a message from another agent, yours or a teammate's, is refused with
+  the reason (your own messages from the inbox reach it); it is never
+  retried, restarted or resumed on its own (after a restart, **Threads**
+  offers **Continue** instead). The repo's tests still run after every
+  turn and show their result; they just never send the next prompt.
+  Accepting a teammate's handoff ([Teams](teams.md#hand-a-task-off)) is
+  your own start: you pick the agent and read, and may change, the
+  prompt it starts with, so any of your agents can take it.
 
 ## The rules
 

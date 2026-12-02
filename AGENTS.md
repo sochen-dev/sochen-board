@@ -53,7 +53,11 @@ agent. Read them before your first change.
   sends. Teams live in `team.mjs` (membership, the mailbox loop,
   requests), `team-crypto.mjs` (node:crypto only), `team-vault.mjs`
   (safeStorage), `team-share.mjs` (what a teammate sees), `conflicts.mjs`
-  (the radar) and `team-board.mjs` (Needs you, notifications, prompts). The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
+  (the radar), `team-board.mjs` (Needs you, notifications, prompts) and
+  `handoff.mjs` (what a handoff carries, and the prompt it starts with).
+  The inbox is `inbox.mjs` (who may make an agent act, delivery between
+  turns, events in the store) and `inbox-mcp.mjs` (its tools for launched
+  agents: MCP over HTTP on 127.0.0.1, a token per task). The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
   icons` writes every icon file from it.
 
 - `crates/pagefault` (Rust, the root `Cargo.toml` workspace with a
@@ -157,6 +161,20 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
   seals it to their own key; the team key carries only broadcasts. A
   task's title is shared only when the person named it.
   Team secrets go only in the safeStorage vault, never the store.
+  A handoff carries only the parts the person ticked in its preview
+  (`buildHandoff` in `handoff.mjs`), and starts nothing until its person
+  accepts it in Needs you with a repo, an agent and the first prompt in
+  view; that start is the person's (`by: "person"`).
+- **Messages never make an agent act on someone else's say.** `inbox.mjs`
+  decides, never the sender: a message to a task from another agent or
+  a teammate waits for the person's Deliver (the person may let their own
+  agents through, per task; never a teammate's), an agent that runs only
+  when the person drives it takes no message from any agent, and nothing
+  an agent writes leaves the computer until the person chooses Send. A
+  message reaches an agent only between turns, as its next prompt, and
+  anyone's words but the person's are fenced as theirs. These are
+  answered in the main window only (`act` checks which window asks).
+  An agent writes only as itself: the inbox's MCP token is per task.
 - **The event log is append-only.** Write state as events through the
   store; derive views from them.
 

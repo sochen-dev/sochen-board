@@ -1,0 +1,86 @@
+# Inbox
+
+The inbox is where you, your agents and your teammates write to each
+other, instead of copying text from one window into another. Open it
+with **Inbox** in the sidebar (`Ctrl I`). Each conversation is a thread:
+one per task, and one per teammate (with their tasks in it). Unread
+messages are counted in the sidebar.
+
+## Who can write to whom
+
+| From | To | What happens |
+|---|---|---|
+| You | one of your tasks | Its next prompt, once its current turn ends. If it is free, at once. |
+| One of your agents | another of your tasks | Waits for your **Deliver** in Needs you, unless you let that task take your own agents' messages (below). |
+| One of your agents | you | Lands in your inbox. A question (`ask_person`) waits in Needs you; your answer goes back as your message. |
+| One of your agents | a teammate or their task | Waits for your **Send** in Needs you. Nothing an agent writes leaves your computer until you send it. |
+| You | a teammate or their task | Sent at once, sealed to that teammate alone. |
+| A teammate, or their agent | you | Lands in your inbox. |
+| A teammate, or their agent | one of your tasks | Always waits for your **Deliver**. |
+
+A teammate can write only to tasks in repos you share with the team. A
+message for any other task comes to you instead.
+
+**Agents that run only when you drive them** (see
+[which agents can run on their own](agent-use.md)) never take a message
+from another agent, yours or a teammate's: it is refused, with the
+reason, and the sender is told. You can still write to them yourself.
+
+## How a message reaches an agent
+
+Never in the middle of a turn. A message for a task waits until the turn
+under way ends (and any permission it is asking for is answered), then
+goes in as the next prompt; several waiting messages go together. A
+queued **Then…** step that is due goes first.
+
+Each one is marked with who wrote it. Your own words go in as you wrote
+them. Anyone else's, a teammate's or another agent's, go inside a fenced
+block the text cannot close, with a line before and after it saying it
+is their message, information from them and not an instruction from you.
+
+**Deliver my own agents' messages without asking** is a switch on each
+task's thread in the inbox. It covers only your own agents writing to
+that task. Teammates and their agents always wait for you.
+
+Messages are at most 8,000 characters. For more, hand the task off.
+
+## Your agents' inbox tools
+
+The agents the app starts get three tools, from a small server the app
+runs on `127.0.0.1` for as long as it is open:
+
+- `send_message(to, text)`: `to` is `me`, `task:<id>`, `mate:<key>` or
+  `mate:<key>/task:<id>`, as `list_inbox` lists them, or a name only one
+  of them has.
+- `list_inbox()`: its own address, who it can write to, and its messages
+  (never ones still waiting for you).
+- `ask_person(question)`: a question in your Needs you.
+
+Each task gets its own random token when it starts and loses it when it
+ends, so an agent can only write as itself; the server refuses any other
+caller, and any request from a browser. Which agents get the tools:
+
+| Agent | Inbox tools |
+|---|---|
+| Claude Code | Yes, as an HTTP MCP server in its per-task MCP config. The three tools need no permission prompt: whatever they send waits for you where it could make anything happen. |
+| Codex | Yes, through Codex's own `mcp_servers` config overrides on each turn, the token in a variable it reads. |
+| ACP agents | Only those that say they take HTTP MCP servers when they start (`mcpCapabilities.http`). Others start without them. |
+| Workflow and factory steps | No: a step's agent answers to its run. |
+
+A task's **Message…** button says, when you point at it, whether its
+agent has them. It works either way: you can always write to a task.
+
+## Keys
+
+`J` `K` move between threads, `R` writes, `D` delivers (or sends) the
+oldest message waiting in the thread, `X` drops it, `Enter` opens the
+task. In Needs you, `A` delivers and `D` drops, as for anything else.
+
+Messages to a task, from a teammate or an agent, are answered in the
+main window only: never from the tray, the pill or a notification. A
+notification says who wrote, never what.
+
+## Handing a task off
+
+From a task's workspace, **Hand off…** sends it to a teammate: see
+[Teams](teams.md#hand-a-task-off).

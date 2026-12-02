@@ -10,12 +10,13 @@ Short pages for using Sochen Board, in the order you will need them.
 5. [Workflows](workflows.md)
 6. [Factories](factories.md), with a `factory.yaml` reference.
 7. [Integrations](integrations.md): GitHub, Linear, Sentry, PostHog, HubSpot and Slack tokens, step by step.
-8. [Teams](teams.md): the Linux keyring, and running your own relay.
+8. [Teams](teams.md): the Linux keyring, running your own relay, and handing a task off.
+   [Inbox](inbox.md): messages between you, your agents and teammates.
 9. [Context help](context-help.md)
 10. [Privacy](privacy.md): exactly what leaves your computer.
 11. [Troubleshooting](troubleshooting.md)
 
 The section keys in the app are `Ctrl 1` to `Ctrl 9`: Timeline, Needs you,
 Threads, Workflows, Repos, Team, Agents and settings, Integrations,
-Factory. `Ctrl K` jumps to a task, `Ctrl N` starts one, and
+Factory; `Ctrl I` opens the Inbox. `Ctrl K` jumps to a task, `Ctrl N` starts one, and
 `Ctrl Shift Space` opens the popup from anywhere.

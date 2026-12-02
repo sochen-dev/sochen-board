@@ -28,6 +28,8 @@ import { MAX_MESSAGE } from "./inbox.mjs";
 export const PATH = "/mcp";
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 64 * 1024;
+/** The most requests one JSON-RPC batch may hold; a bigger one is refused whole. */
+export const MAX_BATCH = 16;
 
 const hash = (token) => createHash("sha256").update(String(token)).digest("hex");
 
@@ -105,9 +107,12 @@ export function startInboxMcp({ inbox, log = () => {}, host = "127.0.0.1" }) {
   };
 
   async function rpc(msg, taskId) {
-    const reply = (result) => ({ jsonrpc: "2.0", id: msg.id, result });
-    const fail = (code, message) => ({ jsonrpc: "2.0", id: msg.id ?? null, error: { code, message } });
-    if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return fail(-32600, "not a JSON-RPC request");
+    // Anything but an object (null, a number, a list inside a batch) is no request, and has no id to answer.
+    const request = msg !== null && typeof msg === "object" && !Array.isArray(msg);
+    const id = request && (typeof msg.id === "string" || typeof msg.id === "number") ? msg.id : null;
+    const reply = (result) => ({ jsonrpc: "2.0", id, result });
+    const fail = (code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
+    if (!request || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return fail(-32600, "not a JSON-RPC request");
     if (msg.id === undefined || msg.id === null) return null; // a notification: nothing to answer
     switch (msg.method) {
       case "initialize": {
@@ -130,7 +135,18 @@ export function startInboxMcp({ inbox, log = () => {}, host = "127.0.0.1" }) {
     }
   }
 
-  const server = createServer(async (req, res) => {
+  const server = createServer((req, res) => {
+    // Nothing a caller sends may throw out of here: that would leave it waiting and the app with an unhandled rejection.
+    handle(req, res).catch((err) => {
+      log(`inbox tools: ${err?.message ?? err}`);
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32603, message: "internal error" } }));
+      } else res.destroy();
+    });
+  });
+
+  async function handle(req, res) {
     const send = (status, body = null, headers = {}) => {
       res.writeHead(status, { ...(body ? { "content-type": "application/json" } : {}), "cache-control": "no-store", ...headers });
       res.end(body ? JSON.stringify(body) : undefined);
@@ -154,11 +170,18 @@ export function startInboxMcp({ inbox, log = () => {}, host = "127.0.0.1" }) {
     } catch {
       return send(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
     }
-    const list = Array.isArray(body) ? body : [body];
-    const answers = (await Promise.all(list.map((m) => rpc(m, taskId)))).filter(Boolean);
+    const batch = Array.isArray(body);
+    if (batch && !body.length) return send(400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "an empty batch" } });
+    if (batch && body.length > MAX_BATCH) return send(400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: `a batch holds at most ${MAX_BATCH} requests` } });
+    // One after another: each call sees what the one before it did (the per-task limits count them).
+    const answers = [];
+    for (const m of batch ? body : [body]) {
+      const answer = await rpc(m, taskId);
+      if (answer) answers.push(answer);
+    }
     if (!answers.length) return send(202);
-    return send(200, Array.isArray(body) ? answers : answers[0]);
-  });
+    return send(200, batch ? answers : answers[0]);
+  }
   server.requestTimeout = 30_000;
   server.headersTimeout = 10_000;
 

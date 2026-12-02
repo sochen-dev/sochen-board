@@ -58,7 +58,13 @@ runs on `127.0.0.1` for as long as it is open:
 
 Each task gets its own random token when it starts and loses it when it
 ends, so an agent can only write as itself; the server refuses any other
-caller, and any request from a browser. Which agents get the tools:
+caller, and any request from a browser. It also keeps an agent from
+flooding you: one task may have at most 20 messages waiting on someone
+(for your OK, a turn's end or your answer) and ask you at most 5
+questions a minute; past that the tool answers with an error saying why,
+and nothing reaches Needs you. A request batch holds at most 16 calls. A
+message that waits for you never drops out of view, however many come
+after it. Which agents get the tools:
 
 | Agent | Inbox tools |
 |---|---|

@@ -386,6 +386,21 @@ test("the inbox is derived from its events, without touching the task list", asy
   assert.equal(store.events().filter((e) => e.kind.startsWith("inbox-")).length, 7);
 });
 
+test("a read of the inbox keeps every message still waiting on someone, however many came after it", async (t) => {
+  const { store, cleanup } = await tempStore();
+  t.after(cleanup);
+  store.appendEvent({ kind: "inbox-message", payload: { message: { id: "old-held", thread: "task:a", at: "2026-01-01T00:00:00.000Z", text: "wait for me", state: "held" } } });
+  store.appendEvent({ kind: "inbox-message", payload: { message: { id: "old-asked", thread: "task:a", at: "2026-01-01T00:00:01.000Z", text: "a question", state: "asked" } } });
+  store.appendEvent({ kind: "inbox-message", payload: { message: { id: "old-done", thread: "task:a", at: "2026-01-01T00:00:02.000Z", text: "done", state: "delivered" } } });
+  for (let i = 0; i < 30; i++) store.appendEvent({ kind: "inbox-message", payload: { message: { id: `new-${i}`, thread: "task:b", at: `2026-02-01T00:00:${String(i).padStart(2, "0")}.000Z`, text: "flood", state: "unread" } } });
+  const rows = store.inbox({ limit: 10 });
+  assert.deepEqual(rows.slice(0, 2).map((m) => m.id), ["old-held", "old-asked"], "oldest first, still there");
+  assert.equal(rows.length, 12);
+  assert.ok(!rows.some((m) => m.id === "old-done"), "a settled one may drop out");
+  store.appendEvent({ kind: "inbox-state", payload: { id: "old-held", state: "dropped" } });
+  assert.ok(!store.inbox({ limit: 10 }).some((m) => m.id === "old-held"));
+});
+
 test("auto-delivery from the person's own agents is a per-task choice that can be taken back", async (t) => {
   const { store, cleanup } = await tempStore();
   t.after(cleanup);

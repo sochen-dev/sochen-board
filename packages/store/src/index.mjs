@@ -103,6 +103,8 @@ const taskRow = (r) => ({
   updatedAt: r.updated_at,
 });
 
+/** Inbox states that still wait on someone: never left out of a read of the inbox. */
+export const INBOX_PENDING = ["held", "queued", "asked", "sending"];
 const inboxRow = (r) => ({ ...parse(r.message), state: r.state, reason: r.reason ?? null, read: r.read === 1, updatedAt: r.updated_at });
 
 const TASK_COLUMNS =`t.id, t.title, t.agent, t.status, t.verdict, t.last_prompt, t.last_reply,
@@ -305,12 +307,18 @@ class Store {
 
   /**
    * The inbox (see migrations/0006_inbox.sql): the newest `limit`
-   * messages, oldest first, each with where it is now and whether the
-   * person has read its thread.
+   * messages, and every one still waiting on someone however old
+   * (INBOX_PENDING; 0007_inbox_pending.sql), oldest first, each with where
+   * it is now and whether the person has read its thread.
    */
   inbox({ limit = 500 } = {}) {
-    return this.sql("SELECT * FROM (SELECT *, rowid AS seq FROM inbox_messages ORDER BY at DESC, rowid DESC LIMIT ?) ORDER BY at, seq")
-      .all(limit)
+    return this.sql(
+      `SELECT *, rowid AS seq FROM inbox_messages
+       WHERE rowid IN (SELECT rowid FROM inbox_messages ORDER BY at DESC, rowid DESC LIMIT ?)
+          OR state IN (${INBOX_PENDING.map(() => "?").join(", ")})
+       ORDER BY at, seq`,
+    )
+      .all(limit, ...INBOX_PENDING)
       .map(inboxRow);
   }
 

@@ -36,6 +36,11 @@ import { UNTITLED } from "./team-share.mjs";
 export const MAX_MESSAGE = 8_000;
 /** Messages a task's list_inbox shows, newest last. */
 const LISTED = 30;
+/** The most messages one task's agent may have waiting on someone (held, queued or asked) at once. */
+export const MAX_PENDING = 20;
+/** The most questions one task's agent may ask the person a minute. */
+export const MAX_ASKS = 5;
+const ASK_WINDOW_MS = 60_000;
 
 const KEY = /^[A-Za-z0-9_-]{43}$/;
 const TASK = /^[\w-]{1,64}$/;
@@ -167,6 +172,7 @@ export class Inbox extends EventEmitter {
     this.person = person;
     this.now = now;
     this.log = log;
+    this.asks = new Map(); // task id → when its agent asked the person, in the last minute
   }
 
   // ── Records ────────────────────────────────────────────────────────
@@ -281,6 +287,7 @@ export class Inbox extends EventEmitter {
   async send({ from, to, text, question = false }) {
     const sender = this.party(from);
     const words = messageText(text);
+    if (sender.kind === "agent") this.withinLimits(sender, question);
     const address = this.resolve(to, from?.kind === "agent" ? from.taskId : null);
     if (address === sender.address) throw new Error(sender.address === ME ? "that is you" : "that is this task");
     const target = parseAddress(address);
@@ -315,6 +322,27 @@ export class Inbox extends EventEmitter {
     const m = this.record({ ...out, state: "sending" });
     await this.transmit(m);
     return this.get(m.id);
+  }
+
+  /**
+   * An agent may have only so many messages waiting on someone at once, and
+   * ask the person only so often: a loop or a flood stops at the tool, with
+   * a reason it can read, before it fills Needs you.
+   */
+  withinLimits(sender, question) {
+    const waiting = this.all().filter((m) => m.from?.address === sender.address && ["held", "queued", "asked"].includes(m.state)).length;
+    if (waiting >= MAX_PENDING) {
+      throw new Error(`${waiting} of this task's messages are still waiting for the person or a turn's end, and ${MAX_PENDING} is the most: wait until they are answered, delivered or dropped before sending more.`);
+    }
+    if (!question) return;
+    const id = sender.task.id;
+    const now = this.now();
+    const recent = (this.asks.get(id) ?? []).filter((t) => now - t < ASK_WINDOW_MS);
+    if (recent.length >= MAX_ASKS) {
+      this.asks.set(id, recent);
+      throw new Error(`this task asked the person ${recent.length} questions in the last minute, and ${MAX_ASKS} is the most: put what you need in one question, or wait for an answer.`);
+    }
+    this.asks.set(id, [...recent, now]);
   }
 
   /** Where a message from `sender` to one of this computer's tasks goes first. */

@@ -6,8 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { openStore } from "@sochen/store";
-import { Inbox } from "../main/inbox.mjs";
-import { PATH, TOOLS, startInboxMcp } from "../main/inbox-mcp.mjs";
+import { Inbox, MAX_ASKS, MAX_PENDING } from "../main/inbox.mjs";
+import { MAX_BATCH, PATH, TOOLS, startInboxMcp } from "../main/inbox-mcp.mjs";
 
 function setup() {
   const prompts = [];
@@ -128,4 +128,98 @@ test("the tools: list_inbox, ask_person into Needs you, and a refused or too-lon
   assert.match(long.body.result.content[0].text, /at most 8,000 characters/);
   const nobody = await rpc(server.url, token, "tools/call", { name: "send_message", arguments: { to: "someone else", text: "hi" } });
   assert.equal(nobody.body.result.isError, true);
+});
+
+/** A POST of `text` exactly as given, for bodies JSON.stringify would not make. */
+function raw(url, token, text) {
+  const u = new URL(url);
+  return new Promise((resolve, reject) => {
+    const req = request({ host: u.hostname, port: u.port, path: u.pathname, method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` } }, (res) => {
+      let data = "";
+      res.on("data", (c) => (data += c));
+      res.on("end", () => resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null }));
+    });
+    req.on("error", reject);
+    req.end(text);
+  });
+}
+
+test("a body that is no request (null, [null], a number, a string) gets a JSON-RPC error, never a hang", async (t) => {
+  const { inbox } = setup();
+  const server = await startInboxMcp({ inbox });
+  t.after(() => server.stop());
+  const { token } = server.open("t1");
+  for (const text of ["null", "7", '"hello"', "true"]) {
+    const r = await raw(server.url, token, text);
+    assert.equal(r.status, 200, text);
+    assert.deepEqual(r.body, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "not a JSON-RPC request" } }, text);
+  }
+  const batch = await raw(server.url, token, '[null, 1, [], {"jsonrpc":"2.0","id":3,"method":"ping"}]');
+  assert.equal(batch.status, 200);
+  assert.deepEqual(batch.body.map((a) => [a.id, a.error?.code ?? "ok"]), [[null, -32600], [null, -32600], [null, -32600], [3, "ok"]]);
+  // A request whose id is an object is answered with no id, not with the object back.
+  const odd = await raw(server.url, token, '{"jsonrpc":"2.0","id":{"x":1},"method":"nope"}');
+  assert.equal(odd.body.id, null);
+  // And it still answers.
+  assert.equal((await rpc(server.url, token, "ping")).status, 200);
+});
+
+test("a batch holds at most MAX_BATCH requests; an empty or bigger one is refused whole", async (t) => {
+  const { inbox } = setup();
+  const server = await startInboxMcp({ inbox });
+  t.after(() => server.stop());
+  const { token } = server.open("t1");
+  const ping = (id) => ({ jsonrpc: "2.0", id, method: "ping" });
+  const empty = await raw(server.url, token, "[]");
+  assert.equal(empty.status, 400);
+  assert.equal(empty.body.error.code, -32600);
+  const big = await raw(server.url, token, JSON.stringify(Array.from({ length: MAX_BATCH + 1 }, (_, i) => ping(i))));
+  assert.equal(big.status, 400);
+  assert.match(big.body.error.message, new RegExp(`at most ${MAX_BATCH} requests`));
+  const ok = await raw(server.url, token, JSON.stringify(Array.from({ length: MAX_BATCH }, (_, i) => ping(i))));
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.length, MAX_BATCH);
+});
+
+test("an agent may have only MAX_PENDING messages waiting, and ask only MAX_ASKS questions a minute; the tool says why", async (t) => {
+  let now = Date.parse("2026-12-01T10:00:00Z");
+  const tasks = new Map([
+    ["t1", { id: "t1", name: "Add multiply", label: "Claude Code", named: true, interactive: false, status: "working", blocked: false }],
+    ["t2", { id: "t2", name: "Write docs", label: "Claude Code", named: true, interactive: false, status: "working", blocked: false }],
+  ]);
+  const inbox = new Inbox({
+    store: openStore(":memory:"),
+    tasks: { get: (id) => tasks.get(id) ?? null, list: () => [...tasks.values()], prompt: () => {} },
+    team: { ready: () => false, nameOf: () => null, mates: () => [], shared: () => false, send: async () => {} },
+    person: () => "Riya",
+    now: () => now,
+  });
+  const server = await startInboxMcp({ inbox });
+  t.after(() => server.stop());
+  const { token } = server.open("t1");
+  const tool = async (name, args) => (await rpc(server.url, token, "tools/call", { name, arguments: args })).body.result;
+
+  // Questions: MAX_ASKS in a minute, then a clear error; a minute later, again.
+  for (let i = 0; i < MAX_ASKS; i++) assert.equal((await tool("ask_person", { question: `q${i}?` })).isError, undefined);
+  const sixth = await tool("ask_person", { question: "one more?" });
+  assert.equal(sixth.isError, true);
+  assert.match(sixth.content[0].text, new RegExp(`asked the person ${MAX_ASKS} questions in the last minute, and ${MAX_ASKS} is the most`));
+  now += 61_000;
+  assert.equal((await tool("ask_person", { question: "later?" })).isError, undefined);
+
+  // Messages waiting on someone, questions included: at most MAX_PENDING.
+  const waiting = () => inbox.all().filter((m) => m.from.address === "task:t1" && ["held", "asked", "queued"].includes(m.state)).length;
+  while (waiting() < MAX_PENDING) assert.equal((await tool("send_message", { to: "task:t2", text: `note ${waiting()}` })).isError, undefined);
+  const over = await tool("send_message", { to: "task:t2", text: "one too many" });
+  assert.equal(over.isError, true);
+  assert.match(over.content[0].text, new RegExp(`${MAX_PENDING} of this task's messages are still waiting`));
+  // A batch cannot get round it: each call in it is counted.
+  const batch = await raw(server.url, token, JSON.stringify([1, 2, 3].map((id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "send_message", arguments: { to: "task:t2", text: "x" } } }))));
+  assert.ok(batch.body.every((a) => a.result.isError === true));
+  assert.equal(waiting(), MAX_PENDING);
+  // Once the person deals with one, there is room for one more.
+  inbox.drop(inbox.all().find((m) => m.from.address === "task:t1" && m.state === "held").id);
+  assert.equal((await tool("send_message", { to: "task:t2", text: "room now" })).isError, undefined);
+  // Needs you holds just those: the flood stopped at the tool.
+  assert.equal(inbox.needs().length, MAX_PENDING);
 });

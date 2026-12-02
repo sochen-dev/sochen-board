@@ -9,6 +9,10 @@
  *   [ask]   ask permission to run a command first
  *   [slow]  keep working for a long while
  *   [red]   leave a failing test behind
+ *
+ * Like Claude Code, it takes a message written while it works after the
+ * step it is on (and says so), echoes each message it takes when started
+ * with --replay-user-messages, and ends the turn on an interrupt.
  */
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,6 +28,13 @@ const argv = process.argv.slice(2);
 const SID = `demo-${process.pid}`;
 const model = argv.includes("--model") ? argv[argv.indexOf("--model") + 1] : "demo-model";
 let n = 0;
+const replay = argv.includes("--replay-user-messages");
+let running = false;
+let generation = 0; // the turn under way; an interrupt moves it on
+const inbox = []; // messages written while a turn runs
+const STOPPED = Symbol("stopped");
+const echo = (msg) => replay && send({ ...msg, session_id: SID, isReplay: true });
+const textOf = (msg) => (msg.message?.content ?? []).map((b) => b.text ?? "").join(" ");
 
 send({ type: "system", subtype: "init", session_id: SID, model, cwd: process.cwd(), tools: ["Read", "Edit", "Bash", "TodoWrite"] });
 
@@ -31,8 +42,15 @@ const say = (text) => send({ type: "assistant", session_id: SID, message: { role
 async function tool(name, input, result, { error = false, wait = 400 } = {}) {
   const id = `toolu_${++n}`;
   send({ type: "assistant", session_id: SID, message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
+  const mine = generation;
   await sleep(wait);
+  if (mine !== generation) throw STOPPED;
   send({ type: "user", session_id: SID, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: error, content: result }] } });
+  // A message that came in while that ran is taken now, in this turn.
+  for (const m of inbox.splice(0)) {
+    echo(m);
+    say(`Noted: "${textOf(m).slice(0, 120)}". Carrying on with that in mind.`);
+  }
 }
 const plan = (items, done) => tool("TodoWrite", { todos: items.map((content, i) => ({ content, status: i < done ? "completed" : i === done ? "in_progress" : "pending" })) }, "ok", { wait: 50 });
 
@@ -56,7 +74,21 @@ function write(rel, text) {
   writeFileSync(join(process.cwd(), rel), text);
 }
 
-async function turn(text) {
+async function turn(msg) {
+  running = true;
+  const mine = ++generation;
+  echo(msg);
+  try {
+    await work(textOf(msg));
+  } catch (err) {
+    if (err !== STOPPED) throw err;
+  }
+  if (mine !== generation) return;
+  running = false;
+  if (inbox.length) turn(inbox.shift());
+}
+
+async function work(text) {
   const steps = ["Read the code and the test that covers it", "Make the change", "Run the tests"];
   await plan(steps, 0);
   say("Reading the code first.");
@@ -71,7 +103,9 @@ async function turn(text) {
   await plan(steps, 1);
   if (text.includes("[slow]")) {
     for (let i = 0; i < 90; i++) {
+      const mine = generation;
       await sleep(20_000);
+      if (mine !== generation) throw STOPPED;
       await tool("Grep", { pattern: `price${i}` }, "no matches", { wait: 100 });
     }
   }
@@ -99,6 +133,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } catch {
     return;
   }
-  if (msg.type === "user") turn((msg.message?.content ?? []).map((b) => b.text ?? "").join(" "));
+  if (msg.type === "user") {
+    if (running) inbox.push(msg);
+    else turn(msg);
+  }
+  if (msg.type === "control_request" && msg.request?.subtype === "interrupt") {
+    send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { still_queued: [] } } });
+    if (!running) return;
+    generation++;
+    running = false;
+    inbox.splice(0);
+    send({ type: "user", session_id: SID, message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+    send({ type: "result", subtype: "error_during_execution", is_error: true, session_id: SID, usage: { output_tokens: 0 } });
+  }
 });
 process.on("SIGTERM", () => process.exit(0));

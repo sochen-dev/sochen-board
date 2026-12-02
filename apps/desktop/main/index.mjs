@@ -1526,7 +1526,9 @@ function registerIpc() {
     away = null;
   });
   mutation("digest:clear", () => gate.clear());
-  mutation("task:prompt", (id, text) => promptOrQueue(id, text));
+  // The person typing in a task is them stepping in: its inbox auto budgets start again.
+  const stepIn = (id) => inbox?.personActed(String(id));
+  mutation("task:prompt", (id, text) => (stepIn(id), promptOrQueue(id, text)));
   mutation("task:comment", (id, { path, line, text, code = "" } = {}) => {
     const words = String(text ?? "").trim();
     if (!words) throw new Error("write the comment first");
@@ -1534,13 +1536,13 @@ function registerIpc() {
     const quoted = code ? `\n\n\`\`\`\n${String(code).slice(0, 2000)}\n\`\`\`` : "";
     return promptOrQueue(id, `A comment on ${where}:${quoted}\n\n${words}`, { comment: { path, line, text: words } });
   });
-  mutation("task:enqueue", (id, text) => session(id).enqueue(text));
+  mutation("task:enqueue", (id, text) => (stepIn(id), session(id).enqueue(text)));
   // Into the running turn, or stop it and send next; the fleet's "steer" event journals it.
-  mutation("task:steer", (id, text, how) => ownTask(id).steer(text, { how: how === "stop" ? "stop" : "now", by: "person" }));
+  mutation("task:steer", (id, text, how) => (stepIn(id), ownTask(id).steer(text, { how: how === "stop" ? "stop" : "now", by: "person" })));
   mutation("task:dequeue", (id, index) => session(id).dequeue(index));
   mutation("task:editQueued", (id, index, text) => ownTask(id).editQueued(index, text));
   mutation("task:moveQueued", (id, from, to) => ownTask(id).moveQueued(from, to));
-  mutation("task:sendNext", (id) => session(id).sendNext());
+  mutation("task:sendNext", (id) => (stepIn(id), session(id).sendNext()));
   mutation("task:cancel", (id) => session(id).cancel());
   mutation("task:close", (id) => {
     closeTask(id);

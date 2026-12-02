@@ -42,6 +42,14 @@ is their message, information from them and not an instruction from you.
 task's thread in the inbox. It covers only your own agents writing to
 that task. Teammates and their agents always wait for you.
 
+Even with it on, two tasks pass each other at most 8 messages on their
+own; after that, every further message between those two waits for your
+**Deliver**, with a note saying why, so two agents with the switch on
+cannot keep prompting each other on your plan. The count starts again
+whenever you step in on either task: you write to it, type a prompt in
+it, deliver or drop a message for it, or change its switch. (It is kept
+while the app runs, and starts again when the app does.)
+
 Messages are at most 8,000 characters. For more, hand the task off.
 
 ## Your agents' inbox tools

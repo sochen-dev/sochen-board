@@ -12,7 +12,9 @@
  * sender:
  *   - from the person, to their own task: queued for its next turn
  *   - from one of their own agents: held for their OK in Needs you,
- *     unless they let that task take its own agents' messages directly
+ *     unless they let that task take its own agents' messages directly;
+ *     even then, after AUTO_BUDGET such messages between the same two
+ *     tasks without the person stepping in, the rest are held for them
  *   - from a teammate, or a teammate's agent: always held for their OK
  *   - from any agent to a task whose agent runs only when the person
  *     drives it: refused, with the reason (agent-policy.mjs); the person
@@ -41,6 +43,12 @@ export const MAX_PENDING = 20;
 /** The most questions one task's agent may ask the person a minute. */
 export const MAX_ASKS = 5;
 const ASK_WINDOW_MS = 60_000;
+/**
+ * The most messages two tasks may pass each other on their own (auto
+ * delivery) before the person steps in: two agents with auto on could
+ * otherwise prompt each other for ever, on the person's plan.
+ */
+export const AUTO_BUDGET = 8;
 
 const KEY = /^[A-Za-z0-9_-]{43}$/;
 const TASK = /^[\w-]{1,64}$/;
@@ -173,6 +181,18 @@ export class Inbox extends EventEmitter {
     this.now = now;
     this.log = log;
     this.asks = new Map(); // task id → when its agent asked the person, in the last minute
+    // "task:a|task:b" → messages auto-delivered between those two since the person last stepped in
+    this.hops = new Map();
+  }
+
+  /**
+   * The person acted on a task (wrote to it, prompted it, delivered or
+   * dropped a message for it, changed its auto choice): its tasks' auto
+   * budgets start again. index.mjs calls this for prompts typed in a task.
+   */
+  personActed(taskId) {
+    const me = taskAddress(taskId);
+    for (const key of [...this.hops.keys()]) if (key.split("|").includes(me)) this.hops.delete(key);
   }
 
   // ── Records ────────────────────────────────────────────────────────
@@ -204,6 +224,7 @@ export class Inbox extends EventEmitter {
 
   setAuto(taskId, on) {
     if (!this.tasks.get(taskId)) throw new Error("that task is gone");
+    this.personActed(taskId);
     this.store.appendEvent({ kind: "inbox-auto", payload: { task: String(taskId), on: Boolean(on) } });
     this.emit("change");
     if (on) {
@@ -306,8 +327,9 @@ export class Inbox extends EventEmitter {
     if (target.kind === "task") {
       const task = this.tasks.get(target.task);
       if (!task) throw new Error(`no live task here has the address ${address}`);
-      const { state, reason } = this.decide(sender, task);
-      const m = this.record({ ...base, direction: "local", state, ...(reason ? { reason } : {}), ...(state === "queued" && sender.kind === "agent" ? { auto: true } : {}) });
+      if (sender.address === ME) this.personActed(task.id);
+      const { state, reason, budget } = this.decide(sender, task);
+      const m = this.record({ ...base, direction: "local", state, ...(reason ? { reason } : {}), ...(state === "queued" && sender.kind === "agent" ? { auto: true } : {}), ...(budget ? { budget: true } : {}) });
       if (state === "queued") this.deliver(task.id);
       return this.get(m.id) ?? m;
     }
@@ -351,7 +373,15 @@ export class Inbox extends EventEmitter {
     if (task.interactive && sender.kind === "agent") {
       return { state: "refused", reason: `${task.label} runs only when the person drives it, so a message from another agent cannot be given to it. ${task.why ?? ""}`.trim() };
     }
-    if (sender.kind === "agent" && !parseAddress(sender.address)?.mate && this.auto(task.id)) return { state: "queued" };
+    if (sender.kind === "agent" && !parseAddress(sender.address)?.mate && this.auto(task.id)) {
+      const key = [sender.address, taskAddress(task.id)].sort().join("|");
+      const used = this.hops.get(key) ?? 0;
+      if (used >= AUTO_BUDGET) {
+        return { state: "held", budget: true, reason: `${used} messages have gone between these two tasks on their own since you last stepped in, so this one waits for your OK: two agents cannot keep each other going without you` };
+      }
+      this.hops.set(key, used + 1);
+      return { state: "queued" };
+    }
     return { state: "held", reason: "waiting for your OK" };
   }
 
@@ -400,6 +430,9 @@ export class Inbox extends EventEmitter {
       throw new Error(reason);
     }
     this.store.appendEvent({ kind: "inbox-state", payload: { id: m.id, state: "queued", reason: null } });
+    this.personActed(task.id);
+    const from = parseAddress(m.from.address);
+    if (from?.kind === "task") this.personActed(from.task);
     this.emit("change");
     this.deliver(task.id);
   }
@@ -408,6 +441,8 @@ export class Inbox extends EventEmitter {
   drop(id) {
     const m = this.get(id);
     if (!m || !["held", "queued", "asked"].includes(m.state)) throw new Error("that message is no longer waiting");
+    const to = parseAddress(m.to?.address);
+    if (to?.kind === "task") this.personActed(to.task);
     this.setState(m.id, "dropped");
     this.tellSender(m, "dropped");
   }
@@ -580,7 +615,7 @@ export class Inbox extends EventEmitter {
       } else if (m.direction === "out") {
         items.push({ ...base, kind: "inbox-outgoing", name: `To ${m.to.name}`, title: `${whoWrote(m)} wants to message ${m.to.name}`, meta: `${m.from.name} · to a teammate`, state: "send?", note: `Nothing an agent writes leaves this computer until you send it. It goes sealed to ${parseAddress(m.to.address)?.kind === "mate-task" ? m.to.name.split(":")[0] : m.to.name} alone.`, actions: [{ id: "inboxApprove", label: "Send", primary: true }, { id: "inboxDrop", label: "Drop" }] });
       } else {
-        items.push({ ...base, kind: "inbox-held", name: m.to.name, title: `${whoWrote(m)} wrote to "${m.to.name}"`, meta: `${m.from.name} · a message`, state: "deliver?", chips: [{ text: m.from.kind === "agent" ? "from an agent" : "from a teammate", tone: "plain" }], note: `Delivered, it becomes "${m.to.name}"'s next prompt once its turn ends, marked as from ${whoWrote(m)} and fenced as their words.`, actions: [{ id: "inboxApprove", label: "Deliver", primary: true }, { id: "inboxDrop", label: "Drop" }] });
+        items.push({ ...base, kind: "inbox-held", name: m.to.name, title: `${whoWrote(m)} wrote to "${m.to.name}"`, meta: `${m.from.name} · a message`, state: "deliver?", chips: [{ text: m.from.kind === "agent" ? "from an agent" : "from a teammate", tone: "plain" }], note: `${m.budget ? `${m.reason}. ` : ""}Delivered, it becomes "${m.to.name}"'s next prompt once its turn ends, marked as from ${whoWrote(m)} and fenced as their words.`, actions: [{ id: "inboxApprove", label: "Deliver", primary: true }, { id: "inboxDrop", label: "Drop" }] });
       }
     }
     return items;

@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openStore } from "@sochen/store";
-import { Inbox, MAX_MESSAGE, deliveryPrompt, mateAddress, mateTaskAddress, parseAddress, taskAddress, threadOf } from "../main/inbox.mjs";
+import { AUTO_BUDGET, Inbox, MAX_MESSAGE, deliveryPrompt, mateAddress, mateTaskAddress, parseAddress, taskAddress, threadOf } from "../main/inbox.mjs";
 
 const MATE = "M".repeat(43);
 const OTHER = "N".repeat(43);
@@ -314,4 +314,59 @@ test("a held message stays in Needs you and deliverable however many messages co
   assert.ok(inbox.needs().some((n) => n.id === held.id));
   await inbox.approve(held.id);
   assert.match(tasks.prompts.at(-1).text, /the first, waiting for you/);
+});
+
+test("two tasks with auto on pass each other at most AUTO_BUDGET messages before the person steps in; the rest wait, saying why", async () => {
+  const { inbox, tasks } = setup();
+  inbox.setAuto("t1", true);
+  inbox.setAuto("t2", true);
+  // Back and forth: each message is delivered at once as the other's next prompt.
+  const ping = async (from, to) => {
+    tasks.tasks.get(to).status = "idle";
+    return inbox.send({ from: { kind: "agent", taskId: from }, to: `task:${to}`, text: `from ${from}` });
+  };
+  const states = [];
+  for (let i = 0; i < AUTO_BUDGET; i++) states.push((await ping(i % 2 ? "t2" : "t1", i % 2 ? "t1" : "t2")).state);
+  assert.deepEqual(states, Array(AUTO_BUDGET).fill("delivered"));
+  assert.equal(tasks.prompts.length, AUTO_BUDGET);
+  assert.ok(tasks.prompts.every((p) => p.by === "message"));
+  const over = await ping("t1", "t2");
+  assert.equal(over.state, "held");
+  assert.match(over.reason, new RegExp(`^${AUTO_BUDGET} messages have gone between these two tasks on their own since you last stepped in`));
+  assert.equal(tasks.prompts.length, AUTO_BUDGET, "nothing more went on its own");
+  const item = inbox.needs().find((n) => n.id === over.id);
+  assert.match(item.note, /since you last stepped in/);
+  // Either direction counts against the same pair.
+  assert.equal((await ping("t2", "t1")).state, "held");
+  // A third task has its own budget with each of them.
+  tasks.tasks.set("t3", { id: "t3", name: "Third", label: "Claude Code", named: true, interactive: false, status: "idle", blocked: false, why: "" });
+  assert.equal((await ping("t3", "t1")).state, "delivered");
+});
+
+test("the person stepping in starts the budget again: delivering one, writing or prompting", async () => {
+  const { inbox, tasks } = setup();
+  inbox.setAuto("t2", true);
+  const ping = async () => {
+    tasks.tasks.get("t2").status = "idle";
+    return inbox.send({ from: { kind: "agent", taskId: "t1" }, to: "task:t2", text: "again" });
+  };
+  for (let i = 0; i < AUTO_BUDGET; i++) await ping();
+  const held = await ping();
+  assert.equal(held.state, "held");
+  // The person delivers the held one: that is them acting, so the agents may go on.
+  tasks.tasks.get("t2").status = "idle";
+  await inbox.approve(held.id);
+  assert.equal(inbox.get(held.id).state, "delivered");
+  assert.equal((await ping()).state, "delivered");
+  for (let i = 1; i < AUTO_BUDGET; i++) await ping();
+  assert.equal((await ping()).state, "held");
+  // A prompt the person types in either task (index.mjs calls personActed) does the same.
+  inbox.personActed("t1");
+  assert.equal((await ping()).state, "delivered");
+  // So does writing to it.
+  for (let i = 1; i < AUTO_BUDGET; i++) await ping();
+  assert.equal((await ping()).state, "held");
+  tasks.tasks.get("t2").status = "idle";
+  await inbox.send({ from: { kind: "person" }, to: "task:t2", text: "carry on" });
+  assert.equal((await ping()).state, "delivered");
 });

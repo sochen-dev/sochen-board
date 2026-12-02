@@ -202,7 +202,8 @@ function Invite({ view }: { view: TeamView }) {
 function RequestRow({ r, go }: { r: TeamRequest; go: Navigate }) {
   const { run, error, busy } = useAction();
   const [saved, setSaved] = useState<string | null>(null);
-  const finished = ["declined", "sent", "kept", "done"].includes(r.state);
+  // An accepted handoff has nothing more to come: it can go from the list too.
+  const finished = ["declined", "sent", "kept", "done"].includes(r.state) || (r.kind === "handoff" && r.state === "accepted");
   return (
     <div className="setting-row" style={{ alignItems: "flex-start" }}>
       <span style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }} className="grow">
@@ -227,7 +228,7 @@ function RequestRow({ r, go }: { r: TeamRequest; go: Navigate }) {
         {error && <span className="error">{error}</span>}
       </span>
       <span className="row">
-        {r.direction === "in" && (r.state === "waiting" || r.state === "accepted") && <button className="btn small" onClick={() => go({ route: "needs" })}>Answer in Needs you</button>}
+        {r.direction === "in" && (r.state === "waiting" || (r.state === "accepted" && r.kind !== "handoff")) && <button className="btn small" onClick={() => go({ route: "needs" })}>Answer in Needs you</button>}
         {r.taskId && <button className="btn small" onClick={() => go({ route: "task", taskId: r.taskId })}>Open the task</button>}
         {finished && <button className="btn small quiet" onClick={() => run(api().teamDismiss(r.id))}>Dismiss</button>}
       </span>

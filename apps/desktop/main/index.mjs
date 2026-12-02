@@ -473,6 +473,9 @@ async function acceptHandoff(id, { repo, agent, prompt, permission = null, fetch
     team.settle(r.id, true);
   });
   team.attach(r.id, started.id);
+  // The diff is in the new worktree now: the team's vault need not keep a copy.
+  r.patch = null;
+  team.persist();
   return { taskId: started.id };
 }
 

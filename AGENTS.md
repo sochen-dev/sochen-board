@@ -169,7 +169,10 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
   decides, never the sender: a message to a task from another agent or
   a teammate waits for the person's Deliver (the person may let their own
   agents through, per task; never a teammate's), an agent that runs only
-  when the person drives it takes no message from any agent, and nothing
+  when the person drives it takes no message from any agent (a
+  teammate's own message reaches it only by the person's Deliver click,
+  recorded on the message, which counts as the person driving it,
+  `by: "person"`), and nothing
   an agent writes leaves the computer until the person chooses Send. A
   message reaches an agent only between turns, as its next prompt, and
   anyone's words but the person's are fenced as theirs. These are

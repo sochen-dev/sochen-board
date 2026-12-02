@@ -370,3 +370,46 @@ test("the person stepping in starts the budget again: delivering one, writing or
   await inbox.send({ from: { kind: "person" }, to: "task:t2", text: "carry on" });
   assert.equal((await ping()).state, "delivered");
 });
+
+test("a teammate's message reaches an agent the person drives only by the person's Deliver, which is recorded as theirs", async () => {
+  const { inbox, store, tasks } = setup({ tasks: [{ id: "t3", name: "Careful", interactive: true, label: "Gemini CLI" }], team: fakeTeam({ shared: ["t3"] }) });
+  // Auto never applies: the switch is for the person's own agents, and this agent takes none of theirs anyway.
+  inbox.setAuto("t3", true);
+  const m = inbox.receive(MATE, { kind: "message", id: "r9", from: { kind: "person" }, to: { task: "t3" }, text: "Check the staging flag." });
+  assert.equal(m.state, "held");
+  assert.equal(tasks.prompts.length, 0, "nothing without the click");
+  const item = inbox.needs().find((n) => n.id === m.id);
+  assert.match(item.note, /^Gemini CLI runs only when you drive it: delivering this counts as you driving it/);
+  await inbox.approve(m.id);
+  assert.equal(tasks.prompts.length, 1);
+  assert.equal(tasks.prompts[0].by, "person", "the click is the person driving it");
+  assert.equal(inbox.get(m.id).approvedBy, "person");
+  // Who clicked is in the event log.
+  const queued = store.events().find((e) => e.kind === "inbox-state" && e.payload.id === m.id && e.payload.state === "queued");
+  assert.deepEqual([queued.payload.by, queued.payload.name], ["person", "Riya"]);
+});
+
+test("a teammate's message queued without the person's click is never given to an agent the person drives", () => {
+  const { inbox, store, tasks } = setup({ tasks: [{ id: "t3", name: "Careful", interactive: true, label: "Gemini CLI" }], team: fakeTeam({ shared: ["t3"] }) });
+  const m = inbox.receive(MATE, { kind: "message", id: "r10", from: { kind: "person" }, to: { task: "t3" }, text: "Sneak in." });
+  // Queued by anything but Deliver (no `by`): it is not the person's.
+  store.appendEvent({ kind: "inbox-state", payload: { id: m.id, state: "queued" } });
+  assert.equal(inbox.deliver("t3"), false);
+  assert.equal(tasks.prompts.length, 0);
+  assert.equal(inbox.get(m.id).state, "held");
+  assert.match(inbox.get(m.id).reason, /waiting for your Deliver/);
+});
+
+test("with the person's own message and an agent's both queued for an agent the person drives, the person's goes and the agent's is refused", async () => {
+  const { inbox, tasks } = setup({ tasks: [{ id: "t3", name: "Careful", interactive: true, label: "Gemini CLI", status: "working" }, { id: "t2", name: "Other" }] });
+  const mine = await inbox.send({ from: { kind: "person" }, to: "task:t3", text: "mine" });
+  const theirs = inbox.record({ id: "x1", thread: "task:t3", from: { address: "task:t2", kind: "agent", name: "Claude Code", task: { id: "t2", name: "Other" } }, to: { address: "task:t3", name: "Careful" }, text: "an agent's", direction: "local", state: "queued" });
+  tasks.tasks.get("t3").status = "done";
+  assert.equal(inbox.deliver("t3"), true);
+  assert.equal(tasks.prompts.length, 1);
+  assert.equal(tasks.prompts[0].by, "person");
+  assert.match(tasks.prompts[0].text, /mine/);
+  assert.doesNotMatch(tasks.prompts[0].text, /an agent's/);
+  assert.equal(inbox.get(mine.id).state, "delivered");
+  assert.equal(inbox.get(theirs.id).state, "refused");
+});

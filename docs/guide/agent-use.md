@@ -18,7 +18,12 @@ An agent is one of two kinds:
   file naming it lists an error with the step, the agent and why; a
   **Then…** step, a review, a handoff or a teammate's request is refused;
   a message from another agent, yours or a teammate's, is refused with
-  the reason (your own messages from the inbox reach it); it is never
+  the reason (your own messages from the inbox reach it); a teammate's
+  own message (not their agent's) reaches it only when you click
+  **Deliver** on it in Needs you or the inbox, never on its own and
+  never through the auto-deliver switch, and that click counts as you
+  driving the agent, as accepting a handoff does; the app records that
+  you delivered it; it is never
   retried, restarted or resumed on its own (after a restart, **Threads**
   offers **Continue** instead). The repo's tests still run after every
   turn and show their result; they just never send the next prompt.

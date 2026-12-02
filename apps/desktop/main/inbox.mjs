@@ -18,7 +18,9 @@
  *   - from a teammate, or a teammate's agent: always held for their OK
  *   - from any agent to a task whose agent runs only when the person
  *     drives it: refused, with the reason (agent-policy.mjs); the person
- *     may still write to it
+ *     may still write to it, and a teammate's own message reaches it only
+ *     by the person's Deliver, which counts as the person driving it
+ *     (`by: "person"`, as accepting a handoff does), never on its own
  *   - from an agent here to a teammate: held for the person's OK before
  *     it leaves this computer
  * To the person themselves, a message just lands in the inbox; a
@@ -429,7 +431,8 @@ export class Inbox extends EventEmitter {
       this.tellSender(m, "refused", reason);
       throw new Error(reason);
     }
-    this.store.appendEvent({ kind: "inbox-state", payload: { id: m.id, state: "queued", reason: null } });
+    // Who clicked Deliver is recorded: for an agent the person drives, that click is what lets a teammate's words in.
+    this.store.appendEvent({ kind: "inbox-state", payload: { id: m.id, state: "queued", reason: null, by: "person", name: this.person() ?? null } });
     this.personActed(task.id);
     const from = parseAddress(m.from.address);
     if (from?.kind === "task") this.personActed(from.task);
@@ -476,21 +479,30 @@ export class Inbox extends EventEmitter {
       return false;
     }
     if (!["idle", "done"].includes(task.status) || task.blocked) return false;
-    // Only the person's own words, or words the person let through, count as the person's.
-    const persons = waiting.every((m) => m.from.address === ME || m.from.kind === "person");
-    const by = persons ? "person" : "message";
-    if (task.interactive && !persons) {
-      for (const m of waiting.filter((x) => x.from.kind === "agent")) this.setState(m.id, "refused", `${task.label} runs only when the person drives it.`);
-      return false;
+    // The person's own words, and a teammate's that the person chose to deliver with a click, are the person driving the agent.
+    const theirs = (m) => m.from.address === ME || (m.from.kind === "person" && m.approvedBy === "person");
+    let going = waiting;
+    if (task.interactive) {
+      // An agent the person drives takes only those: an agent's message is refused, anything else waits for a click.
+      for (const m of waiting.filter((x) => !theirs(x))) {
+        if (m.from.kind === "agent") {
+          const reason = `${task.label} runs only when the person drives it.`;
+          this.setState(m.id, "refused", reason);
+          this.tellSender(m, "refused", reason);
+        } else this.setState(m.id, "held", "waiting for your Deliver");
+      }
+      going = waiting.filter(theirs);
+      if (!going.length) return false;
     }
+    const by = going.every(theirs) ? "person" : "message";
     try {
-      this.tasks.prompt(task.id, deliveryPrompt(waiting, { person: this.person() }), { by });
+      this.tasks.prompt(task.id, deliveryPrompt(going, { person: this.person() }), { by });
     } catch (err) {
       // Busy after all (a queued step went first): it waits for the next turn's end.
       this.log(`inbox: not delivered to ${task.id} yet (${err.message})`);
       return false;
     }
-    for (const m of waiting) {
+    for (const m of going) {
       this.setState(m.id, "delivered");
       this.tellSender(m, "delivered");
     }
@@ -615,7 +627,9 @@ export class Inbox extends EventEmitter {
       } else if (m.direction === "out") {
         items.push({ ...base, kind: "inbox-outgoing", name: `To ${m.to.name}`, title: `${whoWrote(m)} wants to message ${m.to.name}`, meta: `${m.from.name} · to a teammate`, state: "send?", note: `Nothing an agent writes leaves this computer until you send it. It goes sealed to ${parseAddress(m.to.address)?.kind === "mate-task" ? m.to.name.split(":")[0] : m.to.name} alone.`, actions: [{ id: "inboxApprove", label: "Send", primary: true }, { id: "inboxDrop", label: "Drop" }] });
       } else {
-        items.push({ ...base, kind: "inbox-held", name: m.to.name, title: `${whoWrote(m)} wrote to "${m.to.name}"`, meta: `${m.from.name} · a message`, state: "deliver?", chips: [{ text: m.from.kind === "agent" ? "from an agent" : "from a teammate", tone: "plain" }], note: `${m.budget ? `${m.reason}. ` : ""}Delivered, it becomes "${m.to.name}"'s next prompt once its turn ends, marked as from ${whoWrote(m)} and fenced as their words.`, actions: [{ id: "inboxApprove", label: "Deliver", primary: true }, { id: "inboxDrop", label: "Drop" }] });
+        const target = this.tasks.get(parseAddress(m.to.address)?.task ?? "");
+        const drives = target?.interactive && m.from.kind === "person" ? `${target.label} runs only when you drive it: delivering this counts as you driving it, as your own start. ` : "";
+        items.push({ ...base, kind: "inbox-held", name: m.to.name, title: `${whoWrote(m)} wrote to "${m.to.name}"`, meta: `${m.from.name} · a message`, state: "deliver?", chips: [{ text: m.from.kind === "agent" ? "from an agent" : "from a teammate", tone: "plain" }], note: `${drives}${m.budget ? `${m.reason}. ` : ""}Delivered, it becomes "${m.to.name}"'s next prompt once its turn ends, marked as from ${whoWrote(m)} and fenced as their words.`, actions: [{ id: "inboxApprove", label: "Deliver", primary: true }, { id: "inboxDrop", label: "Drop" }] });
       }
     }
     return items;

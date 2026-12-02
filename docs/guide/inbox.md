@@ -25,6 +25,14 @@ message for any other task comes to you instead.
 [which agents can run on their own](agent-use.md)) never take a message
 from another agent, yours or a teammate's: it is refused, with the
 reason, and the sender is told. You can still write to them yourself.
+A teammate's own message to one of them waits for your **Deliver** like
+any other, and only that click lets it in: it is never delivered on its
+own, the auto-deliver switch never applies to it, and the click counts
+as you driving the agent (the same reasoning as accepting a handoff: you
+read it and chose to send it). Needs you says so on the message, and the
+app records that you delivered it. If your own message and another's
+are waiting together for such an agent, yours goes and the other is
+refused or keeps waiting for your click.
 
 ## How a message reaches an agent
 

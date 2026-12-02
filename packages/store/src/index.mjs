@@ -105,7 +105,7 @@ const taskRow = (r) => ({
 
 /** Inbox states that still wait on someone: never left out of a read of the inbox. */
 export const INBOX_PENDING = ["held", "queued", "asked", "sending"];
-const inboxRow = (r) => ({ ...parse(r.message), state: r.state, reason: r.reason ?? null, read: r.read === 1, updatedAt: r.updated_at });
+const inboxRow = (r) => ({ ...parse(r.message), state: r.state, reason: r.reason ?? null, read: r.read === 1, updatedAt: r.updated_at, approvedBy: r.approved_by ?? null });
 
 const TASK_COLUMNS =`t.id, t.title, t.agent, t.status, t.verdict, t.last_prompt, t.last_reply,
   t.created_at, t.updated_at, p.path AS project`;

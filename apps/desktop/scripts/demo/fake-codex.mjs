@@ -9,7 +9,8 @@ import { join } from "node:path";
 
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
 if (process.argv.includes("--version")) {
-  console.log("codex-cli 0.0.0-demo");
+  // A version that takes the inbox tools (CODEX_INBOX_MIN in the engine's Codex driver).
+  console.log("codex-cli 0.98.0 (demo agent)");
   process.exit(0);
 }
 if (process.argv.includes("login")) {

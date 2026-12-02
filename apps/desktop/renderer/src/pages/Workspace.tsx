@@ -1056,7 +1056,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
           )}
           {r?.url && r.status === "running" && <button className="link mono" onClick={() => api().openPreview(s.id)}>{r.url.replace(/^https?:\/\//, "")}</button>}
           {!s.external && (
-            <button className="btn" title={`Write to this task's agent: it gets your message as its next prompt, after its turn. ${s.inboxTools ? "It has the inbox tools, so it can write back." : "It has no inbox tools, so it cannot write back."}`} onClick={() => go({ route: "inbox", address: `task:${s.id}` })}>Message…</button>
+            <button className="btn" title={`Write to this task's agent: it gets your message as its next prompt, after its turn. ${s.inboxTools ? "It has the inbox tools, so it can write back." : `It has no inbox tools, so it cannot write back${s.inboxOff ? ` (${s.inboxOff})` : ""}.`}`} onClick={() => go({ route: "inbox", address: `task:${s.id}` })}>Message…</button>
           )}
           {s.worktree && !s.external && state.team?.team && (
             <button className="btn" disabled={!finished} title={finished ? "Send this task to a teammate: you see exactly what goes" : "Wait for the agent to finish first"} onClick={() => setHandingOff(true)}>Hand off…</button>

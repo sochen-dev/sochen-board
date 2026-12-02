@@ -9,8 +9,30 @@
  *
  * The reply says which thread it ran in and whether it was resumed:
  * "thread-fake-1 (resumed): <prompt>".
+ *
+ * Flags before `exec`, for the version it plays:
+ *   --fake-version <v>   what `--version` prints ("codex-cli <v>"; 0.98.0 by default)
+ *   --fake-old-config    it fails to load its config, as a Codex older than
+ *                        0.45 does, when a `-c mcp_servers.…url` names an
+ *                        HTTP server: stderr says so, exit 1, no event
+ * Each run appends its argv to the file in FAKE_CODEX_LOG, when set.
  */
-const argv = process.argv.slice(2);
+import { appendFileSync } from "node:fs";
+
+const all = process.argv.slice(2);
+const flag = (name) => all.indexOf(name);
+if (all.includes("--version")) {
+  if (process.env.FAKE_CODEX_LOG) appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify({ version: true }) + "\n");
+  const at = flag("--fake-version");
+  process.stdout.write(`codex-cli ${at >= 0 ? all[at + 1] : "0.98.0"}\n`);
+  process.exit(0);
+}
+const argv = all.filter((a, i) => !a.startsWith("--fake-") && !(i > 0 && all[i - 1] === "--fake-version"));
+if (process.env.FAKE_CODEX_LOG) appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify({ argv, token: Boolean(process.env.SOCHEN_INBOX_TOKEN) }) + "\n");
+if (all.includes("--fake-old-config") && argv.some((a) => a.startsWith("mcp_servers."))) {
+  process.stderr.write("Error loading config.toml: missing field `command` in `mcp_servers.sochen_inbox`\n");
+  process.exit(1);
+}
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const at = argv.indexOf("resume");

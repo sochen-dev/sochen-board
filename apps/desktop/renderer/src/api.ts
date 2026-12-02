@@ -66,6 +66,8 @@ export interface Session {
   run: RunState | null;
   /** Whether the agent was given the inbox tools (send_message, list_inbox, ask_person). */
   inboxTools?: boolean;
+  /** Why the agent's inbox tools were turned off after it started (an older Codex), if they were. */
+  inboxOff?: string;
   changes: { files: number; added: number; removed: number } | null;
   merged: string | null;
   model: string | null;

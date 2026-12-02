@@ -63,12 +63,31 @@ caller, and any request from a browser. Which agents get the tools:
 | Agent | Inbox tools |
 |---|---|
 | Claude Code | Yes, as an HTTP MCP server in its per-task MCP config. The three tools need no permission prompt: whatever they send waits for you where it could make anything happen. |
-| Codex | Yes, through Codex's own `mcp_servers` config overrides on each turn, the token in a variable it reads. |
+| Codex | Codex 0.46.0 or later: through Codex's own `mcp_servers` config overrides on each turn, the token in a variable it reads. See below. |
 | ACP agents | Only those that say they take HTTP MCP servers when they start (`mcpCapabilities.http`). Others start without them. |
 | Workflow and factory steps | No: a step's agent answers to its run. |
 
 A task's **Message…** button says, when you point at it, whether its
-agent has them. It works either way: you can always write to a task.
+agent has them, and if they were turned off, why. It works either way:
+you can always write to a task.
+
+### Codex and its version
+
+Plain Codex never depends on the inbox. Codex reads the server from
+`-c mcp_servers.sochen_inbox.url=…` and its token from
+`bearer_token_env_var`; the first release that reads both is 0.46.0
+(from Codex's own source: before 0.45 a server needs a `command`, and a
+`url` alone stops Codex before its turn; 0.45 ignores
+`bearer_token_env_var`). So:
+
+- The app reads `codex --version` once each time it starts. A Codex
+  older than 0.46.0, or one whose version it cannot read, gets no inbox
+  flags and no token: its tasks run as plain Codex, without the tools.
+- If a turn with the flags still fails to load Codex's config (it exits
+  before the turn with a config error), that turn runs again once
+  without them, the inbox is turned off for that task, and the reason is
+  written to the task's log and its **Message…** button. The task's
+  token is revoked then, not only when it ends.
 
 ## Keys
 

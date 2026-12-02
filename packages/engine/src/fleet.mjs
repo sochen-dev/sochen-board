@@ -411,6 +411,7 @@ export class AgentSession extends EventEmitter {
     // The link of an earlier agent on this task, when a fresh one takes over.
     this.handoffFrom = handoffFrom;
     this.handoffText = null;
+    this.inboxOff = null; // why the driver let go of the inbox tools, if it did
     const hooks = {
       env: this.taskEnv,
       log: this.log,
@@ -418,6 +419,12 @@ export class AgentSession extends EventEmitter {
       onPermission: (p) => this.onPermission(p),
       // The app's inbox tools ({ url, token }), for an agent that takes MCP servers; null leaves them out.
       inbox,
+      // The driver let go of them (an older Codex): why, for the task and the log.
+      onInboxOff: (reason) => {
+        this.inboxOff = reason;
+        this.emit("event", { type: "inbox-off", reason });
+        this.changed();
+      },
     };
     if (this.driverKind === "claude") {
       this.label = entry.label;
@@ -963,6 +970,7 @@ export class AgentSession extends EventEmitter {
       run: this.devRun?.snapshot() ?? null,
       // Whether the agent was given the inbox tools (send_message, list_inbox, ask_person).
       inboxTools: Boolean(this.driver.inboxTools),
+      ...(this.inboxOff ? { inboxOff: this.inboxOff } : {}),
       changes: this.changes,
       merged: this.merged ?? null,
       lastPrompt: this.builder.current?.prompt ?? null,
@@ -1091,7 +1099,11 @@ export class Fleet extends EventEmitter {
     s.handoffKey = handoff;
     s.queue.push(...queue.map((q) => String(q).trim()).filter(Boolean));
     s.on("change", () => this.emit("change", s));
-    s.on("event", (event) => this.emit("event", { ...event, id, name: s.name, agent: s.label }));
+    s.on("event", (event) => {
+      // A driver that let go of the inbox tools: its token goes now, not when the task closes.
+      if (event.type === "inbox-off") opts.mcp?.close?.(id);
+      this.emit("event", { ...event, id, name: s.name, agent: s.label });
+    });
     this.sessions.set(id, s);
     this.emit("change", s);
     s.start()

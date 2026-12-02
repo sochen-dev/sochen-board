@@ -25,11 +25,13 @@
  * rotation replaces them, so a key planted before a removal never
  * outlives it.
  *
- * Nothing here runs an agent. A teammate's request waits until the
- * person answers it; index.mjs starts the agent on this computer, with
- * this person's own CLI, only after they accept.
+ * Nothing here runs an agent. A teammate's request or handoff waits
+ * until the person answers it; index.mjs starts the agent on this
+ * computer, with this person's own CLI, only after they accept. Inbox
+ * messages are handed to inbox.mjs, which holds them for the person.
  */
 import { EventEmitter } from "node:events";
+import { cleanHandoff } from "./handoff.mjs";
 import { cleanShared, fitTasks } from "./team-share.mjs";
 import { RelayError, plainHttp, relayClient, relayUrl } from "./team-client.mjs";
 import {
@@ -39,6 +41,8 @@ import {
 const MAX_PATCH = 200_000;
 const MAX_TEXT = 20_000;
 const MAX_REQUESTS = 60;
+// The relay's limit on one sealed message (apps/sync DEFAULT_LIMITS.maxBlob).
+const MAX_SEALED = 300 * 1024;
 // Direct messages remembered, so the relay cannot replay one (a dismissed request) later.
 const SEEN_IDS = 2_000;
 // A direct message older than the relay keeps anything is refused.
@@ -389,6 +393,8 @@ export class Team extends EventEmitter {
       const r = to === from ? null : t.roster[to];
       if (!r?.box) throw new Error("pick a teammate");
       const blob = sealTo({ to, toBox: r.box }, body, { team: t.id, from, signPrivate, at: this.now() });
+      // Said here, in words, rather than as the relay's 413 after the upload.
+      if (blob.length > MAX_SEALED) throw new Error(`that is ${Math.ceil(blob.length / 1024)} KB once sealed; the relay takes at most ${MAX_SEALED / 1024} KB in one message`);
       return this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to, blob });
     }
     const key = currentKey(t.keys);
@@ -468,6 +474,38 @@ export class Team extends EventEmitter {
     const body = { kind: "run-request", id, title: short(title || words.split(/\r?\n/)[0], 120), prompt: text(words, MAX_TEXT), repo: short(repo, 80), repoTag: short(repoTag, 40), note: text(note, MAX_TEXT) };
     await this.send(body, { to });
     return this.addRequest({ id, kind: "run", direction: "out", peer: to, peerName: this.nameOf(to), title: body.title, repo: body.repo, repoTag: body.repoTag, note: body.note, prompt: body.prompt, state: "waiting", at: new Date(this.now()).toISOString(), result: null });
+  }
+
+  /**
+   * Hand a task off to a teammate: the body handoff.mjs built from the
+   * parts the person ticked, sealed to them alone. Nothing starts on their
+   * side until they accept it in Needs you.
+   */
+  async handOff({ to, body, taskId = null }) {
+    this.mustBeTeammate(to);
+    if (body?.kind !== "handoff" || typeof body.id !== "string") throw new Error("not a handoff");
+    await this.send(body, { to });
+    return this.addRequest({
+      id: body.id, kind: "handoff", direction: "out", peer: to, peerName: this.nameOf(to), title: body.title,
+      repo: body.repo?.name ?? "", repoTag: body.repo?.tag ?? null, base: body.repo?.base ?? null, note: body.note ?? "",
+      parts: { summary: Boolean(body.summary), diff: Boolean(body.patch), repo: Boolean(body.repo), note: Boolean(body.note), prompt: Boolean(body.prompt) },
+      state: "waiting", at: new Date(this.now()).toISOString(), result: null, taskId,
+    });
+  }
+
+  /** An inbox message (inbox.mjs builds it), or what became of one, sealed to one teammate. */
+  async sendDirect(to, body) {
+    this.mustBeTeammate(to);
+    if (!["message", "message-state"].includes(body?.kind)) throw new Error("not a message");
+    await this.send(body, { to });
+  }
+
+  /** The answer went out, or could not: either way this computer has answered. */
+  settle(id, accepted) {
+    const r = this.request(id);
+    if (!r || r.direction !== "in" || r.state !== "waiting") return;
+    r.state = accepted ? "accepted" : "declined";
+    this.persist();
   }
 
   /** Accept or decline a teammate's request. Accepting starts nothing here; index.mjs does, then calls `attach`. */
@@ -805,6 +843,25 @@ export class Team extends EventEmitter {
         this.emit("request", r);
         break;
       }
+      case "handoff": {
+        const h = cleanHandoff(body);
+        if (!h || t.requests.some((r) => r.id === h.id)) return;
+        const r = this.addRequest({
+          id: h.id, kind: "handoff", direction: "in", peer: from, peerName: t.roster[from].name, title: h.title,
+          repo: h.repo?.name ?? "", repoTag: h.repo?.tag ?? null, base: h.repo?.base ?? null,
+          summary: h.summary, note: h.note ?? "", patch: h.patch, prompt: h.prompt,
+          state: "waiting", at: new Date(opened.at).toISOString(), result: null, taskId: null,
+        });
+        this.emit("request", r);
+        break;
+      }
+      case "message":
+        // inbox.mjs records it, as a message held for the person or for them to read.
+        this.emit("message", { from, body, at: opened.at });
+        break;
+      case "message-state":
+        this.emit("message-state", { from, body });
+        break;
       case "request-answer": {
         const r = this.request(body.id);
         if (!r || r.direction !== "out" || r.peer !== from || r.state !== "waiting") return;

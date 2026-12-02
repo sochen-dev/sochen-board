@@ -21,6 +21,22 @@ test("a teammate's request waits in Needs you with accept and decline, and nothi
   assert.ok(items.every((i) => i.actions.every((a) => !a.risky)));
 });
 
+test("a handoff waits in Needs you with no one-click accept: accepting takes a repo and an agent, picked in the window", () => {
+  const handoff = { id: "h1", kind: "handoff", direction: "in", peer: "BOB", peerName: "Bob", title: "Add mul", repo: "calc", base: "0123456789abcdef", summary: "S".repeat(2_000), patch: "diff --git a/m b/m\n+x\n", note: "", state: "waiting", at: "2026-11-27T09:00:00.000Z", taskId: null };
+  const [item] = teamItems([requestView(handoff), requestView({ ...handoff, id: "h2", state: "declined" })]);
+  assert.equal(item.kind, "team-handoff");
+  assert.deepEqual(item.actions.map((a) => a.id), ["handoffAccept", "teamDecline"]);
+  assert.match(item.title, /Bob hands "Add mul" off to you/);
+  assert.deepEqual(item.chips.map((c) => c.text), ["their diff · 3 lines", "base 0123456", "shared with you only"]);
+  assert.equal(item.detail.length, 600, "a preview of the summary, not all of it");
+  const view = requestView(handoff);
+  assert.equal(view.patch, undefined);
+  assert.equal(view.summary, undefined);
+  assert.equal(teamNote("request", handoff).yourMove, true);
+  assert.match(teamNote("answer", { ...handoff, state: "accepted" }).title, /Bob took over/);
+  assert.match(teamNote("answer", { ...handoff, state: "declined" }).title, /Bob declined/);
+});
+
 test("an accepted request is offered back only once its task has finished", () => {
   const accepted = { ...review, state: "accepted", taskId: "local-1" };
   const working = teamItems([accepted], { taskOf: () => ({ status: "working" }) });

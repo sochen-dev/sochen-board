@@ -51,7 +51,98 @@ export function patchStats(patch) {
     if (line.startsWith("+") && !line.startsWith("+++")) added++;
     else if (line.startsWith("-") && !line.startsWith("---")) removed++;
   }
-  return { files: paths.length, added, removed, bytes: Buffer.byteLength(patch), paths: paths.slice(0, 50) };
+  return { files: paths.length, added, removed, bytes: Buffer.byteLength(patch), paths };
+}
+
+// Files that agents read as instructions, wherever they are in the repo.
+const INSTRUCTION_FILES = new Set(["claude.md", "claude.local.md", "agents.md", "agent.md", "gemini.md", ".cursorrules", ".windsurfrules", ".clinerules", ".goosehints", "copilot-instructions.md"]);
+// Folders whose files configure an agent (hooks, settings, MCP servers, commands) or this app's workflows and factory.
+const AGENT_DIRS = new Set([".claude", ".codex", ".gemini", ".cursor", ".windsurf", ".clinerules", ".sochen"]);
+const HOOK_DIRS = new Set([".husky", ".githooks", ".git-hooks", "git-hooks"]);
+const HOOK_FILES = new Set(["lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".pre-commit-config.yaml", ".pre-commit-hooks.yaml"]);
+const BUILD_FILES = new Set(["makefile", "gnumakefile", "justfile", "taskfile.yml", "taskfile.yaml", "rakefile", "build.rs", "conftest.py", "pytest.ini", "tox.ini", "noxfile.py", "setup.py", "setup.cfg", "pyproject.toml", ".npmrc", ".yarnrc", ".yarnrc.yml", ".envrc", ".mocharc.json", ".mocharc.yml", ".mocharc.js", ".mocharc.cjs", ".babelrc"]);
+// Test runners' and bundlers' config: code they load and run with the tests.
+const BUILD_CONFIG = /^(jest|vitest|vitest\.workspace|vite|playwright|cypress|karma|babel|webpack|rollup|esbuild|ava|mocha|tsup|nx|turbo)\.(conf\.|config\.)?[cm]?[jt]sx?$|^(jest|vitest|vite|playwright|cypress|babel|webpack|rollup|turbo)\.config\.(json|ya?ml|mjs|cjs|mts|cts|ts|js)$|^karma\.conf\.[cm]?[jt]s$|\.mk$/;
+
+/** Why a path in a diff steers an agent or runs code here, or [] when it does not. */
+export function pathReasons(path) {
+  const parts = String(path ?? "").replace(/\\/g, "/").split("/").filter(Boolean);
+  const lower = parts.map((p) => p.toLowerCase());
+  const base = lower.at(-1) ?? "";
+  const dirs = lower.slice(0, -1);
+  const why = [];
+  if (INSTRUCTION_FILES.has(base)) why.push("instructions an agent reads");
+  if (base === ".mcp.json") why.push("MCP servers an agent starts");
+  const agentDir = dirs.find((d) => AGENT_DIRS.has(d));
+  if (agentDir === ".sochen") why.push("a Sochen Board workflow or factory");
+  else if (agentDir) why.push(`agent settings (${agentDir}/: hooks, commands, MCP servers)`);
+  if (lower[0] === ".github" && lower[1] === "workflows") why.push("a CI workflow");
+  if (dirs.some((d) => HOOK_DIRS.has(d)) || HOOK_FILES.has(base) || (dirs.at(-1) === "hooks" && dirs.includes(".git"))) why.push("git hooks");
+  if ((lower[0] === ".vscode" && /^(tasks|settings|launch)\.json$/.test(base)) || lower[0] === ".devcontainer") why.push("editor or container tasks");
+  if (BUILD_FILES.has(base) || BUILD_CONFIG.test(base) || (lower[0] === ".cargo" && /^config(\.toml)?$/.test(base))) why.push("build or test config that runs code");
+  return why;
+}
+
+/** Whether a package.json's diff `block` changes its "scripts" (or what looks like a script command). */
+function scriptsChanged(block) {
+  let inScripts = false;
+  for (const line of block.split("\n")) {
+    if (line.startsWith("@@")) {
+      inScripts = false;
+      continue;
+    }
+    const sign = line[0];
+    if (sign !== " " && sign !== "+" && sign !== "-") continue;
+    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    const body = line.slice(1);
+    if (/"scripts"\s*:/.test(body)) {
+      if (sign !== " ") return true;
+      inScripts = true;
+      continue;
+    }
+    if (inScripts && /^\s*\}/.test(body)) {
+      inScripts = false;
+      continue;
+    }
+    if (sign === " ") continue;
+    if (inScripts) return true;
+    // A changed "name": "value" whose value is no version range reads as a command.
+    const m = /^\s*"[^"]+"\s*:\s*"([^"]*)"/.exec(body);
+    if (m && !/^(\^|~|>|<|=|\*|\d|x\b|latest|next|workspace:|npm:|file:|link:|git|github:|https?:)/i.test(m[1].trim())) return true;
+  }
+  return false;
+}
+
+/**
+ * The files in a patch that steer agents or run code on the computer that
+ * applies it: agent instruction files, agent and workflow settings, CI,
+ * git hooks, build and test config, package.json, and every symlink. Each
+ * with its reasons, in the patch's order.
+ */
+export function steeringFiles(patch) {
+  const out = [];
+  const blocks = String(patch ?? "").split(/^(?=diff --git )/m).filter((b) => b.startsWith("diff --git "));
+  for (const block of blocks) {
+    const head = /^diff --git (?:"?a\/)(.+?)"? (?:"?b\/)(.+?)"?$/m.exec(block);
+    const paths = new Set(head ? [head[1], head[2]] : []);
+    for (const m of block.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) paths.add(m[1]);
+    const why = new Set();
+    for (const p of paths) for (const r of pathReasons(p)) why.add(r);
+    if (/^(?:new file mode|new mode|old mode|deleted file mode) 120000\s*$/m.test(block) || /^index [0-9a-f]+\.\.[0-9a-f]+ 120000\s*$/m.test(block)) why.add("a symlink: it can point anywhere on this computer");
+    const path = head ? head[2] : block.split("\n")[0].slice(11);
+    if (path.replace(/\\/g, "/").split("/").at(-1).toLowerCase() === "package.json") {
+      why.add(scriptsChanged(block) ? "package.json scripts, which tests and installs run" : "package.json: dependencies, whose install scripts run");
+    }
+    if (why.size) out.push({ path, why: [...why] });
+  }
+  return out;
+}
+
+/** The plain warning line for those files, or null when there are none. */
+export function steeringWarning(flags) {
+  if (!flags?.length) return null;
+  const n = flags.length;
+  return `${n === 1 ? "One file" : `${n} files`} in this diff ${n === 1 ? "steers" : "steer"} agents or ${n === 1 ? "runs" : "run"} code on this computer. Read ${n === 1 ? "it" : "them"} before you accept: accepting applies the diff and starts your agent on it, and its tests may run their code.`;
 }
 
 /**

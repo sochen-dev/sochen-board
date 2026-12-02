@@ -416,6 +416,7 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .part { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .part textarea { resize: vertical; font: 12px/18px var(--mono); }
 .part .files { font: 12px/18px var(--mono); color: var(--ink-3); max-height: 96px; overflow-y: auto; }
+.handoff-diff-scroll { height: 360px; min-height: 120px; overflow: auto; resize: vertical; }
 .prompt-edit { font: 12px/18px var(--mono); resize: vertical; min-height: 140px; }
 
 /* ── Dialogs ────────────────────────────────────────────────── */

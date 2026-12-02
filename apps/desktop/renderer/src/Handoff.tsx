@@ -6,11 +6,14 @@
  * a note; the task's first prompt, off by default). Nothing else goes.
  *
  * Accepting (in Needs you): the person picks their copy of the repo (the
- * likely clone first) and their agent, and sees, and may edit, the first
- * prompt before anything starts. The teammate's words in it are fenced.
+ * likely clone first) and their agent, reads the whole diff (the files
+ * that steer agents or run code called out first), and sees, and may
+ * edit, the first prompt before anything starts. The teammate's words in
+ * it are fenced; their diff is their code, applied as it is.
  */
-import { useEffect, useRef, useState } from "react";
-import { api, isError, type AppState, type HandoffDetails, type HandoffDraft, type Permission, type Session } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, isError, type AppState, type HandoffDetails, type HandoffDiff, type HandoffDraft, type Permission, type Session } from "./api";
+import { LINE, diffRows, rowAt, rowTops, widest } from "../../shared/diff-rows.mjs";
 import type { Navigate } from "./Shell";
 import { Chip, useAction } from "./ui";
 
@@ -96,7 +99,76 @@ export function HandOffDialog({ s, state, onClose }: { s: Session; state: AppSta
   );
 }
 
-/** Accept a teammate's handoff: pick the clone and the agent, read the first prompt, start. */
+/**
+ * A received diff, all of it, before Accept: a warning line and the files
+ * that steer agents or run code, every path, then every line in a
+ * scrolling box that draws only the rows in view (as the task's Diff tab
+ * does), so a big diff costs no more than a small one.
+ */
+function PatchReview({ diff, who }: { diff: HandoffDiff; who: string }) {
+  const rows = useMemo(() => diffRows(diff.parsed, null), [diff.parsed]);
+  const tops = useMemo(() => rowTops(rows, 0), [rows]);
+  const width = useMemo(() => widest(diff.parsed), [diff.parsed]);
+  const box = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ top: 0, height: 360 });
+  const measure = useCallback(() => {
+    const el = box.current;
+    if (el) setView({ top: el.scrollTop, height: el.clientHeight });
+  }, []);
+  useEffect(measure, [measure, rows]);
+  const flagged = new Map(diff.flags.map((f) => [f.path, f.why]));
+  const margin = 400;
+  const from = rowAt(tops, view.top - margin);
+  const to = rowAt(tops, view.top + view.height + margin);
+  const drawn: React.ReactNode[] = [];
+  for (let i = from; i <= to && i < rows.length; i++) {
+    const r = rows[i];
+    const style = { top: tops[i], height: tops[i + 1] - tops[i] };
+    if (r.kind === "head") {
+      const f = r.file;
+      drawn.push(
+        <div key={i} className={`dr head ${r.first ? "first" : ""}`} style={style} role="row">
+          <div className="diff-file-head" role="cell">
+            <span className="ellipsis">{f.oldPath ? `${f.oldPath} → ` : ""}{f.path}</span>
+            {f.status !== "modified" && <Chip>{f.status}</Chip>}
+            {flagged.has(f.path) && <Chip tone="needs">read this</Chip>}
+            <span className="stat">+{f.added} −{f.removed}</span>
+          </div>
+        </div>,
+      );
+    } else if (r.kind === "note") drawn.push(<div key={i} className="dr note" style={style} role="row"><span className="hint" role="cell">{r.text}</span></div>);
+    else if (r.kind === "hunk") drawn.push(<div key={i} className="dr dl hunk" style={style} role="row"><span /><span /><span className="code" role="cell">{r.header}</span></div>);
+    else if (r.kind === "end") drawn.push(<div key={i} className="dr end" style={style} />);
+    else if (r.kind === "line") {
+      drawn.push(
+        <div key={i} className={`dr dl ${r.line.kind}`} style={{ ...style, height: LINE }} role="row">
+          <span className="num">{r.at}</span>
+          <span className="sign" aria-hidden="true">{r.line.kind === "add" ? "+" : r.line.kind === "del" ? "−" : " "}</span>
+          <span className="code" role="cell">{r.line.text || " "}</span>
+        </div>,
+      );
+    }
+  }
+  return (
+    <div className="part">
+      {diff.warning && <span className="error" role="alert">{diff.warning}</span>}
+      {diff.flags.length > 0 && (
+        <div className="files" aria-label="Files that steer agents or run code">
+          {diff.flags.map((f) => <div key={f.path}>{f.path}: {f.why.join("; ")}</div>)}
+        </div>
+      )}
+      <span className="head hint">{who}'s diff, all of it: {diff.files} file{diff.files === 1 ? "" : "s"}, +{diff.added} −{diff.removed}. Accepting applies it as it is: it is their code.</span>
+      <div className="files" aria-label="Every file in their diff">{diff.paths.map((p) => <div key={p}>{p}</div>)}</div>
+      <div ref={box} className="handoff-diff-scroll" onScroll={measure} tabIndex={0} aria-label="Their diff">
+        <div className="diff-list" role="table" aria-label="Their changes" aria-rowcount={rows.length} style={{ height: tops[rows.length], minWidth: `calc(${width}ch + 90px)` }}>
+          <div className="diff-rows" role="rowgroup">{drawn}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Accept a teammate's handoff: pick the clone and the agent, read the diff and the first prompt, start. */
 export function HandoffAccept({ id, go, acceptRef }: { id: string; go: Navigate; acceptRef?: React.RefObject<HTMLButtonElement | null> }) {
   const [details, setDetails] = useState<HandoffDetails | null>(null);
   const [repo, setRepo] = useState("");
@@ -136,7 +208,7 @@ export function HandoffAccept({ id, go, acceptRef }: { id: string; go: Navigate;
       </div>
       {h.summary && <div className="box"><span className="head">{h.peerName}'s summary</span><span style={{ whiteSpace: "pre-wrap" }}>{h.summary}</span></div>}
       {h.note && <div className="box"><span className="head">Their note</span><span style={{ whiteSpace: "pre-wrap" }}>{h.note}</span></div>}
-      {h.diff.paths.length > 0 && <div className="part"><span className="head hint">Files in their diff</span><div className="files">{h.diff.paths.map((p) => <div key={p}>{p}</div>)}</div></div>}
+      {h.diff.files > 0 && <PatchReview diff={h.diff} who={h.peerName} />}
       <div className="row">
         <label className="label grow">
           <span className="hint">Your copy of the repo</span>

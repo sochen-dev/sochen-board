@@ -123,8 +123,16 @@ Your task stays: its header says "handing off to Sam…", then "handed off
 to Sam" or "Sam declined the handoff". Carry on with it, or discard it.
 
 **On their side** the handoff waits in Needs you: who, the summary, the
-files in the diff, the base commit. Nothing starts until they choose
-**Accept and start**, after picking:
+base commit, and the whole diff: every file, and every line in a
+scrolling view. Files that steer agents or run code are called out first,
+under a warning line: agent instruction files (`CLAUDE.md`, `AGENTS.md`,
+`GEMINI.md`, `.cursorrules` and the like), agent and workflow settings
+(`.claude/`, `.codex/`, `.gemini/`, `.mcp.json`, `.sochen/`), CI
+workflows, git hooks, `package.json`, `Makefile`, build and test config,
+and any symlink. Read them: the diff is applied as it is, your agent
+reads those files, and the test gate runs the repo's tests after the
+first turn, so accepting is running a teammate's code. Nothing starts
+until they choose **Accept and start**, after picking:
 
 - **Their copy of the repo**: the one whose `origin` matches comes first,
   then one with the same folder name; any repo they added can be picked.

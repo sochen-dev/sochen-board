@@ -95,12 +95,25 @@ sent back until you choose Send. Declining, or keeping the result, sends
 nothing but the answer.
 
 A handoff waits the same way, and starts nothing until you pick your copy
-of the repo and your agent, read its first prompt (the sender's words
-fenced inside it, marked as theirs) and choose Accept and start. That
-start is yours (your agent's own rules count it as you driving it); the
-new task gets its own worktree at the sender's base commit, with their
-diff applied. A missing base commit is fetched from your `origin` only
-when you choose Fetch origin and accept.
+of the repo and your agent, read its whole diff and its first prompt (the
+sender's words fenced inside it, marked as theirs) and choose Accept and
+start. That start is yours (your agent's own rules count it as you
+driving it); the new task gets its own worktree at the sender's base
+commit, with their diff applied. A missing base commit is fetched from
+your `origin` only when you choose Fetch origin and accept.
+
+The diff is not fenced: it is the sender's code, applied as it is.
+Accepting it is running a teammate's code on your computer: your agent
+reads the files it changes (a `CLAUDE.md` or `AGENTS.md` it adds is
+loaded as project instructions), and the test gate runs the repo's tests
+after the first turn. So the accept form shows every file and every line
+of it, and calls out, with a warning line, the files that steer agents or
+run code: agent instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`,
+`.cursorrules` and the like), agent and workflow settings (`.claude/`,
+`.codex/`, `.gemini/`, `.mcp.json`, `.sochen/`), CI workflows, git hooks,
+`package.json`, `Makefile`, build and test config, and every symlink.
+`git apply` still refuses what it always does (paths outside the
+worktree, anything in `.git`, writes through a symlink).
 
 A teammate's message to one of your tasks, from them or from their
 agent, waits in Needs you for Deliver or Drop, and reaches the agent only
@@ -238,7 +251,10 @@ the invite would still carry the key that was current until then.
 messages to your tasks wait for your Deliver; their handoffs start
 nothing until you accept; and what they wrote reaches your agent fenced,
 marked as theirs, never as your words. That fence tells the agent whose
-words they are; it is not a sandbox, so read what you deliver.
+words they are; it is not a sandbox, so read what you deliver. A
+handoff's diff is the exception: it is code, applied as it is, so you
+read all of it before you accept (the files that steer agents or run code
+are called out), and accepting it is running their code.
 
 **Not covered:** a teammate's own computer, or what they do with what you
 shared; traffic analysis by someone watching the network (use TLS to the

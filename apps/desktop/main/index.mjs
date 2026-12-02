@@ -33,7 +33,7 @@ import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rank } from "@sochen/engine/attention.mjs";
-import { fileDiffText, taskDiff } from "@sochen/engine/diff.mjs";
+import { fileDiffText, parseDiff, taskDiff } from "@sochen/engine/diff.mjs";
 import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
@@ -47,7 +47,7 @@ import { describeAgents, permissionsFor } from "./agents-info.mjs";
 import { agentEntry } from "@sochen/engine/agents/registry.mjs";
 import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
-import { buildHandoff, defaultSummary, handoffPrompt, patchStats, repoChoices, sealedSize, HANDOFF_LIMIT } from "./handoff.mjs";
+import { buildHandoff, defaultSummary, handoffPrompt, patchStats, repoChoices, sealedSize, steeringFiles, steeringWarning, HANDOFF_LIMIT } from "./handoff.mjs";
 import { Inbox, fleetTasks, whoWrote } from "./inbox.mjs";
 import { startInboxMcp } from "./inbox-mcp.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
@@ -405,6 +405,15 @@ async function handoffSend(taskId, { to, title, summary = "", note = "", parts =
   return { request: requestView(r) };
 }
 
+/**
+ * A handoff's diff as the person reads it before accepting: every file and
+ * line of it, and the files that steer agents or run code, with the reason.
+ */
+function handoffDiff(patch) {
+  const flags = steeringFiles(patch);
+  return { ...patchStats(patch), parsed: parseDiff(patch), flags, warning: steeringWarning(flags) };
+}
+
 /** What the person needs to accept a handoff: all of it, their repos (the likely clone first) and their agents. */
 async function handoffDetails(id) {
   const r = team?.request(String(id));
@@ -413,7 +422,7 @@ async function handoffDetails(id) {
   const choices = await repoChoices({ repo: { name: r.repo, tag: r.repoTag } }, repos, { tagOf: tagNow });
   const handoff = { ...r, repo: r.base ? { name: r.repo, tag: r.repoTag, base: r.base } : null };
   return {
-    handoff: { ...requestView(r), summary: r.summary, prompt: r.prompt, diff: patchStats(r.patch ?? "") },
+    handoff: { ...requestView(r), summary: r.summary, prompt: r.prompt, diff: handoffDiff(r.patch ?? "") },
     repos: choices,
     // Accepting is the person's own start: every ready agent of theirs is offered, the ones they must drive too.
     agents: catalog().filter((a) => a.available && !a.assistant).map((a) => ({ id: a.id, label: a.label, use: a.use, permissions: a.permissions })),

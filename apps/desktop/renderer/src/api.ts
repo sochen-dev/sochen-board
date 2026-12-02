@@ -461,8 +461,15 @@ export interface HandoffDraft {
   sizeKb: number;
 }
 
+/** A received handoff's diff: all of it, and the files that steer agents or run code here. */
+export interface HandoffDiff extends PatchStats {
+  parsed: DiffFile[];
+  flags: { path: string; why: string[] }[];
+  warning: string | null;
+}
+
 export interface HandoffDetails {
-  handoff: TeamRequest & { summary: string | null; prompt: string | null; diff: PatchStats };
+  handoff: TeamRequest & { summary: string | null; prompt: string | null; diff: HandoffDiff };
   repos: { path: string; name: string; match: "remote" | "name" | null }[];
   agents: { id: string; label: string; use: "any" | "interactive"; permissions: { id: Permission; label: string }[] }[];
   defaultAgent: string | null;

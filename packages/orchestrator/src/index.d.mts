@@ -130,7 +130,8 @@ export type AgentHooks = {
   event(): void;
   session(id: string): void;
   blocked(on: boolean, detail: { title: string | null } | null): void;
-  turn(result: { stopReason: string; reply: string | null; error: string | null }): void;
+  /** `limit`: a usage limit the agent reported in this turn; the step then waits for its reset, with no strike. */
+  turn(result: { stopReason: string; reply: string | null; error: string | null; limit?: { window: string | null; resetsAt: string | null; source?: string } | null }): void;
   exit(message: string): void;
 };
 
@@ -157,6 +158,8 @@ export type OrchestratorOptions = {
   agents?: Record<string, string>;
   accountOf?: (agent: string) => string;
   limits?: { agents?: Record<string, number>; accounts?: Record<string, number> };
+  /** The agents' plan limits as they report them (the engine's PlanLimits): a step whose agent is paused waits. */
+  planLimits?: { pausedFor(agent: string): { kind: "limit" | "cap"; until: string | null; reason: string } | null } | null;
   /** Quiet this long, an agent is nudged; this long again, it is retried. Default 10 min. */
   silenceMs?: number;
   /** After a restart: at most `max` runs waking at once, `staggerMs` apart. Default 2 and 5 s. */
@@ -189,6 +192,8 @@ export declare class Orchestrator extends EventEmitter {
   /** `quitting`: the person quit the app; what was running is not held against its steps. */
   stop(options?: { quitting?: boolean }): void;
   kick(): void;
+  /** The agents' limits changed (a reset, Resume now, a new cap): steps waiting for one look again now. */
+  limitsChanged(): void;
   tick(): void;
   idle(options?: { timeoutMs?: number }): Promise<void>;
   recover(): number;
@@ -239,6 +244,8 @@ export type Station = {
   when: { labels: string[]; from: IntakeKind[]; title: string | null } | null;
   agent?: string;
   permission?: Permission;
+  /** Another maker's agent for this station's new work while its own agents are at their usage limits. */
+  fallback?: string;
 };
 
 export type Factory = {

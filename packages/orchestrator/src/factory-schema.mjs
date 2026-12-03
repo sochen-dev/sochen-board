@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { LineCounter, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { parseCron, parseQuiet } from "./cron.mjs";
 import { policyFor } from "@sochen/engine/agent-policy.mjs";
+import { fallbackRefusal } from "@sochen/engine/plan-limits.mjs";
 import { automationRefusal, knownAgents, parseDuration, parseWorkflow, readWorkflowFiles } from "./schema.mjs";
 
 export const FACTORY_FILE = join(".sochen", "factory.yaml");
@@ -314,6 +315,7 @@ export function parseFactories(source, { file = null, agents = knownAgents(), wo
     // Stations.
     const stations = [];
     const variants = {};
+    const fallbacks = {}; // station id → its workflow with the fallback agent
     const stationsEntry = map.get("stations");
     if (!stationsEntry || isEmpty(stationsEntry.node)) error(stationsEntry?.key ?? item, `${label} needs "stations": the workflows its work goes through`);
     else if (!isSeq(stationsEntry.node)) error(where(stationsEntry), 'stations should be a list, each item starting with "- workflow:"');
@@ -324,7 +326,7 @@ export function parseFactories(source, { file = null, agents = knownAgents(), wo
       for (const node of stationsEntry.node.items) {
         const s = entries(node, "a station");
         if (!s) continue;
-        onlyKeys(s, ["id", "workflow", "when", "agent", "permission"], "a station");
+        onlyKeys(s, ["id", "workflow", "when", "agent", "permission", "fallback"], "a station");
         if (!s.has("workflow")) {
           error(node, 'a station needs "workflow": one from .sochen/workflows');
           continue;
@@ -377,7 +379,26 @@ export function parseFactories(source, { file = null, agents = knownAgents(), wo
           else if (needed.length > 1) error(where(s.get("workflow")), `workflow "${workflow}" needs ${needed.length} inputs (${quoteList(needed.map(([k]) => k))}); a factory fills one, the work itself, so give the others a default`);
           else variants[id] = { workflow: run.workflow, file: found.file, node: where(s.get("workflow")) };
         }
-        stations.push({ id, workflow, when, ...(agent ? { agent } : {}), ...(permission ? { permission } : {}) });
+
+        // A fallback: another maker's agent for this station's steps while
+        // its own agents are at their usage limits (plan-limits.mjs).
+        const fallbackEntry = s.get("fallback");
+        const fallback = fallbackEntry ? text(fallbackEntry, "a station's fallback") : null;
+        if (fallback && variants[id]) {
+          const primaries = [...new Set(variants[id].workflow.steps.map((st) => st.agent).filter(Boolean))];
+          const refusedFallback = !Object.hasOwn(agents, fallback)
+            ? `station "${id}" names fallback "${fallback}", which Sochen Board does not know; use one of ${quoteList(Object.keys(agents))}`
+            : fallbackRefusal(primaries, fallback, { policyOf });
+          if (refusedFallback) {
+            error(where(fallbackEntry), refusedFallback.startsWith("station") ? refusedFallback : `station "${id}"'s fallback: ${refusedFallback}`);
+          } else {
+            const alt = parseWorkflow(found.text, { file: found.file, agents, defaults: { agent: fallback, permission }, policyOf });
+            if (!alt.workflow) error(where(fallbackEntry), `with fallback "${fallback}", workflow "${workflow}" does not hold: ${alt.errors[0].message}`);
+            else if (!alt.workflow.steps.some((st) => st.agent === fallback)) error(where(fallbackEntry), `every agent step of workflow "${workflow}" names its own agent, so a fallback would change none of them`);
+            else fallbacks[id] = alt.workflow;
+          }
+        }
+        stations.push({ id, workflow, when, ...(agent ? { agent } : {}), ...(permission ? { permission } : {}), ...(fallback ? { fallback } : {}) });
       }
     }
 
@@ -491,7 +512,7 @@ export function parseFactories(source, { file = null, agents = knownAgents(), wo
 
     if (errors.length === before && name) {
       const factory = { name, description, intake, stations, limits, people, measure };
-      out.push({ factory, workflows: Object.fromEntries(Object.entries(variants).map(([id, v]) => [id, v.workflow])) });
+      out.push({ factory, workflows: Object.fromEntries(Object.entries(variants).map(([id, v]) => [id, v.workflow])), fallbacks });
     }
   }
   errors.sort((a, b) => a.line - b.line || a.col - b.col);

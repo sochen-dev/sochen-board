@@ -241,8 +241,11 @@ export class Factories extends EventEmitter {
   async load(repo) {
     const { factories, errors, file } = await loadFactories(repo, { agents: this.orch.agents, policyOf: this.orch.policyOf });
     const ids = [];
-    for (const { factory, workflows } of factories) {
+    for (const { factory, workflows, fallbacks = {} } of factories) {
       const stations = {};
+      const fallbackIds = {};
+      // The fallback's version first, so the station's own stays the workflow's latest.
+      for (const [station, wf] of Object.entries(fallbacks)) fallbackIds[station] = this.orch.register(wf, { source: file }).id;
       for (const [station, wf] of Object.entries(workflows)) stations[station] = this.orch.register(wf, { source: file }).id;
       const digest = factoryDigest(factory);
       const id = this.tx(() => {
@@ -261,7 +264,7 @@ export class Factories extends EventEmitter {
         }
         return found.id;
       });
-      this.loaded.set(id, { id, repo, factory, workflows: stations, specs: workflows, file });
+      this.loaded.set(id, { id, repo, factory, workflows: stations, specs: workflows, fallbacks: fallbackIds, fallbackSpecs: fallbacks, file });
       ids.push(id);
     }
     for (const [id, f] of this.loaded) if (f.repo === repo && !ids.includes(id)) this.loaded.delete(id);
@@ -605,6 +608,10 @@ export class Factories extends EventEmitter {
       this.tx(() => this.sql("UPDATE factory_items SET status = 'unrouted', reason = ?, station = NULL, updated_at = ? WHERE id = ?").run("no station takes this; change the stations in factory.yaml", iso(this.now()), item.id));
       return;
     }
+    // A station whose agent is at its usage limit (or the person's cap) takes no new work until
+    // the reset, unless the person named a fallback for it, of another maker, that is free.
+    const way = this.routeFor(f, station);
+    if (way.wait) return this.hold(item, way.wait);
     const tryNo = item.tries + 1;
     const requestId = `factory:${item.id}:${tryNo}`;
     const mine = this.sql("SELECT run_id FROM factory_item_runs WHERE item_id = ?").all(item.id).map((r) => r.run_id);
@@ -631,7 +638,7 @@ export class Factories extends EventEmitter {
       task = markUntrusted(detail?.prompt ?? item.title, item.source);
       source = { service: item.source, ref: detail?.source?.ref ?? item.ref, url: detail?.source?.url ?? item.url ?? null, title: detail?.source?.title ?? item.title };
     }
-    const workflowId = f.workflows[station.id];
+    const workflowId = way.workflowId;
     const input = this.inputOf(workflowId);
     let runId;
     try {
@@ -646,11 +653,41 @@ export class Factories extends EventEmitter {
       this.sql(
         "UPDATE factory_items SET status = 'running', reason = NULL, station = ?, run_id = ?, tries = ?, task = ?, started_at = coalesce(started_at, ?), updated_at = ? WHERE id = ? AND status = 'queued'",
       ).run(station.id, runId, tryNo, task, at, at, item.id);
-      this.event("factory.started", { factory: f.id, item: item.id, run: runId, station: station.id, try: tryNo });
+      this.event("factory.started", { factory: f.id, item: item.id, run: runId, station: station.id, try: tryNo, ...(way.fallback ? { fallback: way.fallback } : {}) });
+      if (way.fallback) this.event("factory.fallback", { factory: f.id, item: item.id, run: runId, station: station.id, agent: way.fallback, because: way.because });
     });
   }
 
+  /** The first agent a station's workflow `spec` runs that should wait now, with why: `{ agent, pause }`, or null. */
+  pauseOf(spec) {
+    const limits = this.orch.planLimits;
+    if (!limits || !spec) return null;
+    for (const agent of new Set(spec.steps.map((s) => s.agent).filter(Boolean))) {
+      const pause = limits.pausedFor(agent);
+      if (pause) return { agent, pause };
+    }
+    return null;
+  }
+
+  /**
+   * Which version of a station's workflow new work starts, given the
+   * agents' limits: `{ workflowId, fallback?, because? }`, or `{ wait }`
+   * with the reason it waits. Only new work moves to a fallback; a run
+   * already started waits for its own agent.
+   */
+  routeFor(f, station) {
+    const own = { workflowId: f.workflows[station.id] };
+    const paused = this.pauseOf(f.specs?.[station.id]);
+    if (!paused) return own;
+    const fallbackId = station.fallback ? f.fallbacks?.[station.id] : null;
+    if (!fallbackId) return { wait: `waiting: ${paused.pause.reason}` };
+    const fallbackPaused = this.pauseOf(f.fallbackSpecs?.[station.id]);
+    if (fallbackPaused) return { wait: `waiting: ${paused.pause.reason}; its fallback is waiting too: ${fallbackPaused.pause.reason}` };
+    return { workflowId: fallbackId, fallback: station.fallback, because: paused.pause.reason };
+  }
+
   hold(item, reason) {
+    if (item.reason === reason) return;
     this.tx(() => this.sql("UPDATE factory_items SET reason = ?, updated_at = ? WHERE id = ?").run(reason, iso(this.now()), item.id));
   }
 
@@ -947,13 +984,20 @@ export class Factories extends EventEmitter {
         return { kind: i.kind, label: intakeLabel(i), checkedAt: st?.at ?? null, error: st?.error ?? null, everyMs: i.everyMs ?? null };
       }),
       nextSchedule: schedules.length ? iso(Math.min(...schedules)) : null,
-      stations: f.factory.stations.map((s) => ({
-        id: s.id,
-        workflow: s.workflow,
-        when: s.when,
-        agent: s.agent ?? null,
-        permission: s.permission ?? null,
-      })),
+      stations: f.factory.stations.map((s) => {
+        const paused = this.pauseOf(f.specs?.[s.id]);
+        const fallbackPaused = s.fallback ? this.pauseOf(f.fallbackSpecs?.[s.id]) : null;
+        return {
+          id: s.id,
+          workflow: s.workflow,
+          when: s.when,
+          agent: s.agent ?? null,
+          permission: s.permission ?? null,
+          fallback: s.fallback ?? null,
+          // While its agent waits for a limit: until when, why, and whether new work goes to the fallback.
+          paused: paused ? { agent: paused.agent, kind: paused.pause.kind, until: paused.pause.until ?? null, reason: paused.pause.reason, toFallback: Boolean(s.fallback && f.fallbacks?.[s.id] && !fallbackPaused) } : null,
+        };
+      }),
       people: f.factory.people,
       limits: { ...f.factory.limits, ...this.concurrency(f), set: Number.isInteger(f.factory.limits.concurrent), now: this.limitsNow(f) },
       stop: this.stopState(f),

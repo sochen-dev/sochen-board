@@ -9,7 +9,7 @@
  *   event()               any frame from the agent: it is alive
  *   session(id)           the agent's own session id, for a later resume
  *   blocked(on, detail)   it is waiting on the person, or no longer is
- *   turn({ stopReason, reply, error })   the turn ended
+ *   turn({ stopReason, reply, error, limit })   the turn ended (limit: a usage limit the agent reported)
  *   exit(message)         the agent stopped without being asked to
  *
  * and steers it with the handle: nudge(text) interrupts the turn and
@@ -79,7 +79,8 @@ export class FleetRunner {
         }
         return;
       }
-      hooks.turn({ stopReason: event.stopReason, reply: s.snapshot().lastReply, error: s.error });
+      // `limit`: the agent reported a usage limit in this turn ({ window, resetsAt, source }).
+      hooks.turn({ stopReason: event.stopReason, reply: s.snapshot().lastReply, error: s.error, limit: event.limit ?? null });
     });
 
     return {

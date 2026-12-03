@@ -155,6 +155,16 @@ and keeps the issue on the run for `to: source`.
 - **Limits.** By default at most 2 sessions of the same agent and 3 on the
   same account run at once. A step waiting for a slot does not count as
   failed.
+- **Usage limits.** When an agent says it reached its plan's usage limit
+  (see [Plans and limits](../../docs/guide/limits.md)), its turn is not
+  the step's failure: no strike, no attempt from the budget. The step
+  waits, saying why and until when, and goes on in the agent's own
+  conversation after the reset, told to check what is already done. A
+  step whose agent is already at its limit, or over a cap you set for it
+  in **Agents and settings**, does not start until then. A reset the
+  agent did not name, or one already past, is tried again after 15
+  minutes, then 30, doubling up to 6 hours, never sooner. Time spent
+  waiting moves the run's time budget on with it.
 - **Power.** With the setting on, no run starts or resumes on battery. While
   runs are working, the app keeps the computer from suspending.
 
@@ -225,7 +235,7 @@ whose text a test keeps equal to the example).
 | `name` | required | Lowercase letters, digits and dashes; unique in the file. |
 | `description` | | One line. |
 | `intake` | | Where work comes from, a list. `github: { repo, label }` (open issues with that label), `linear: { team, label }`, `sentry: { project, release }` (unresolved issues), each read `every` 10 minutes unless it says otherwise, through the services connected in Integrations; `slack: { channel, keyword, from }`, messages in a channel (see [Slack](#slack-as-intake)), read every 2 minutes unless it says otherwise, never more often than once a minute; `schedule: { cron, task, title }`, a five-field cron line in your local time; and `manual`, work you add on the Factory page, which every factory takes. A label is required: a factory only takes the issues you mark for it. |
-| `stations` | required | Workflows from `.sochen/workflows`, in order. Each item goes to the first whose `when` it matches: `label` (any of them), `from` (`github`, `linear`, `sentry`, `slack`, `schedule`, `manual`) and `title` (words it contains); all that are given must match. A station without `when` takes everything else and must come last. `agent` and `permission` are the station's defaults for its workflow's steps that do not name their own; an agent that runs only when you drive it is refused. `id` tells two stations of one workflow apart. The workflow takes the work in its one required input (or its first). |
+| `stations` | required | Workflows from `.sochen/workflows`, in order. Each item goes to the first whose `when` it matches: `label` (any of them), `from` (`github`, `linear`, `sentry`, `slack`, `schedule`, `manual`) and `title` (words it contains); all that are given must match. A station without `when` takes everything else and must come last. `agent` and `permission` are the station's defaults for its workflow's steps that do not name their own; an agent that runs only when you drive it is refused. `fallback`: another agent for the station's new work while its own agents are at their usage limits (see below). `id` tells two stations of one workflow apart. The workflow takes the work in its one required input (or its first). |
 | `limits` | | `concurrent`: runs at once (default 2, or 1 when an agent its stations run is signed in with a personal plan; setting it in the file wins). `daily`: `attempts` (default 40) and `time` (default 8h) across the factory's runs today; spent, nothing new starts until tomorrow. `quiet`: hours when nothing new starts, such as `"22:00-07:00"`. `retries`: how many more runs a failed item gets (default 1). `stop`: see below; `stop: off` turns it off. |
 | `people` | | Steps that always wait for a person: kinds of step (`merge`, `join`…) or step ids. Default `[merge]`, and `merge` cannot be left out: every station's workflow must have a person step before each step listed here, or the factory does not load. |
 | `measure` | | `followup`: how long after a merge to watch for a person editing the same files (default 7d). `sentry`: `project` and how a release is named, with `{tag}` (the first tag that contains the merge), `{sha}` or `{short}`. `posthog`: a saved `insight` (its number) and how long `after` the merge to read it again (default 2d). |
@@ -301,6 +311,29 @@ whose text a test keeps equal to the example).
   count again from then.
 - **A person merges.** The merge waits for a person in Needs you, with a
   passkey, like any workflow approval that merges.
+- **Usage limits.** While an agent a station's workflow runs is at its
+  usage limit (as the agent reported it), or over a cap you set, the
+  station starts no new work: its items wait, saying why and until when,
+  and start after the reset. A run already started waits for its own
+  agent (see How a run behaves).
+- **A fallback, only if you name one.** With `fallback: <agent>` on a
+  station, new work goes to that agent while the station's own agents are
+  at their limits, and back once they reset. The fallback must be made by
+  a different vendor than every agent the workflow runs (never another
+  account or sign-in of the same vendor, so `claude-acp` cannot stand in
+  for `claude`, nor `codex-acp` for `codex`), must be allowed to run on its
+  own, and must not be a tool on your own API keys (OpenCode, Goose,
+  Cline, Hermes Agent, OpenClaw), since the app cannot see which vendor's
+  account those use. The factory file does not load otherwise. Steps that
+  name their own agent keep it. Each item started on a fallback is
+  recorded (`factory.fallback`).
+
+```yaml
+    stations:
+      - workflow: implement-review-merge
+        agent: claude
+        fallback: codex   # only while Claude Code is at its limit
+```
 
 ### What a factory measures
 

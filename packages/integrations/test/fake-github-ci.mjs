@@ -12,6 +12,7 @@ import { fakeService } from "./fake-service.mjs";
  * @param {object[]} [state.runs] workflow runs, GitHub's shape (head_sha, status, conclusion, run_attempt, path…)
  * @param {Record<number, object[]>} [state.jobs] run id → its jobs (GitHub's shape, run_attempt on each)
  * @param {object[]} [state.checks] check runs from other apps
+ * @param {object[]} [state.statuses] commit statuses (context, state, target_url)
  * @param {Record<string, string>} [state.files] workflow path → its text
  * @param {Record<number, string>} [state.logs] job id → its log
  * @param {number} [state.workflows] how many workflows the repo has
@@ -20,7 +21,7 @@ import { fakeService } from "./fake-service.mjs";
  * @param {Record<string, string>} [state.headers] extra headers on every answer (rate limits)
  */
 export async function fakeGithubCi(state = {}) {
-  const s = { runs: [], jobs: {}, checks: [], files: {}, logs: {}, workflows: 1, defaultBranch: "main", pulls: [], headers: {}, ...state };
+  const s = { runs: [], jobs: {}, checks: [], statuses: [], files: {}, logs: {}, workflows: 1, defaultBranch: "main", pulls: [], headers: {}, ...state };
   const json = (body, extra = {}) => ({ json: body, headers: { ...s.headers, ...extra } });
   const service = await fakeService([
     { method: "GET", path: /^\/user$/, reply: () => json({ login: "ada" }) },
@@ -47,6 +48,7 @@ export async function fakeGithubCi(state = {}) {
     { method: "GET", path: /^\/repos\/[^/]+\/[^/]+\/actions\/jobs\/(\d+)\/logs$/, reply: (req, m) => ({ status: 302, headers: { location: `${service.base}/logstore/${m[1]}?sig=SIGNED${m[1]}` } }) },
     { method: "GET", path: /^\/logstore\/(\d+)$/, reply: (req, m) => (s.logs[m[1]] === undefined ? { status: 404, text: "gone" } : { text: s.logs[m[1]] }) },
     { method: "GET", path: /^\/repos\/[^/]+\/[^/]+\/commits\/([0-9a-f]+)\/check-runs$/, reply: () => json({ total_count: s.checks.length, check_runs: s.checks }) },
+    { method: "GET", path: /^\/repos\/[^/]+\/[^/]+\/commits\/([0-9a-f]+)\/status$/, reply: () => json({ state: s.statuses.some((x) => x.state !== "success") ? "pending" : "success", statuses: s.statuses }) },
     {
       method: "GET",
       path: /^\/repos\/[^/]+\/[^/]+\/contents\/(.+)$/,

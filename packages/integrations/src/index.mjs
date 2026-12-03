@@ -28,7 +28,7 @@ export { NEED_FIELDS, RUN_FIELDS, allowedFields, defaultFields, fenceFor, fenceU
 
 export {
   CI_PROVIDERS, CiWatcher, LOG_LIMITS, POLL, attemptsOf, baseName, buildPipeline, ciRepoOf, combine, connectCi, failedStep, failurePrompt,
-  gateVerdict, githubRepoOf, logTail, nextPollMs, scrubLog, stateOf, summarize, workflowJobs,
+  current, gateVerdict, githubRepoOf, layers, logTail, nameMatches, nextPollMs, scrubLog, settledNow, stateOf, summarize, workflowJobs,
 } from "./ci/index.mjs";
 
 export const CONNECTORS = { github, linear, sentry, posthog, hubspot, slack };

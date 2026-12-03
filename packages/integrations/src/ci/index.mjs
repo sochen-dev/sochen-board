@@ -18,8 +18,8 @@
 import { IntegrationError } from "../http.mjs";
 import { githubActions } from "./github-actions.mjs";
 
-export { attemptsOf, baseName, buildPipeline, workflowJobs } from "./pipeline.mjs";
-export { POLL, combine, failedStep, nextPollMs, stateOf, summarize } from "./status.mjs";
+export { attemptsOf, baseName, buildPipeline, layers, nameMatches, workflowJobs } from "./pipeline.mjs";
+export { POLL, combine, current, failedStep, nextPollMs, settledNow, stateOf, summarize } from "./status.mjs";
 export { LOG_LIMITS, failurePrompt, logTail, scrubLog } from "./log.mjs";
 export { CiWatcher } from "./watcher.mjs";
 export { githubRepoOf } from "./github-actions.mjs";
@@ -50,12 +50,21 @@ export function connectCi(id, { token, base = null, fetch, sleep, log, timeoutMs
 
 /**
  * What a CI gate says about a commit's CI view: "green" only when every run
- * finished and passed. Anything else is not green, and says why.
- * @returns {{ verdict: "green" | "red" | "pending" | "none", reason: string, failing: object[] }}
+ * finished and passed, it has settled (no late run turned up), and the
+ * latest read succeeded and is recent. Anything else is not green, and
+ * says why: "unknown" when CI could not be read (the last good read is not
+ * believed), "pending" while it runs or settles, "none" when no run ever
+ * started, "red" when a job failed.
+ * @param {object|null} view
+ * @param {{ now?: number, maxAgeMs?: number }} [o] a read older than maxAgeMs is not believed either
+ * @returns {{ verdict: "green" | "red" | "pending" | "none" | "unknown", reason: string, failing: object[], permanent?: boolean }}
  */
-export function gateVerdict(view) {
+export function gateVerdict(view, { now = null, maxAgeMs = null } = {}) {
   if (!view) return { verdict: "none", reason: "CI has not been read for this commit yet", failing: [] };
-  if (view.error && !view.runs?.length) return { verdict: "pending", reason: view.error, failing: [] };
+  if (view.error) return { verdict: "unknown", reason: `CI could not be read: ${view.error}`, failing: [], permanent: Boolean(view.errorPermanent) };
+  if (now !== null && maxAgeMs !== null && (!view.checkedAt || now - Date.parse(view.checkedAt) > maxAgeMs)) {
+    return { verdict: "unknown", reason: "CI has not been read recently", failing: [] };
+  }
   if (view.state === "failure" || view.state === "cancelled") {
     const f = view.failing?.[0];
     const what = f ? `${f.job ?? f.run ?? "a job"}${f.step ? ` (step "${f.step}")` : ""}` : `a run was ${view.state === "cancelled" ? "cancelled" : "red"}`;
@@ -64,5 +73,6 @@ export function gateVerdict(view) {
   if (view.green) return { verdict: "green", reason: "CI is green", failing: [] };
   if (view.state === "none") return { verdict: view.note ? "none" : "pending", reason: view.note ?? "waiting for CI to start", failing: [] };
   if (view.state === "skipped") return { verdict: "red", reason: "CI skipped every job, so nothing was checked", failing: [] };
+  if (view.complete && view.state === "success") return { verdict: "pending", reason: "CI passed; waiting a minute in case another run starts", failing: [] };
   return { verdict: "pending", reason: `CI is ${view.state}`, failing: [] };
 }

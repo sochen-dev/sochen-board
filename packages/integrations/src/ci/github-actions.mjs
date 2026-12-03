@@ -11,6 +11,9 @@
  *   Check runs from other apps on the same commit: GET .../commits/{sha}/check-runs
  *   https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference
  *
+ *   Commit statuses (the older API other CI reports through): GET .../commits/{sha}/status
+ *   https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference
+ *
  *   The workflow file at that commit, for its jobs' `needs`: GET .../contents/{path}?ref=
  *   https://docs.github.com/en/rest/repos/contents#get-repository-content
  *
@@ -29,8 +32,8 @@
  *   A pull request, only when the person clicks for one: GET/POST .../pulls
  *   https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request
  *
- * Token permissions (fine-grained): Actions read, Checks read, Contents read
- * (the workflow file), Metadata read; Pull requests write only to open
+ * Token permissions (fine-grained): Actions read, Checks read, Commit statuses
+ * read, Contents read (the workflow file), Metadata read; Pull requests write only to open
  * pull requests. Rate limits are http.mjs's: it waits on 403/429 with
  * GitHub's headers, and the last x-ratelimit-remaining is kept here so the
  * watcher can slow down before it runs out.
@@ -103,6 +106,25 @@ function checkOf(c) {
   };
 }
 
+/**
+ * A commit status (the older API: one state per context) as a check:
+ * pending is still running; error is a failure.
+ * https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference
+ */
+function statusOf(st) {
+  const done = st.state !== "pending";
+  return {
+    id: `status:${st.context ?? st.id}`,
+    name: st.context ?? "status",
+    app: "commit status",
+    status: done ? "completed" : "in_progress",
+    conclusion: !done ? null : st.state === "success" ? "success" : "failure",
+    url: st.target_url ?? null,
+    startedAt: iso(st.created_at),
+    completedAt: done ? iso(st.updated_at) : null,
+  };
+}
+
 export const githubActions = {
   id: "github",
   label: "GitHub Actions",
@@ -115,6 +137,7 @@ export const githubActions = {
   permissions: [
     { name: "Actions", access: "read", why: "workflow runs, jobs and logs" },
     { name: "Checks", access: "read", why: "check runs from other CI apps" },
+    { name: "Commit statuses", access: "read", why: "CI that reports commit statuses (the older API)" },
     { name: "Contents", access: "read", why: "the workflow file at the pushed commit, for its jobs' needs" },
     { name: "Metadata", access: "read", why: "the repo's default branch" },
     { name: "Pull requests", access: "write", why: "only to open a pull request when you click for one", optional: true },
@@ -174,6 +197,9 @@ export const githubActions = {
         const checks = (await all(`${repoPath(repo)}/commits/${at}/check-runs`, { per_page: 100 }, "check_runs", 300))
           .map(checkOf)
           .filter((c) => c.app !== "github-actions");
+        // CI that reports through the older commit status API (Jenkins, some hosted CI): counted the same.
+        const combined = (await get(`${repoPath(repo)}/commits/${at}/status`, { per_page: 100 })).data ?? {};
+        for (const st of combined.statuses ?? []) checks.push(statusOf(st));
         return { runs, checks };
       },
 

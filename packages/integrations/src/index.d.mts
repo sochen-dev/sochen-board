@@ -163,6 +163,8 @@ export type CiView = {
   meta: Record<string, unknown>;
   state: CiState;
   complete: boolean;
+  /** Finished, and nothing changed for a minute after a read at least 30 s after the push. */
+  settled: boolean;
   green: boolean;
   failing: CiFailing[];
   runs: {
@@ -178,9 +180,11 @@ export type CiView = {
     edgesKnown: boolean;
     attempts: { attempt: number; latest: boolean; state: CiState; pipeline: CiPipeline }[];
   }[];
-  checks: { id: number; name: string; app: string | null; url: string | null; state: CiState; startedAt: string | null; completedAt: string | null }[];
+  checks: { id: number | string; name: string; app: string | null; url: string | null; state: CiState; startedAt: string | null; completedAt: string | null }[];
   checkedAt: string;
   error: string | null;
+  /** The last read was refused (a token, a repo): it waits for the person. */
+  errorPermanent: boolean;
   note: string | null;
   paused: boolean;
   nextAt: number | null;
@@ -212,7 +216,11 @@ export declare function combine(states: CiState[]): CiState;
 export declare function summarize(input: { runs?: any[]; checks?: any[] }): { state: CiState; complete: boolean; green: boolean; failing: CiFailing[] };
 export declare function failedStep(job: { steps?: { name: string; conclusion: string | null }[] }): { name: string } | null;
 export declare const POLL: Record<string, number>;
-export declare function nextPollMs(input: { state: CiState; complete: boolean; unchanged?: number; sincePushMs?: number; rate?: { remaining: number | null; resetAt: number | null } | null; now?: number }, poll?: Record<string, number>): number | null;
+export declare function current<T extends { status: string | null; conclusion: string | null }>(runs: T[]): T[];
+export declare function settledNow(input: { complete: boolean; lastChangeAt: number; pushedAt: number; readAt: number }, poll?: Record<string, number>): boolean;
+export declare function nameMatches(label: string, name: string): boolean;
+export declare function layers(nodes: { id: string; needs: string[] }[]): Map<string, number>;
+export declare function nextPollMs(input: { state: CiState; complete: boolean; settled?: boolean; keep?: boolean; idle?: boolean; unchanged?: number; sincePushMs?: number; rate?: { remaining: number | null; resetAt: number | null } | null; now?: number }, poll?: Record<string, number>): number | null;
 export declare function workflowJobs(text: string): Record<string, { name: string | null; needs: string[]; matrix: boolean }> | null;
 export declare function baseName(name: string): string;
 export declare function buildPipeline(jobs: any[], workflow?: Record<string, { name: string | null; needs: string[]; matrix: boolean }> | null, options?: { complete?: boolean }): CiPipeline;
@@ -221,14 +229,15 @@ export declare const LOG_LIMITS: { lines: number; chars: number };
 export declare function scrubLog(text: string, redactWith?: (text: string) => string): string;
 export declare function logTail(text: string, options?: { lines?: number; chars?: number }): { text: string; cut: boolean };
 export declare function failurePrompt(input: { provider?: string; run?: string | null; job?: string | null; step?: string | null; url?: string | null; sha?: string | null; log?: string; cut?: boolean }): string;
-export declare function gateVerdict(view: CiView | null): { verdict: "green" | "red" | "pending" | "none"; reason: string; failing: CiFailing[] };
+export declare function gateVerdict(view: CiView | null, options?: { now?: number | null; maxAgeMs?: number | null }): { verdict: "green" | "red" | "pending" | "none" | "unknown"; reason: string; failing: CiFailing[]; permanent?: boolean };
 export declare class CiWatcher {
-  constructor(options: { client: () => CiClient | null; clock?: { now(): number; setTimeout(fn: () => void, ms: number): any; clearTimeout(t: any): void }; idle?: () => boolean; log?: (line: string) => void; poll?: Record<string, number>; maxTargets?: number });
+  constructor(options: { client: () => CiClient | null; clock?: { now(): number; setTimeout(fn: () => void, ms: number): any; clearTimeout(t: any): void }; idle?: () => boolean; keep?: (view: CiView) => boolean; log?: (line: string) => void; poll?: Record<string, number>; maxTargets?: number });
   watch(key: string, target: { repo: string; sha: string; pushedAt?: number; meta?: Record<string, unknown> }): CiView;
   forget(key: string): void;
   get(key: string): CiView | null;
   keys(): string[];
   wake(): void;
+  reopen(key: string): Promise<CiView | null>;
   refresh(key: string): Promise<CiView | null>;
   stop(): void;
   on(event: "change", fn: (key: string, view: CiView) => void): this;

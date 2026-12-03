@@ -8,7 +8,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import {
-  CiWatcher, POLL, attemptsOf, buildPipeline, ciRepoOf, combine, connectCi, failurePrompt, gateVerdict, githubRepoOf, logTail, nextPollMs,
+  CiWatcher, POLL, attemptsOf, buildPipeline, ciRepoOf, combine, connectCi, failurePrompt, gateVerdict, githubRepoOf, layers, logTail, nameMatches, nextPollMs,
   scrubLog, stateOf, summarize, workflowJobs,
 } from "../src/index.mjs";
 import { githubActions, jobOf, runOf } from "../src/ci/github-actions.mjs";
@@ -164,7 +164,7 @@ test("the poll schedule: fast while running, slower while nothing changes, a min
   assert.equal(nextPollMs({ state: "running", complete: false, rate: { remaining: 4_000, resetAt: now + 300_000 }, now }), 10_000);
 });
 
-test("the watcher reads a pushed commit until it finishes, backing off while nothing changes, then stops", async () => {
+test("the watcher reads a pushed commit until it finishes and settles, backing off while nothing changes, then stops", async () => {
   const { s, c } = await github({
     runs: [ghRun(9, SHA)],
     jobs: { 9: [ghJob(1, 9, "build"), ghJob(2, 9, "test (ubuntu-latest)", { status: "in_progress", conclusion: null })] },
@@ -192,8 +192,12 @@ test("the watcher reads a pushed commit until it finishes, backing off while not
   await clock.next();
   assert.equal(w.get("task-1").state, "failure");
   assert.equal(w.get("task-1").complete, true);
-  assert.equal(clock.pending().length, 0, "finished: nothing more is read");
-  assert.deepEqual(transitions, [["running", "failure", false]]);
+  assert.deepEqual(transitions, [["running", "failure", false]], "red is told at once");
+  // Finished: read every 20 s for a minute in case a late run turns up, then never again.
+  const settleWaits = [];
+  while (clock.pending().length) settleWaits.push(await clock.next());
+  assert.deepEqual(settleWaits, [20_000, 20_000, 20_000]);
+  assert.equal(w.get("task-1").settled, true);
   assert.equal(s.calls("GET", /\/contents\//).length, 1, "the workflow file is read once per commit");
   for (const r of s.calls("GET", /\/actions\/runs$/)) assert.equal(r.query.head_sha, SHA);
   assert.ok(changes.includes("running") && changes.at(-1) === "failure");
@@ -219,25 +223,166 @@ test("a finished run's jobs are not read again; a re-run is", async () => {
   w.stop();
 });
 
-test("while the window and the tasks are idle, nothing is read; waking picks it up", async () => {
+test("while the window and the agents are idle, running CI is read only every few minutes; waking reads it now; settled, nothing", async () => {
   const { s, c } = await github({ runs: [ghRun(9, SHA)], jobs: { 9: [ghJob(1, 9, "build", { status: "in_progress", conclusion: null })] } });
   const clock = manualClock();
   let idle = false;
   const w = new CiWatcher({ client: () => c, clock, idle: () => idle });
+  const transitions = [];
+  w.on("transition", (key, view) => transitions.push(view.state));
   w.watch("k", { repo: "acme/web", sha: SHA });
   await clock.next();
   const before = s.requests.length;
   idle = true;
-  await clock.next();
-  assert.equal(s.requests.length, before, "no request while idle");
+  assert.equal(await clock.next(), 10_000);
+  assert.equal(s.requests.length, before, "not read 10 s after the last read while idle");
   assert.equal(w.get("k").paused, true);
-  assert.equal(clock.pending().length, 0, "and no timer either");
-  idle = false;
-  w.wake();
+  assert.equal(clock.pending()[0].ms, POLL.idleMs - 10_000, "but still read a few minutes after it");
+  // It goes red while nobody looks: the slow read still finds it, so the notification still comes.
+  s.state.runs = [ghRun(9, SHA, { status: "completed", conclusion: "failure" })];
+  s.state.jobs[9] = [ghJob(1, 9, "build", { conclusion: "failure" })];
   await clock.next();
   assert.ok(s.requests.length > before);
-  assert.equal(w.get("k").paused, false);
+  assert.deepEqual(transitions, ["failure"]);
+  assert.equal(clock.pending()[0].ms, POLL.idleMs, "settling, slowly while idle");
+  // Waking reads now.
+  idle = false;
+  w.wake();
+  assert.equal(clock.pending()[0].ms, 0);
+  while (clock.pending().length) await clock.next();
+  assert.equal(w.get("k").settled, true, "settled, then nothing more");
   w.stop();
+});
+
+test("green only once settled: a run that registers late (a check app, a pull request's workflow) is waited for", async () => {
+  const { s, c } = await github({ runs: [ghRun(9, SHA, { status: "completed", conclusion: "success" })], jobs: { 9: [ghJob(1, 9, "build")] } });
+  const clock = manualClock();
+  const w = new CiWatcher({ client: () => c, clock });
+  const transitions = [];
+  w.on("transition", (key, view) => transitions.push([view.state, view.green]));
+  w.watch("k", { repo: "acme/web", sha: SHA, pushedAt: clock.now() });
+  await clock.next();
+  assert.equal(w.get("k").complete, true);
+  assert.equal(w.get("k").green, false, "not green the moment it looks finished");
+  assert.equal(gateVerdict(w.get("k")).verdict, "pending");
+  assert.match(gateVerdict(w.get("k")).reason, /in case another run starts/);
+  await clock.next();
+  // A check app reports late, and fails.
+  s.state.checks = [{ id: 7, name: "coverage", app: { slug: "some-ci" }, status: "completed", conclusion: "failure" }];
+  await clock.next();
+  assert.equal(w.get("k").state, "failure");
+  assert.deepEqual(transitions, [["failure", false]], "never told green");
+
+  // Green, settled: then a pull request is opened, and its workflow may start: reopened, read again.
+  const g = await github({ runs: [ghRun(9, SHA, { status: "completed", conclusion: "success" })], jobs: { 9: [ghJob(1, 9, "build")] } });
+  const w2 = new CiWatcher({ client: () => g.c, clock });
+  const greens = [];
+  w2.on("transition", (key, view) => greens.push(view.green));
+  w2.watch("k", { repo: "acme/web", sha: SHA, pushedAt: clock.now() });
+  while (clock.pending().length) await clock.next();
+  assert.equal(w2.get("k").green, true);
+  assert.deepEqual(greens, [true]);
+  g.s.state.runs.push(ghRun(11, SHA, { name: "PR checks", event: "pull_request" }));
+  g.s.state.jobs[11] = [ghJob(5, 11, "e2e", { status: "in_progress", conclusion: null })];
+  await w2.reopen("k");
+  assert.equal(w2.get("k").state, "running");
+  assert.equal(w2.get("k").green, false);
+  assert.ok(clock.pending().length, "and watched again");
+  w2.stop();
+});
+
+test("with the gate on, a settled commit is still looked at every few minutes, and one with no run yet is not given up on", async () => {
+  const { s, c } = await github({ runs: [] });
+  const clock = manualClock();
+  const w = new CiWatcher({ client: () => c, clock, keep: () => true });
+  w.watch("k", { repo: "acme/web", sha: SHA, pushedAt: clock.now() });
+  for (let i = 0; i < 40; i++) await clock.next();
+  assert.equal(clock.pending()[0].ms, POLL.keepAliveMs, "a repo whose CI runs only for pull requests: still looking");
+  s.state.runs = [ghRun(9, SHA, { status: "completed", conclusion: "success" })];
+  s.state.jobs = { 9: [ghJob(1, 9, "build")] };
+  for (let i = 0; i < 6; i++) await clock.next();
+  assert.equal(w.get("k").green, true);
+  assert.equal(clock.pending()[0].ms, POLL.keepAliveMs);
+  w.stop();
+});
+
+test("a read that fails after green is not green: the gate says it cannot tell, and a stale read is not believed", async () => {
+  const s = await fakeGithubCi({ runs: [ghRun(9, SHA, { status: "completed", conclusion: "success" })], jobs: { 9: [ghJob(1, 9, "build")] } });
+  servers.push(s);
+  const c = connectCi("github", { token: TOKEN, base: s.base, sleep: async () => {} });
+  const clock = manualClock();
+  const w = new CiWatcher({ client: () => c, clock });
+  w.watch("k", { repo: "acme/web", sha: SHA, pushedAt: clock.now() });
+  while (clock.pending().length) await clock.next();
+  assert.equal(gateVerdict(w.get("k")).verdict, "green");
+  assert.equal(gateVerdict(w.get("k"), { now: clock.now() + 10 * 60_000, maxAgeMs: 60_000 }).verdict, "unknown", "an old read");
+  s.routes.unshift({ method: "GET", path: /\/actions\/runs$/, reply: () => ({ status: 401, json: { message: "Bad credentials" } }) });
+  const v = await w.refresh("k");
+  assert.equal(v.green, false);
+  assert.equal(v.runs.length, 1, "the last runs stay on view");
+  const verdict = gateVerdict(v);
+  assert.equal(verdict.verdict, "unknown");
+  assert.match(verdict.reason, /CI could not be read: github: 401 Bad credentials/);
+  assert.equal(verdict.permanent, true);
+  w.stop();
+});
+
+test("commit statuses (the older API) count: red is red, pending is still running", async () => {
+  const { s, c } = await github({
+    runs: [ghRun(9, SHA, { status: "completed", conclusion: "success" })],
+    jobs: { 9: [ghJob(1, 9, "build")] },
+    statuses: [{ id: 1, context: "ci/jenkins", state: "pending", target_url: "https://ci.example/1" }],
+  });
+  const clock = manualClock();
+  const w = new CiWatcher({ client: () => c, clock });
+  w.watch("k", { repo: "acme/web", sha: SHA });
+  await clock.next();
+  assert.equal(w.get("k").state, "running");
+  assert.deepEqual(w.get("k").checks.map((x) => [x.name, x.app, x.state]), [["ci/jenkins", "commit status", "running"]]);
+  s.state.statuses = [{ id: 1, context: "ci/jenkins", state: "error", target_url: "https://ci.example/1" }];
+  await clock.next();
+  assert.equal(w.get("k").state, "failure");
+  assert.equal(gateVerdict(w.get("k")).verdict, "red");
+  assert.match(gateVerdict(w.get("k")).reason, /ci\/jenkins/);
+  w.stop();
+});
+
+test("a run cancelled because a newer run of the same workflow took its place is not red", () => {
+  const old = { ...run(8, SHA, { status: "completed", conclusion: "cancelled" }), createdAt: "2026-12-01T10:00:00Z", jobs: [] };
+  const newer = { ...run(9, SHA, { status: "completed", conclusion: "success" }), createdAt: "2026-12-01T10:01:00Z", jobs: [] };
+  assert.equal(summarize({ runs: [old, newer] }).state, "success");
+  assert.equal(summarize({ runs: [old] }).state, "cancelled", "alone, a cancelled run is not green");
+  const other = { ...run(10, SHA, { status: "completed", conclusion: "success", path: ".github/workflows/other.yml" }), createdAt: "2026-12-01T10:02:00Z", jobs: [] };
+  assert.equal(summarize({ runs: [old, other] }).state, "cancelled", "a newer run of another workflow does not stand in for it");
+});
+
+test("job names from expressions are matched in linear time, whatever the workflow file says", () => {
+  assert.equal(nameMatches("Unit on ${{ matrix.os }}", "Unit on linux"), true);
+  assert.equal(nameMatches("${{ a }}-${{ b }}", "x-y"), true);
+  assert.equal(nameMatches("a${{ x }}b${{ y }}c", "abc"), true);
+  assert.equal(nameMatches("a${{ x }}b${{ y }}c", "acb"), false);
+  assert.equal(nameMatches("ab${{ x }}ba", "aba"), false, "the fixed ends may not overlap");
+  // The reviewer's probe: many expressions, a long name that almost matches. A regex backtracked for 50 s.
+  for (const k of [3, 12, 28, 200]) {
+    const label = Array(k).fill("a").join("${{ x }}") + "${{ x }}z";
+    const wf = workflowJobs(`jobs:\n  evil:\n    name: ${label}\n    runs-on: x\n`);
+    const t0 = Date.now();
+    buildPipeline([{ id: 1, name: "a".repeat(60), status: "completed", conclusion: "success", attempt: 1 }], wf);
+    assert.ok(Date.now() - t0 < 200, `k=${k} took ${Date.now() - t0} ms`);
+  }
+  assert.equal(nameMatches(`${"a${{ x }}".repeat(13)}b`, "aaaaaaaaaaaaab"), false, "past the cap, only an exact name matches");
+});
+
+test("a very long chain of needs is laid out without recursion; a cycle is drawn flat", () => {
+  let y = "jobs:\n";
+  for (let i = 0; i < 20_000; i++) y += `  j${i}:\n    needs: j${i + 1}\n`;
+  y += "  j20000:\n    runs-on: x\n";
+  const p = buildPipeline([], workflowJobs(y));
+  assert.equal(p.columns, 20_001);
+  assert.equal(p.nodes[0].id, "j20000");
+  const cyc = buildPipeline([], { a: { name: null, needs: ["b"], matrix: false }, b: { name: null, needs: ["a"], matrix: false }, c: { name: null, needs: [], matrix: false } });
+  assert.deepEqual(cyc.nodes.map((n) => n.column), [0, 0, 0]);
+  assert.deepEqual([...layers([{ id: "x", needs: ["x"] }])], [["x", 0]], "a job that needs itself");
 });
 
 test("not connected, or a refused token: it says so and stops; a server error is tried again later", async () => {

@@ -100,11 +100,31 @@ export function workflowJobs(text) {
 /** "test (ubuntu-latest, 22)" → "test": how GitHub names a matrix job's variant. */
 export const baseName = (name) => String(name ?? "").replace(/\s+\([^()]*\)$/, "");
 
-/** A job name a workflow job's `name` would give: `${{ … }}` matches anything. */
-function nameMatcher(label) {
-  if (!label.includes("${{")) return null;
-  const pattern = label.split(/\$\{\{[^}]*\}\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*");
-  return new RegExp(`^${pattern}$`);
+/** Longer names, or more expressions, are matched only exactly: the workflow file is the repo's content. */
+const MAX_LABEL = 300;
+const MAX_PARTS = 12;
+
+/**
+ * Whether a job name is one a workflow job's `name` would give, where each
+ * `${{ … }}` stands for any text. No regular expression: the fixed parts
+ * are found in order with indexOf, leftmost first (which is enough for
+ * wildcards that match anything), so the time is linear in the name.
+ */
+export function nameMatches(label, name) {
+  if (!label.includes("${{") || label.length > MAX_LABEL || name.length > MAX_LABEL) return false;
+  const parts = label.split(/\$\{\{[^}]*\}\}/);
+  if (parts.length > MAX_PARTS + 1) return false;
+  const first = parts[0];
+  const last = parts.at(-1);
+  if (!name.startsWith(first) || name.length < first.length + last.length || !name.endsWith(last)) return false;
+  let at = first.length;
+  const end = name.length - last.length;
+  for (const part of parts.slice(1, -1)) {
+    const found = name.indexOf(part, at);
+    if (found < 0 || found + part.length > end) return false;
+    at = found + part.length;
+  }
+  return true;
 }
 
 /** Which workflow job a provider's job belongs to, or null. */
@@ -114,8 +134,7 @@ function keyFor(jobName, workflow) {
   for (const [id, w] of Object.entries(workflow)) {
     const label = w.name ?? id;
     if (candidates.includes(label) || candidates.includes(id)) return id;
-    const m = nameMatcher(label);
-    if (m && candidates.some((c) => m.test(c))) return id;
+    if (candidates.some((c) => nameMatches(label, c))) return id;
   }
   return null;
 }
@@ -161,22 +180,37 @@ export function buildPipeline(jobs, workflow = null, { complete = false } = {}) 
     });
   }
   // Stages: a job's column is one more than the furthest job it needs.
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const depth = new Map();
-  const columnOf = (n, seen = new Set()) => {
-    if (depth.has(n.id)) return depth.get(n.id);
-    if (seen.has(n.id)) return 0; // a cycle: not a valid workflow, drawn flat
-    seen.add(n.id);
-    const d = n.needs.length ? 1 + Math.max(...n.needs.map((x) => columnOf(byId.get(x), seen))) : 0;
-    depth.set(n.id, d);
-    return d;
-  };
-  for (const n of nodes) n.column = columnOf(n);
+  const depth = layers(nodes);
+  for (const n of nodes) n.column = depth.get(n.id) ?? 0;
   // Within a stage: the workflow's order, then the order jobs started.
   const order = new Map(nodes.map((n, i) => [n.id, i]));
   nodes.sort((a, b) => a.column - b.column || order.get(a.id) - order.get(b.id));
   const edges = nodes.flatMap((n) => n.needs.map((from) => ({ from, to: n.id })));
-  return { nodes, edges, columns: nodes.length ? Math.max(...nodes.map((n) => n.column)) + 1 : 0, edgesKnown: Boolean(workflow) };
+  return { nodes, edges, columns: nodes.reduce((m, n) => Math.max(m, n.column + 1), 0), edgesKnown: Boolean(workflow) };
+}
+
+/**
+ * Each node's stage, without recursion (a needs chain can be as long as the
+ * workflow file makes it): the longest path from a node with no needs, by
+ * Kahn's order. A cycle (not a valid workflow) leaves its nodes at 0.
+ */
+export function layers(nodes) {
+  const ids = new Set(nodes.map((n) => n.id));
+  const waiting = new Map(nodes.map((n) => [n.id, n.needs.filter((x) => ids.has(x) && x !== n.id).length]));
+  const after = new Map(nodes.map((n) => [n.id, []]));
+  for (const n of nodes) for (const x of n.needs) if (ids.has(x) && x !== n.id) after.get(x).push(n.id);
+  const depth = new Map(nodes.map((n) => [n.id, 0]));
+  const ready = nodes.filter((n) => waiting.get(n.id) === 0).map((n) => n.id);
+  for (let i = 0; i < ready.length; i++) {
+    const id = ready[i];
+    for (const next of after.get(id)) {
+      depth.set(next, Math.max(depth.get(next), depth.get(id) + 1));
+      waiting.set(next, waiting.get(next) - 1);
+      if (waiting.get(next) === 0) ready.push(next);
+    }
+  }
+  for (const n of nodes) if (waiting.get(n.id) > 0) depth.set(n.id, 0);
+  return depth;
 }
 
 /**

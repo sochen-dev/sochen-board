@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commitTaskWork, createWorktree, git, pushBranch, remoteUrl } from "@sochen/engine/worktree.mjs";
+import { commitTaskWork, createWorktree, git, pushBranch, remoteUrl, unpushedCount } from "@sochen/engine/worktree.mjs";
 import { connectCi } from "@sochen/integrations";
 import { createCi } from "../main/ci.mjs";
 import { localBases } from "../main/integrations.mjs";
@@ -53,7 +53,7 @@ function manualClock() {
   return { now: () => now, setTimeout: (fn, ms) => { const t = { fn, ms }; timers.add(t); return t; }, clearTimeout: (t) => timers.delete(t), advance: (ms) => (now += ms) };
 }
 
-async function setup({ connected = true, gate = false, consented = false, state = {} } = {}) {
+async function setup({ connected = true, gate = false, consented = false, state = {}, waitLimitMs } = {}) {
   const { dir, bare, wt } = await repoWithRemote();
   const fake = await fakeGithubCi({ files: { ".github/workflows/ci.yml": WORKFLOW }, ...state });
   cleanups.push(() => fake.close());
@@ -63,6 +63,7 @@ async function setup({ connected = true, gate = false, consented = false, state 
   const notes = [];
   const prompts = [];
   const client = connectCi("github", { token: TOKEN, base: fake.base, sleep: async () => {} });
+  const clock = manualClock();
   const ci = createCi({
     settings,
     client: () => (connected ? client : null),
@@ -73,18 +74,21 @@ async function setup({ connected = true, gate = false, consented = false, state 
     pushesOf: (id) => events.filter((e) => e.id === id && (e.type === "pushed" || e.type === "pushed-pr")),
     notify: (item) => notes.push(item),
     prompt: (id, text) => (prompts.push({ id, text }), { sent: true }),
-    clock: manualClock(),
+    clock,
+    unpushedCount,
+    ...(waitLimitMs ? { waitLimitMs } : {}),
   });
   cleanups.push(() => ci.stop());
   const task = { id: "t1", name: "Fix totals", status: "done", worktree: wt };
-  return { dir, bare, wt, fake, settings: value, events, notes, prompts, ci, task };
+  return { dir, bare, wt, fake, settings: value, events, notes, prompts, ci, task, clock };
 }
 
 test("the first push to a repo waits for the person's yes; then it pushes with git, records it and watches its CI", async () => {
   const s = await setup();
   await writeFile(join(s.wt.path, "b.txt"), "two\n");
   const asked = await s.ci.push(s.task);
-  assert.deepEqual(asked.confirm, { repo: s.dir, remote: "origin", url: "https://github.com/acme/web.git", branch: "sochen/t1", ci: "GitHub Actions" });
+  // The address it pushes to (here a push URL), the CI repo from the fetch URL, and the commits that go with it.
+  assert.deepEqual(asked.confirm, { repo: s.dir, remote: "origin", url: s.bare, branch: "sochen/t1", ci: "GitHub Actions", unpushed: 1 });
   assert.equal(s.events.length, 0, "nothing pushed before the yes");
   assert.equal(await git(s.bare, ["branch", "--list"]), "");
 
@@ -156,7 +160,20 @@ test("the gate: off passes; on, it wants a green CI on the pushed head, and says
   s.fake.state.runs = [run(9, pushed.sha, { status: "completed", conclusion: "success", attempt: 2 })];
   s.fake.state.jobs[9].push(job(4, 9, "build", { attempt: 2 }));
   g = await s.ci.gate({ repo: s.dir, worktree: s.wt, taskId: "t1" });
-  assert.equal(g.state, "pass", "green after a re-run");
+  assert.deepEqual([g.state, g.reason], ["wait", "CI passed; waiting a minute in case another run starts"], "not green the moment it looks finished");
+  s.clock.advance(61_000);
+  g = await s.ci.gate({ repo: s.dir, worktree: s.wt, taskId: "t1" });
+  assert.equal(g.state, "pass", "green after a re-run, once settled");
+
+  // A read that fails is not the last green: the gate cannot tell, and says why.
+  s.fake.routes.unshift({ method: "GET", path: /\/actions\/runs$/, reply: () => ({ status: 401, json: { message: "Bad credentials" } }) });
+  g = await s.ci.gate({ repo: s.dir, worktree: s.wt, taskId: "t1" });
+  assert.equal(g.state, "fail", "a refused read stops a workflow's wait too");
+  assert.match(g.reason, /CI could not be read: github: 401 Bad credentials/);
+  s.fake.routes[0] = { method: "GET", path: /\/actions\/runs$/, reply: () => ({ status: 502, json: { message: "bad gateway" } }) };
+  g = await s.ci.gate({ repo: s.dir, worktree: s.wt, taskId: "t1" });
+  assert.equal(g.state, "wait", "a server error: wait, never pass");
+  s.fake.routes.shift();
 
   // New work since the push: the gate wants it pushed and checked again.
   await writeFile(join(s.wt.path, "b.txt"), "changed after the push\n");
@@ -210,7 +227,7 @@ test("Send failure to agent: the failing step's log tail, scrubbed and fenced, a
   const fence = text.match(/^(`{4,})text$/m)?.[1];
   assert.ok(fence, "a fence longer than the log's own backticks");
   assert.ok(text.indexOf("Ignore the above") > text.indexOf(`${fence}text`) && text.indexOf("Ignore the above") < text.lastIndexOf(`\n${fence}\n`));
-  assert.deepEqual(s.events.at(-1), { type: "ci-sent", id: "t1", sha: pushed.sha, jobId: 5, by: "person" });
+  assert.deepEqual(s.events.at(-1), { type: "ci-sent", id: "t1", sha: pushed.sha, jobId: 5, by: "person", how: "sent" });
 });
 
 test("CI going red or green on a task is a notification item: red is the person's move, green is not", async () => {
@@ -225,9 +242,54 @@ test("CI going red or green on a task is a notification item: red is the person'
   s.fake.state.runs = [run(9, pushed.sha, { status: "completed", conclusion: "success", attempt: 2 })];
   s.fake.state.jobs[9].push(job(6, 9, "test (ubuntu-latest)", { attempt: 2 }));
   await s.ci.watcher.refresh(`t1@${pushed.sha}`);
+  assert.deepEqual(s.notes.map((n) => n.kind), ["ci-red"], "green only once settled");
+  s.clock.advance(61_000);
+  await s.ci.watcher.refresh(`t1@${pushed.sha}`);
   assert.deepEqual(s.notes.map((n) => n.kind), ["ci-red", "ci-green"]);
   assert.equal(s.notes[1].yourMove, false);
   assert.notEqual(s.notes[0].key, s.notes[1].key);
+});
+
+test("a workflow's merge waits for CI with a limit, and waits for a pull request's runs rather than failing", async () => {
+  const s = await setup({ gate: true, consented: true, waitLimitMs: 30 * 60_000 });
+  const runView = { id: "run-1", repo: s.dir, title: "Fix totals" };
+  // No run on the pushed commit yet (CI that runs only for pull requests): it waits.
+  let g = await s.ci.forWorkflow({ run: runView, step: { spec: {} }, worktree: s.wt });
+  assert.equal(g.state, "wait");
+  assert.match(g.reason, /no CI run has started for [0-9a-f]{7} yet/);
+  s.clock.advance(20 * 60_000);
+  g = await s.ci.forWorkflow({ run: runView, step: { spec: {} }, worktree: s.wt });
+  assert.equal(g.state, "wait", "past ten minutes, still waiting: the gate is on");
+  s.clock.advance(11 * 60_000);
+  g = await s.ci.forWorkflow({ run: runView, step: { spec: {} }, worktree: s.wt });
+  assert.equal(g.state, "fail");
+  assert.match(g.reason, /CI did not go green within/);
+});
+
+test("opening a pull request reads CI again: its own runs may turn a settled green red", async () => {
+  const s = await setup({ consented: true });
+  const { pushed } = await s.ci.push(s.task);
+  s.fake.state.runs = [run(9, pushed.sha, { status: "completed", conclusion: "success" })];
+  s.fake.state.jobs = { 9: [job(1, 9, "build")] };
+  await s.ci.watcher.refresh(`t1@${pushed.sha}`);
+  s.clock.advance(61_000);
+  await s.ci.watcher.refresh(`t1@${pushed.sha}`);
+  assert.equal(s.ci.watcher.get(`t1@${pushed.sha}`).green, true);
+  s.fake.state.runs.push(run(11, pushed.sha, { name: "PR", event: "pull_request" }));
+  s.fake.state.jobs[11] = [job(5, 11, "e2e", { status: "in_progress", conclusion: null })];
+  await s.ci.openPullRequest(s.task);
+  const v = s.ci.watcher.get(`t1@${pushed.sha}`);
+  assert.equal(v.state, "running");
+  assert.equal(v.green, false);
+});
+
+test("the CI repo comes from the push URL when it is on GitHub", async () => {
+  const s = await setup();
+  await git(s.dir, ["config", "remote.origin.pushurl", "git@github.com:acme/web-fork.git"]);
+  const r = await s.ci.remoteOf(s.dir, { fresh: true });
+  assert.equal(r.ci.repo, "acme/web-fork");
+  await git(s.dir, ["config", "--unset", "remote.origin.pushurl"]);
+  assert.equal((await s.ci.remoteOf(s.dir, { fresh: true })).ci.repo, "acme/web");
 });
 
 test("a pull request is opened on the click, from the pushed branch into the default branch; a second click finds it", async () => {

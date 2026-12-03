@@ -33,19 +33,23 @@ const short = (sha) => String(sha ?? "").slice(0, 7);
  * @param {() => any} o.client the CI client for the connected provider (integrations.ciClient), or null
  * @param {(wt: object, message: string) => Promise<string>} o.commitWork commitTaskWork
  * @param {(wt: object, o?: object) => Promise<{ sha: string, remote: string, branch: string }>} o.pushBranch
- * @param {(repo: string, remote?: string) => Promise<string|null>} o.remoteUrl
+ * @param {(repo: string, remote?: string, o?: { push?: boolean }) => Promise<string|null>} o.remoteUrl
+ * @param {(wt: object, remote?: string) => Promise<number|null>} [o.unpushedCount] commits the remote does not have yet
  * @param {(event: object) => void} o.record the journal
  * @param {(taskId: string) => object[]} o.pushesOf "pushed" events of a task, oldest first
  * @param {(item: object) => void} [o.notify] notify.mjs's ci(item), through the notification gate
  * @param {(taskId: string, text: string) => object} o.prompt send now, or queue for after the turn, as the person
  * @param {() => boolean} [o.idle]
+ * @param {number} [o.waitLimitMs] how long a workflow's merge waits for CI before it stops (default 3 h)
  * @param {() => void} [o.changed] the windows should be sent the CI slice again
  * @param {object} [o.clock]
  * @param {(line: string) => void} [o.log]
  */
-export function createCi({ settings, client, commitWork, pushBranch, remoteUrl, record, pushesOf, notify = () => {}, prompt, idle = () => false, changed = () => {}, clock, log = () => {} }) {
-  const watcher = new CiWatcher({ client, idle, log, ...(clock ? { clock } : {}) });
-  const remotes = new Map(); // repo path → { url, ci } once read
+export function createCi({ settings, client, commitWork, pushBranch, remoteUrl, unpushedCount = async () => null, record, pushesOf, notify = () => {}, prompt, idle = () => false, changed = () => {}, clock, log = () => {}, waitLimitMs = 3 * 3_600_000 }) {
+  // With the gate on for its repo, a commit is still looked at after it settled: a late run can turn it red.
+  const watcher = new CiWatcher({ client, idle, keep: (view) => Boolean(view.meta?.repo && gateOn(view.meta.repo)), log, ...(clock ? { clock } : {}) });
+  const remotes = new Map(); // repo path → { at, value }, read again after a minute
+  const waits = new Map(); // gate key → when a workflow's merge first waited for it
   const known = new Map(); // task id → { repo, branch, pushes: [{ sha, at, remote }], pr }
   const hasCiCache = new Map(); // "<provider>:<slug>" → { at, value }
   const repoRuns = new Map(); // repo path → { at, value }
@@ -68,11 +72,18 @@ export function createCi({ settings, client, commitWork, pushBranch, remoteUrl, 
     });
   });
 
-  async function remoteOf(repo) {
-    if (remotes.has(repo)) return remotes.get(repo);
+  /**
+   * Where a repo pushes, and the CI repo for it: the push URL's when it is
+   * on a provider, else the fetch URL's (a push URL to a mirror or a local
+   * path says nothing about where CI runs). Read again after a minute.
+   */
+  async function remoteOf(repo, { fresh = false } = {}) {
+    const hit = remotes.get(repo);
+    if (hit && !fresh && now() - hit.at < 60_000) return hit.value;
     const url = await remoteUrl(repo, "origin");
-    const value = { remote: "origin", url, ci: url ? ciRepoOf(url) : null };
-    remotes.set(repo, value);
+    const pushUrl = (await remoteUrl(repo, "origin", { push: true })) ?? url;
+    const value = { remote: "origin", url, pushUrl, ci: (pushUrl ? ciRepoOf(pushUrl) : null) ?? (url ? ciRepoOf(url) : null) };
+    remotes.set(repo, { at: now(), value });
     return value;
   }
 
@@ -113,10 +124,14 @@ export function createCi({ settings, client, commitWork, pushBranch, remoteUrl, 
     const wt = task.worktree;
     if (!wt?.path) throw new Error("this task works in your checkout directly; push from your own git");
     if (["starting", "working", "blocked", "checking"].includes(task.status)) throw new Error("wait for the agent to finish its turn first");
-    const remote = await remoteOf(wt.repo);
+    const remote = await remoteOf(wt.repo, { fresh: true });
     if (!remote.url) throw new Error("this repo has no remote called origin to push to");
     if (!mayPush(wt.repo)) {
-      if (!confirmed) return { confirm: { repo: wt.repo, remote: remote.remote, url: remote.url, branch: wt.branch, ci: remote.ci?.label ?? null } };
+      if (!confirmed) {
+        // The branch carries every commit it is built on: ones of the person's that origin does not have go too.
+        const unpushed = await unpushedCount(wt, remote.remote).catch(() => null);
+        return { confirm: { repo: wt.repo, remote: remote.remote, url: remote.pushUrl ?? remote.url, branch: wt.branch, ci: remote.ci?.label ?? null, unpushed } };
+      }
       await settings.set({ pushRepos: [...(settings.get().pushRepos ?? []), wt.repo] });
     }
     await commitWork(wt, `${task.name ?? "Task"} (work in progress, pushed by Sochen Board)`);
@@ -148,6 +163,8 @@ export function createCi({ settings, client, commitWork, pushBranch, remoteUrl, 
     });
     e.pr = { number: pr.number, url: pr.url };
     record({ type: "pushed-pr", id: task.id, pr: e.pr });
+    // A pull request starts its own workflows on this commit: not settled until they had time to show.
+    await watcher.reopen(keyOf(task.id, last.sha)).catch((err) => log(`ci: ${err.message}`));
     changed();
     return { pr: e.pr, existed: Boolean(existing) };
   }
@@ -231,11 +248,24 @@ export function createCi({ settings, client, commitWork, pushBranch, remoteUrl, 
     const key = keyOf(taskId, head);
     if (!watcher.get(key)) follow({ id: taskId, name: title, worktree }, pushed);
     const view = (await watcher.refresh(key)) ?? watcher.get(key);
-    const v = gateVerdict(view);
-    if (v.verdict === "green") return { state: "pass", reason: v.reason, view };
-    if (v.verdict === "red") return { state: "red", reason: v.reason, failing: v.failing, view };
-    if (v.verdict === "none") return { state: "fail", reason: `no CI run started for ${short(head)}, so nothing says it is green` };
-    return { state: "wait", reason: v.reason, retryMs: 20_000, view };
+    // Only what was just read counts: a failed read is "unknown", never the last green.
+    const v = gateVerdict(view, { now: now(), maxAgeMs: 2 * 60_000 });
+    if (v.verdict === "green") {
+      waits.delete(key);
+      return { state: "pass", reason: v.reason, view };
+    }
+    if (v.verdict === "red") {
+      waits.delete(key);
+      return { state: "red", reason: v.reason, failing: v.failing, view };
+    }
+    // A refused read (a revoked token, a repo it cannot see) will not fix itself: stop, and say why.
+    if (v.verdict === "unknown" && v.permanent) return { state: "fail", reason: v.reason };
+    if (!waits.has(key)) waits.set(key, now());
+    if (now() - waits.get(key) > waitLimitMs) {
+      return { state: "fail", reason: `CI did not go green within ${Math.round(waitLimitMs / 3_600_000)} h (${v.reason}); retry the run once it has` };
+    }
+    const reason = view?.state === "none" && !view.error ? `no CI run has started for ${short(head)} yet` : v.reason;
+    return { state: "wait", reason, retryMs: 20_000, view };
   }
 
   /** The prompt for one failing job: its failing step's log tail, scrubbed and fenced. */
@@ -269,8 +299,9 @@ export function createCi({ settings, client, commitWork, pushBranch, remoteUrl, 
     const view = watcher.get(keyOf(task.id, sha));
     if (!view) throw new Error("that push's CI is not known here");
     const text = await failureFor(view, jobId);
+    // Throws when the agent cannot take it now (one the person drives, mid-turn): then nothing is recorded.
     const result = prompt(task.id, text);
-    record({ type: "ci-sent", id: task.id, sha, jobId: Number(jobId), by: "person" });
+    record({ type: "ci-sent", id: task.id, sha, jobId: Number(jobId), by: "person", how: result?.queued ? "queued" : "sent" });
     return result;
   }
 

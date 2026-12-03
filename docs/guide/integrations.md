@@ -41,6 +41,7 @@ For [CI on pushed tasks](ci.md), add:
 |---|---|---|
 | Actions | Read-only | Workflow runs, their jobs (every attempt) and a failing job's log |
 | Checks | Read-only | Check runs from other CI apps on the same commit |
+| Commit statuses | Read-only | CI that reports commit statuses (Jenkins and others); already in the list above |
 | Contents | Read-only | The workflow file at the pushed commit, for the jobs' `needs` (without it the jobs show, without edges) |
 | Pull requests | Read and write | Only if you open pull requests from Sochen Board; Read-only is enough otherwise |
 

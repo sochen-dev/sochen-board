@@ -39,7 +39,7 @@ import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
 import { testCommandFor } from "@sochen/engine/verify.mjs";
-import { GIT_INSTALL_URL, GIT_MISSING, applyPatch, commitIn, commitTaskWork, createWorktree, git, gitVersion, hasCommits, pushBranch, remoteUrl, removeWorktree, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
+import { GIT_INSTALL_URL, GIT_MISSING, applyPatch, commitIn, commitTaskWork, createWorktree, git, gitVersion, hasCommits, pushBranch, remoteUrl, removeWorktree, repoRoot, sweepWorktrees, unpushedCount, worktreePatch } from "@sochen/engine/worktree.mjs";
 import { Journal, digest } from "@sochen/engine/journal.mjs";
 import { adoptLoginPath } from "@sochen/engine/login-path.mjs";
 import { FleetRunner, Orchestrator, exampleWorkflow, formatError, writeExampleWorkflow } from "@sochen/orchestrator";
@@ -2154,6 +2154,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
       settings,
       client: () => integrations?.ciClient("github") ?? null,
       commitWork: commitTaskWork,
+      unpushedCount,
       pushBranch,
       remoteUrl,
       record: (event) => journal.add(event),

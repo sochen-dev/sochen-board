@@ -760,12 +760,15 @@ export interface CiView {
   repo: string;
   state: CiState;
   complete: boolean;
+  /** Finished, and nothing changed for a minute: no late run is expected. */
+  settled: boolean;
   green: boolean;
   failing: CiFailing[];
   runs: CiRun[];
-  checks: { id: number; name: string; app: string | null; url: string | null; state: CiState }[];
+  checks: { id: number | string; name: string; app: string | null; url: string | null; state: CiState }[];
   checkedAt: string;
   error: string | null;
+  errorPermanent?: boolean;
   note: string | null;
   paused: boolean;
   nextAt: number | null;
@@ -799,6 +802,8 @@ export interface PushConfirm {
   url: string;
   branch: string;
   ci: string | null;
+  /** Commits on the branch the remote does not have yet, the person's own unpushed ones included. */
+  unpushed: number | null;
 }
 
 /** The Repos page: the latest runs on a repo's default branch. */

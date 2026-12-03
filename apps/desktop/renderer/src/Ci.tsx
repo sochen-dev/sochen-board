@@ -107,7 +107,9 @@ function nodeLabel(n: CiNode, byId: Map<string, CiNode>, now: number) {
 function PipelineGraph({ p, selected, onSelect, now }: { p: CiPipeline; selected: string | null; onSelect: (id: string) => void; now: number }) {
   const { at, width, height } = useMemo(() => layout(p), [p]);
   const byId = useMemo(() => new Map(p.nodes.map((n) => [n.id, n])), [p]);
-  const [focus, setFocus] = useState(0);
+  const [focusAt, setFocus] = useState(0);
+  // Another attempt can have fewer jobs: the graph always keeps one tab stop.
+  const focus = Math.min(focusAt, Math.max(0, p.nodes.length - 1));
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const move = (to: number) => {
     if (to < 0 || to >= p.nodes.length) return;
@@ -282,11 +284,29 @@ function RunCard({ run, now, failing, onSend, busy }: { run: CiRun; now: number;
 }
 
 function PushConfirmCard({ c, onPush, onCancel, busy }: { c: PushConfirm; onPush: () => void; onCancel: () => void; busy: boolean }) {
+  const card = useRef<HTMLDivElement | null>(null);
+  // A dialog keeps the keyboard: Tab goes round its buttons, Escape cancels.
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onCancel();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const buttons = [...(card.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    if (!buttons.length) return;
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.shiftKey ? (at <= 0 ? buttons.length - 1 : at - 1) : at === buttons.length - 1 ? 0 : at + 1;
+    e.preventDefault();
+    buttons[next].focus();
+  };
   return (
-    <div className="card card-pad ci-confirm" role="alertdialog" aria-labelledby="ci-confirm-title" aria-describedby="ci-confirm-text">
+    <div ref={card} className="card card-pad ci-confirm" role="alertdialog" aria-modal="true" aria-labelledby="ci-confirm-title" aria-describedby="ci-confirm-text" onKeyDown={onKey}>
       <b id="ci-confirm-title">Push to {c.remote} for the first time?</b>
       <span id="ci-confirm-text" className="hint">
-        Sochen Board pushes <span className="mono">{c.branch}</span> to <span className="mono">{c.url}</span> with your own git and its credentials, never forced. {c.ci ? `It then shows the commit's ${c.ci} runs here. ` : ""}This is asked once for this repo.
+        Sochen Board pushes <span className="mono">{c.branch}</span> to <span className="mono">{c.url}</span> with your own git and its credentials, never forced, and runs none of the repo's git hooks (the worktree is the agent's).{" "}
+        The branch takes with it every commit it is built on that {c.remote} does not have yet{c.unpushed ? <>: <b>{c.unpushed} now</b>, including any of your own on your branch you have not pushed</> : ""}.{" "}
+        {c.ci ? `It then shows the commit's ${c.ci} runs here. ` : ""}This is asked once for this repo.
       </span>
       <span className="row">
         <button className="btn primary" disabled={busy} autoFocus onClick={onPush}>Push</button>
@@ -431,7 +451,11 @@ export function CiPane({ s, state }: { s: Session; state: AppState }) {
       )}
       {ciView && (
         <span className="hint">
-          {ciView.paused ? "Paused while Sochen Board is in the background and no agent is working." : ciView.complete ? "Finished: not checked again." : ciView.nextAt ? `Checked ${ago(ciView.checkedAt, now)} ago; next in ${span(Math.max(0, ciView.nextAt - now))}.` : `Checked ${ago(ciView.checkedAt, now)} ago.`}
+          {ciView.paused
+            ? "Checked every few minutes while Sochen Board is in the background and no agent is working."
+            : ciView.settled && !ciView.nextAt
+              ? "Finished: not checked again."
+              : `${ciView.complete && !ciView.settled ? "Finished; checking for a minute more in case another run starts. " : ""}${ciView.nextAt ? `Checked ${ago(ciView.checkedAt, now)} ago; next in ${span(Math.max(0, ciView.nextAt - now))}.` : `Checked ${ago(ciView.checkedAt, now)} ago.`}`}
         </span>
       )}
     </div>

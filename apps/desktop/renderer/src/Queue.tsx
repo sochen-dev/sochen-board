@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api, type Session } from "./api";
 import { Close, Down, Up } from "./icons";
 import { useAction, useNow } from "./ui";
-import { left } from "./pages/Limits";
+import { left, resetText } from "./pages/Limits";
 
 function QueuedStep({ s, index, text }: { s: Session; index: number; text: string }) {
   const [value, setValue] = useState(text);
@@ -45,14 +45,27 @@ function QueuedStep({ s, index, text }: { s: Session; index: number; text: strin
 function LimitHold({ s }: { s: Session }) {
   const now = useNow(15_000);
   const { run, busy } = useAction();
-  const until = s.held?.until ?? null;
+  const held = s.held;
+  const until = held?.until ?? null;
+  // A time is shown only as what it is: the reset the agent named, or the app's own retry.
+  const when = !until
+    ? " · goes on when you resume it (no reset time from the agent)"
+    : held?.retry
+      ? ` · retrying at ${resetText(until, now)}${held.kind === "throttle" ? " (a short throttle; no reset time from the agent)" : " (it hit the limit again right after its reset)"}`
+      : ` · goes on by itself at the reset ${s.agentLabel} named (${resetText(until, now)})`;
+  const countdown = until ? left(until, now) : null;
   return (
-    <div className="row wrap" role="status" style={{ gap: 8 }}>
+    <div className="row wrap" style={{ gap: 8 }}>
+      {/* Announced once when it changes; the countdown beside it is for the eye only. */}
       <span className="limit-paused grow">
-        Waiting: {s.held?.reason}
-        {until ? (left(until, now) ? ` · goes on by itself in ${left(until, now)}` : " · going on now") : " · goes on when you resume it"}
+        <span role="status">Waiting: {held?.reason}{when}</span>
+        {until && <span aria-hidden="true">{countdown ? ` · in ${countdown}` : " · now"}</span>}
       </span>
-      {s.held?.kind !== "cap" && <button className="btn small" disabled={busy} onClick={() => run(api().limitsResume(s.agent))}>Resume now</button>}
+      {held?.kind !== "cap" && (
+        <button className="btn small" disabled={busy} title={`Everything waiting for ${s.agentLabel} goes on: every task, workflow step and factory station on it.`} onClick={() => run(api().limitsResume(s.agent))}>
+          Resume {s.agentLabel} now
+        </button>
+      )}
     </div>
   );
 }

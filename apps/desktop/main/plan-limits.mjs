@@ -123,7 +123,7 @@ export function limitsView({ catalog = [], limits = {}, events = [], caps = {}, 
       driver: info?.driver ?? "acp",
       reports,
       plan: known.windows
-        ? { at: known.windows.at, source: known.windows.source, sourceLabel: sourceLabel(known.windows.source), status: known.windows.status, windows }
+        ? { at: known.windows.at, source: known.windows.source, sourceLabel: sourceLabel(known.windows.source), status: known.windows.status, overage: known.windows.overage === true, windows }
         : null,
       hit: known.hit ? { ...known.hit, sourceLabel: sourceLabel(known.hit.source), limitName: known.hit.window ? LIMIT_NAMES[known.hit.window] ?? null : null } : null,
       paused: known.paused ?? null,

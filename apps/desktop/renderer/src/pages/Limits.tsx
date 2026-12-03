@@ -14,7 +14,10 @@ const CAPS = [50, 60, 70, 75, 80, 85, 90, 95];
 export function resetText(iso: string, now = Date.now()) {
   const at = new Date(iso);
   const sameDay = at.toDateString() === new Date(now).toDateString();
-  return sameDay ? clock(iso) : `${at.toLocaleDateString([], { weekday: "short" })} ${clock(iso)}`;
+  if (sameDay) return clock(iso);
+  // Within the coming week a weekday says it; further out, or past, the date does.
+  const soon = at.getTime() > now && at.getTime() - now < 6 * 86_400_000;
+  return `${at.toLocaleDateString([], soon ? { weekday: "short" } : { day: "numeric", month: "short" })} ${clock(iso)}`;
 }
 
 /** How long until `iso`: "1h 12m", "under a minute", or null once it has passed. */
@@ -26,13 +29,13 @@ export function left(iso: string | null | undefined, now = Date.now()) {
 
 const tokens = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}k` : String(n));
 
-function Counts({ label, c }: { label: string; c: UseCounts }) {
+function Counts({ label, c, cacheIncluded = false }: { label: string; c: UseCounts; cacheIncluded?: boolean }) {
   return (
     <div className="limit-line">
       <span className="muted">{label}</span>
       <span className="mono">
         {c.turns} {c.turns === 1 ? "turn" : "turns"} · {c.agentMs ? duration(c.agentMs) : "no"} agent time
-        {c.tokenTurns ? ` · ${tokens(c.input)} in / ${tokens(c.output)} out tokens${c.tokenTurns < c.turns ? ` (on ${c.tokenTurns} of ${c.turns} turns)` : ""}` : c.turns ? " · tokens not reported" : ""}
+        {c.tokenTurns ? ` · ${tokens(c.input)} in${cacheIncluded ? " (cache reads and writes included)" : ""} / ${tokens(c.output)} out tokens${c.tokenTurns < c.turns ? ` (on ${c.tokenTurns} of ${c.turns} turns)` : ""}` : c.turns ? " · tokens not reported" : ""}
       </span>
     </div>
   );
@@ -109,6 +112,7 @@ function AgentLimitsCard({ a, now }: { a: AgentLimits; now: number }) {
         <h3>Plan, as {a.label} reports it</h3>
         {a.plan?.windows.length ? (
           <>
+            {a.plan.overage && <span className="hint"><b>Using usage credits:</b> past a limit, {a.label} goes on, paid from your usage credits, as it reports it. Nothing waits for that.</span>}
             {a.plan.windows.map((w) => <Window key={w.id} agent={a.id} w={w} now={now} />)}
             <span className="hint">{a.plan.sourceLabel}, {now - Date.parse(a.plan.at) < 60_000 ? "just now" : `at ${resetText(a.plan.at, now)}`}.</span>
           </>
@@ -137,7 +141,7 @@ function AgentLimitsCard({ a, now }: { a: AgentLimits; now: number }) {
           <h3>Context and cost</h3>
           <span>
             {a.context.used !== null && a.context.size ? `${tokens(a.context.used)} of ${tokens(a.context.size)} tokens of context` : "Context not reported"}
-            {a.context.cost ? ` · ${a.context.cost.amount} ${a.context.cost.currency} this session` : ""}
+            {a.context.cost ? ` · ${a.context.cost.amount.toLocaleString([], { maximumFractionDigits: 4 })} ${a.context.cost.currency}, the agent's own figure for its latest session` : ""}
             <span className="hint"> · {a.context.sourceLabel}</span>
           </span>
         </div>
@@ -145,8 +149,8 @@ function AgentLimitsCard({ a, now }: { a: AgentLimits; now: number }) {
 
       <div className="limit-section">
         <h3>Measured here</h3>
-        <Counts label="Today" c={a.measured.today} />
-        <Counts label="Last 7 days" c={a.measured.week} />
+        <Counts label="Today" c={a.measured.today} cacheIncluded={a.driver === "claude"} />
+        <Counts label="Last 7 days" c={a.measured.week} cacheIncluded={a.driver === "claude"} />
         <span className="hint">{a.measured.sourceLabel}: turns and agent time from this app's own record; tokens only as the agent reported them per turn.</span>
       </div>
       {error && <span className="error">{error}</span>}
@@ -175,7 +179,7 @@ export function LimitMeter({ limits, onOpen }: { limits: LimitsState | undefined
   const rows = limits?.meter ?? [];
   if (!rows.length) return null;
   return (
-    <button type="button" className="limit-meter" onClick={onOpen} aria-label="Plans and limits">
+    <button type="button" className="limit-meter" onClick={onOpen} aria-label={`Plans and limits: ${rows.map((m) => `${m.label}, ${m.paused ? (m.paused.kind === "cap" ? "waiting at your cap" : "waiting for its limit to reset") : m.window ? `${Math.round(m.window.usedPct)}% of its ${m.window.label.toLowerCase()} used` : ""}`).join("; ")}`}>
       <span>Plans, as agents report them</span>
       {rows.map((m) => (
         <span key={m.id} className="line">

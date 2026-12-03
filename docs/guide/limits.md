@@ -36,7 +36,15 @@ so.
 When a request is refused, Claude Code says so in its output ("You've hit
 your session limit · resets 3:45pm", see its
 [errors page](https://code.claude.com/docs/en/errors.md)), with the reset time
-in the same event. Sochen Board reads that too.
+in the same event. Sochen Board reads that too, only from the message
+Claude Code marks as its rate-limit error, never from the text a turn ends
+with.
+
+Past a limit with usage credits turned on, Claude Code goes on working,
+paid from the credits, and its event says so (`isUsingOverage`). That is
+not a limit reached: nothing waits, and the page says **Using usage
+credits**. A rate-limit error that is not your plan's limit ("Server is
+temporarily limiting requests") is a short throttle; see below.
 
 The cost Claude Code reports for a session is its own estimate, not what
 your plan bills, and the page does not use it for limits.
@@ -61,14 +69,28 @@ has a standard `usage_update` with the session's context size and, if the
 agent wants, its cost; the page shows it when an agent sends one. ACP has
 nothing for plan limits. If an agent's error plainly says a usage limit
 was reached ("usage limit reached, try again in 2 hours"), Sochen Board
-treats it as one; anything less plain, such as a passing rate-limit retry
-or "context limit reached", is not.
+treats it as one; anything less plain, such as "context limit reached",
+is not.
+
+### How error text is read
+
+Only an agent's own error is read: never its replies or a tool's output.
+The words must open the error ("You've hit your…", "Usage limit
+reached…", after at most an "Error:"), so an error that merely quotes a
+file or a command's output that says so never pauses anything. A reset
+time is taken only when the text states one ("resets 3:45pm", "try again
+at Dec 5th, 2026 9:05 AM", "try again in 1 day 3 hours"). A limit counted
+per minute or per second, a 429 or "rate limited" is a short throttle, not
+your plan's limit.
 
 ### Measured by Sochen Board
 
 For every agent: how many turns it ran and for how long, today and over the
 last 7 days, tasks and workflow steps alike, from the app's own record on
-your computer; and the tokens of those turns where the agent reported them.
+your computer; and the tokens of those turns where the agent reported them
+(for Claude Code, input includes the cache reads and writes it reports).
+An ACP agent's cost is shown as that agent's own figure for its latest
+session.
 
 ## When an agent reaches a limit
 
@@ -86,11 +108,34 @@ done; then the queue. A limit is never counted as a failure: no strike
 against a workflow step, no attempt from its budget, and the time spent
 waiting does not count against the run's time.
 
-Nothing is retried in a quick loop. A reset the agent did not name, or one
-already past, is not waited on by a timer: a task waits for you to choose
-**Resume now** on the agent's card (or in the task), and a workflow step
-tries again after 15 minutes, then 30, doubling up to 6 hours. If an agent
-hits its limit again right after a reset, the next wait grows the same way.
+Nothing is retried in a quick loop, and no reset time is made up:
+
+- A reset the agent did not name, or one already past: a task waits for
+  you to choose **Resume now** (on the agent's card or in the task; it
+  resumes everything waiting for that agent). It also ends by itself when
+  that agent next finishes a turn well, say one you sent. A workflow step
+  tries again after 15 minutes, then 30, doubling up to 6 hours; after a
+  day of that, or of waiting for a limit with no reset time, the step
+  stops and says so, for you to retry the run.
+- An agent that hits its limit again right after a reset it named: the
+  next wait is at least 15 minutes, doubling. The task says "retrying at …
+  (it hit the limit again right after its reset)", not that it waits for a
+  reset.
+- A short throttle (a 429, a quota per minute): the turn is tried again
+  after a minute, doubling, up to five times in a row, and the task says
+  "retrying at … (a short throttle; no reset time from the agent)". Then
+  it is your call (a task) or a failed attempt (a workflow step). A
+  throttle never pauses the agent's other work.
+
+A workflow run's time budget does not run while a step waits for a limit:
+when the wait ends, the run has the time it had left when the wait began.
+
+A task's **Then…** steps live with the task while the app runs. Quitting
+Sochen Board ends its tasks, so a queue waiting for a reset goes with them
+(as any queued step does): copy the steps you still want before quitting.
+The task's thread stays in its history. Workflow steps and factory
+items that wait for a limit are kept in the local store and go on after a
+restart.
 
 What you send yourself always goes: a limit never holds your own prompt.
 

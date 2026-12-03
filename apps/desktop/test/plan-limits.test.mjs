@@ -59,6 +59,13 @@ test("each agent says what it reports; nothing is invented for one that reports 
   assert.equal(reportsOf("claude").windows, true);
 });
 
+test("usage credits paying past a limit are shown as such, with nothing paused", () => {
+  const limits = { claude: { ...LIMITS.claude, windows: { ...LIMITS.claude.windows, status: "rejected", overage: true } } };
+  const [claude] = limitsView({ catalog: CATALOG, limits, now: NOW }).agents;
+  assert.equal(claude.plan.overage, true);
+  assert.equal(claude.paused, null);
+});
+
 test("the app's own counts: today and the last 7 days, tasks and workflow steps, tokens only where reported", () => {
   const used = measuredUse(EVENTS, { now: NOW, labels: { Codex: "codex" } });
   assert.deepEqual(used.claude.today, { turns: 2, agentMs: 180_000, input: 1000, output: 200, tokenTurns: 1 });

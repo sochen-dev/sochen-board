@@ -54,7 +54,7 @@ export interface Session {
   validations: { key: string; command: string; verdict: Verdict; reason: string }[];
   queue: string[];
   /** Why the queue waits; `limit`: for the agent's usage limit (or the person's cap), until `until` (null: until the person resumes). */
-  held: { reason: string; limit?: boolean; until?: string | null; kind?: "limit" | "cap" } | null;
+  held: { reason: string; limit?: boolean; until?: string | null; kind?: "limit" | "cap" | "throttle"; retry?: boolean } | null;
   /** Whether automation waits for this task's agent now: a limit it reported, or the person's cap. */
   limit?: LimitPause | null;
   /** How a running turn can be steered: "now" into it, "stop" ends it and sends next; a one-line hint. */
@@ -134,7 +134,7 @@ export interface AgentLimits {
   label: string;
   driver: string;
   reports: { windows: boolean; text: string };
-  plan: { at: string; source: string; sourceLabel: string; status: string | null; windows: PlanWindow[] } | null;
+  plan: { at: string; source: string; sourceLabel: string; status: string | null; overage?: boolean; windows: PlanWindow[] } | null;
   hit: { at: string; source: string; sourceLabel: string; window: string | null; limitName: string | null; resetsAt: string | null; text: string | null } | null;
   paused: LimitPause | null;
   context: { at: string; sourceLabel: string; used: number | null; size: number | null; cost: { amount: number; currency: string } | null } | null;

@@ -322,8 +322,11 @@ Exactly what is checked the post-quantum way, and what is not:
   inviter's vouch and the joiner's own hello agree on all four keys, and
   only while the relay lists the joiner; whichever comes first waits for
   the other. If they disagree, nothing is fixed and the Team page says so.
-  A vouch from anyone but the inviter the joiner names is ignored. A
-  vouch is only ever a record: it never changes the keys of anyone
+  A vouch from anyone but the inviter the joiner names is ignored, and
+  cannot take its place: vouches are kept per voucher (a member vouching
+  for many keys pushes out only their own oldest), and the inviter vouches
+  again on its heartbeat, at doubling gaps for a day, for teammates that
+  missed it. A vouch is only ever a record: it never changes the keys of anyone
   already a member, and never keeps anyone out. When a member is
   removed, their vouches go with them. Once fixed, a hello naming other
   keys is ignored.

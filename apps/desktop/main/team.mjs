@@ -97,9 +97,14 @@ const KEEP_UNOPENED = 50;
 const KEEP_UNOPENED_BYTES = 16 * 1024;
 // Held messages, per queue: at most `all` in it, and `each` from one sender.
 const HOLD = { w: { all: 50, each: 10 }, d: { all: 50, each: 10 }, m: { all: 200, each: 50 }, u: { all: 100, each: 4 } };
-// Vouches kept for members not pinned yet: this many members, this many vouchers each.
-const MAX_VOUCHED = 50;
-const MAX_VOUCHERS = 4;
+
+// Vouches kept for members not pinned yet, per voucher: a member's own oldest go first. With no
+// cap per member vouched for, no other member's vouches can crowd out the inviter's.
+const MAX_VOUCHES_EACH = 20;
+// An inviter vouches again for a joiner on its heartbeat, at doubling gaps, for this long, so a
+// teammate that missed the first vouch (or had it pushed out) still gets one.
+const REVOUCH_MS = 24 * 3_600_000;
+const MAX_REVOUCHING = 20;
 // Shown when a member's own hello and their inviter's vouch name different keys: nothing was pinned.
 export const KEYS_DISAGREE = "A new member's keys and the keys their inviter vouched for do not match, so this computer did not take them. Compare fingerprints with them and with their inviter, and remove anyone you do not recognise.";
 
@@ -611,6 +616,26 @@ export class Team extends EventEmitter {
     if (this.outgoing) await this.sendTasks(true);
   }
 
+  /**
+   * Vouch again for the members this device let in recently, at doubling gaps
+   * from one heartbeat up, for a day after each joined: a teammate that missed
+   * the first vouch, or had it pushed out, still gets one. A teammate that has
+   * the joiner pinned already ignores it.
+   */
+  async revouch() {
+    const t = this.data.team;
+    if (!t || t.joining || !this.teamKey()) return;
+    const listed = new Set((t.members ?? []).map((x) => x.key));
+    t.vouching = (t.vouching ?? []).filter((v) => this.now() - v.since < REVOUCH_MS && listed.has(v.key) && t.roster[v.key]);
+    for (const v of t.vouching) {
+      if (this.now() < v.next) continue;
+      const { since: _s, gap: _g, next: _n, ...record } = v;
+      await this.send(record);
+      v.gap *= 2;
+      v.next = this.now() + v.gap;
+    }
+  }
+
   /** What to share now; sent shortly after the last change, and again with each heartbeat. */
   publish(tasks) {
     this.outgoing = fitTasks(tasks);
@@ -749,6 +774,7 @@ export class Team extends EventEmitter {
     this.connection = { state: "connecting", error: null, at: new Date(this.now()).toISOString() };
     this.heartbeat = setInterval(() => {
       this.announce().catch(() => {});
+      this.revouch().then(() => this.persist(), () => {});
     }, this.heartbeatMs);
     this.heartbeat.unref?.();
     this.loop();
@@ -945,7 +971,12 @@ export class Team extends EventEmitter {
     this.persist();
     // Vouch for the joiner's keys to the team, signed both ways (in a post-quantum team), before
     // the joiner has the key to say hello: teammates pin them from this, never from a hello alone.
-    if (pq.kem) await this.send({ kind: "member", key: m.from, name, box: body.box, ...pq });
+    if (pq.kem) {
+      const record = { kind: "member", key: m.from, name, box: body.box, ...pq };
+      await this.send(record);
+      // And again later, on the heartbeat, for teammates that missed it.
+      t.vouching = [...(t.vouching ?? []).filter((v) => v.key !== m.from), { ...record, since: this.now(), gap: this.heartbeatMs, next: this.now() + this.heartbeatMs }].slice(-MAX_REVOUCHING);
+    }
     // And vouch to the joiner for everyone here, inside the wrap only they open: each member's
     // name, X25519 key and the hash of all four of their keys (the keys themselves come with
     // their hellos, checked against it), so a team of 50 still fits in one message.
@@ -1124,15 +1155,21 @@ export class Team extends EventEmitter {
         // and counts only once that member's own hello names this voucher and the same keys.
         const key = body.key;
         if (!pqOf(sender) || !isBoxKey(key) || key === this.me || (t.removed ?? []).includes(key)) return;
+        // Pinned here already (an inviter vouches again until everyone has them): nothing to keep.
+        if (pqOf(t.roster[key])) return;
         const pq = pqKeys(body.kem, body.dsa);
         if (!pq.kem || !isBoxKey(body.box)) return;
         t.vouches ??= {};
-        const theirs = (t.vouches[key] ??= {});
-        if (theirs[m.from] || Object.keys(theirs).length >= MAX_VOUCHERS) return;
-        theirs[m.from] = { name: short(body.name, 60) || "Teammate", box: body.box, ...pq, at: this.now() };
-        // Bounded: the oldest vouches for members never heard from go first.
-        const keys = Object.keys(t.vouches);
-        if (keys.length > MAX_VOUCHED) delete t.vouches[keys[0]];
+        const forKey = (t.vouches[key] ??= {});
+        // Each voucher's own word stands; one voucher's (or several) never takes another's place.
+        if (forKey[m.from]) return;
+        forKey[m.from] = { name: short(body.name, 60) || "Teammate", box: body.box, ...pq, at: this.now() };
+        // Bounded per voucher: a member vouching for many keys pushes out only their own oldest.
+        const theirs = Object.entries(t.vouches).filter(([, by]) => by[m.from]).sort((a, b) => a[1][m.from].at - b[1][m.from].at);
+        for (const [j] of theirs.slice(0, Math.max(0, theirs.length - MAX_VOUCHES_EACH))) {
+          delete t.vouches[j][m.from];
+          if (!Object.keys(t.vouches[j]).length) delete t.vouches[j];
+        }
         gained = true;
         this.membersAt = 0;
         break;

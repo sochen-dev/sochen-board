@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startSync } from "@sochen/sync";
 import { Team } from "../main/team.mjs";
-import { currentKey, deviceKeys, newDevice } from "../main/team-crypto.mjs";
+import { currentKey, deviceKeys, newDevice, open } from "../main/team-crypto.mjs";
 import { Team as OldTeam } from "./v0.1.0/team.mjs";
 
 function memoryVault() {
@@ -42,7 +42,8 @@ async function until(what, check, ms = 10_000) {
 
 const trusted = (team, key) => team.view().team?.members.some((m) => m.key === key && m.trusted);
 const allTrust = (teams) => teams.every((a) => teams.every((b) => a === b || trusted(a, b.me)));
-const relayOf = async () => startSync({ port: 0, db: join(await mkdtemp(join(tmpdir(), "sochen-relay-")), "relay.db") });
+const open_ = { burst: 100_000, perSecond: 10_000 };
+const relayOf = async () => startSync({ port: 0, db: join(await mkdtemp(join(tmpdir(), "sochen-relay-")), "relay.db"), limits: { keyRate: open_, ipRate: open_ } });
 /** A vouch as an ordinary member can send one: any key, any keys. */
 const vouch = (from, key, keys) => from.send({ kind: "member", key, name: "Bob", box: keys.box, kem: keys.kem, dsa: keys.dsa });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -157,6 +158,116 @@ test("a removed member's vouches go with them", async () => {
     assert.ok(!t.removed.includes(someone.key), "forgotten, not barred");
   } finally {
     for (const t of [alice, carol, dave]) t.stop();
+    await relay.close();
+  }
+});
+
+/** Everything on the relay after `t`'s cursor (t's loop is stopped), for a test to hand over in any order. */
+async function pending(t) {
+  const { messages } = await t.relay().call("GET", `/v1/teams/${t.data.team.id}/messages?after=${t.data.team.cursor}&wait=0`);
+  return messages;
+}
+const feed = async (t, messages) => {
+  for (const m of messages) await t.receive(m).catch(() => {});
+};
+/** Whether `m` is `from`'s vouch, opened with `t`'s team keys. */
+const isVouch = (t, m, from) => {
+  try {
+    return m.from === from.me && !m.to && open(t.data.team.keys, m.blob, { team: t.data.team.id, from: from.me, dsa: from.keys.dsa }).body.kind === "member";
+  } catch {
+    return false;
+  }
+};
+
+test("one member vouching for many keys pushes out only their own: the inviter's vouch still pins the joiner", async () => {
+  const relay = await relayOf();
+  const { alice, carol, dave } = await threeOf(relay);
+  const bob = member();
+  try {
+    dave.stop();
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await until("bob to hold the team key", () => currentKey(bob.data.team.keys));
+    // Then carol floods the team with vouches for 60 keys nobody will ever use.
+    for (let i = 0; i < 60; i++) {
+      const k = deviceKeys(newDevice());
+      await vouch(carol, k.key, k);
+    }
+    // Dave reads alice's vouch, then the flood, and only then bob's hello.
+    const all = await pending(dave);
+    await feed(dave, all.filter((m) => m.from !== bob.me));
+    assert.ok(dave.data.team.vouches?.[bob.me]?.[alice.me], "alice's vouch survived the flood");
+    assert.ok(Object.values(dave.data.team.vouches).filter((by) => by[carol.me]).length <= 20, "carol's own oldest went instead");
+    await feed(dave, all.filter((m) => m.from === bob.me));
+    // (Its loop is stopped: the look at the member list it would make, which retries what waited for bob to be listed.)
+    await dave.refreshMembers();
+    assert.equal(dave.data.team.roster[bob.me]?.kem, bob.keys.kem);
+  } finally {
+    for (const t of [alice, carol, dave, bob]) t.stop();
+    await relay.close();
+  }
+});
+
+test("members vouching first for a joiner cannot take the place of the joiner's inviter", async () => {
+  const relay = await relayOf();
+  const { alice, carol, dave } = await threeOf(relay);
+  const others = [member(), member(), member()];
+  const bob = member();
+  try {
+    for (const o of others) await o.join({ code: (await alice.invite()).code, name: "Other" });
+    await until("everyone to trust everyone", () => allTrust([alice, carol, dave, ...others]) && others.every((o) => currentKey(o.data.team.keys)), 15_000);
+    await until("dave to pin the others", () => others.every((o) => dave.data.team.roster[o.me]?.kem));
+    dave.stop();
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await until("bob to hold the team key", () => currentKey(bob.data.team.keys));
+    // Four members vouch for bob's key with keys of their own.
+    for (const o of [carol, ...others]) {
+      const k = deviceKeys(newDevice());
+      await vouch(o, bob.me, k);
+    }
+    // Dave reads their four vouches first, then alice's, then bob's hello.
+    const all = await pending(dave);
+    const fromThem = all.filter((m) => [carol.me, ...others.map((o) => o.me)].includes(m.from));
+    const rest = all.filter((m) => !fromThem.includes(m));
+    await feed(dave, fromThem);
+    await feed(dave, rest.filter((m) => m.from !== bob.me));
+    assert.ok(dave.data.team.vouches?.[bob.me]?.[alice.me], "alice's vouch was kept");
+    await feed(dave, rest.filter((m) => m.from === bob.me));
+    await dave.refreshMembers();
+    assert.deepEqual([dave.data.team.roster[bob.me]?.kem, dave.data.team.roster[bob.me]?.vouchedBy], [bob.keys.kem, alice.me]);
+  } finally {
+    for (const t of [alice, carol, dave, bob, ...others]) t.stop();
+    await relay.close();
+  }
+});
+
+test("an inviter vouches again on its heartbeat, so a teammate that missed the vouch still pins the joiner", async () => {
+  const relay = await relayOf();
+  const alice = new Team({ vault: memoryVault(), ...options, heartbeatMs: 400 });
+  const dave = member();
+  const bob = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Again", name: "Alice" });
+    await dave.join({ code: (await alice.invite()).code, name: "Dave" });
+    await until("trust", () => allTrust([alice, dave]) && currentKey(dave.data.team.keys));
+    dave.stop();
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await until("bob to hold the team key", () => currentKey(bob.data.team.keys));
+    // Dave never gets alice's first vouch (dropped on the way, or pushed out): bob's hello waits.
+    const first = await pending(dave);
+    const firstVouch = first.find((m) => isVouch(dave, m, alice));
+    assert.ok(firstVouch);
+    await feed(dave, first.filter((m) => m !== firstVouch));
+    assert.equal(dave.data.team.roster[bob.me], undefined);
+    // Alice's heartbeat vouches again; dave reads on and pins bob.
+    await until("dave to pin bob from a later vouch", async () => {
+      const later = (await pending(dave)).filter((m) => m.seq > Math.max(...first.map((x) => x.seq)));
+      await feed(dave, later);
+      dave.data.team.cursor = Math.max(dave.data.team.cursor, ...later.map((x) => x.seq));
+      await dave.refreshMembers();
+      return dave.data.team.roster[bob.me]?.kem === bob.keys.kem;
+    }, 15_000);
+  } finally {
+    for (const t of [alice, dave, bob]) t.stop();
     await relay.close();
   }
 });

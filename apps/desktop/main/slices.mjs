@@ -19,6 +19,7 @@ export const SLICES = {
   history: ["history", "repos"],
   team: ["team", "conflicts", "teamShare"],
   inbox: ["inbox"],
+  ci: ["ci"],
   window: ["window"],
 };
 

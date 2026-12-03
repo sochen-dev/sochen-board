@@ -61,6 +61,10 @@ export const DEFAULTS = {
   // Draw with the graphics card. Off: Chromium draws in software, for a graphics
   // driver that crashes or flickers; read at start, so it applies from the next one.
   hardwareAcceleration: true,
+  // Repos whose merges wait for CI to be green on the task's pushed head (ci.mjs). Off for every repo until chosen.
+  ciGate: [],
+  // Repos the person said yes to pushing task branches to, at their first push there.
+  pushRepos: [],
   // Check GitHub Releases for a new version, at most once a day. null: not asked yet, so never checked.
   checkForUpdates: null,
   lastUpdateCheck: null,

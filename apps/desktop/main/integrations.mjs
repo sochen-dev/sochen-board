@@ -12,7 +12,7 @@
  * Posts go through Deliveries, on the local store, so none is sent twice.
  */
 import {
-  CONNECTORS, Deliveries, NEED_FIELDS, RUN_FIELDS, connect, createRunNotifier, defaultFields, describe, needMessage, promptFor, redact, runMessage,
+  CI_PROVIDERS, CONNECTORS, Deliveries, NEED_FIELDS, RUN_FIELDS, connect, connectCi, createRunNotifier, defaultFields, describe, needMessage, promptFor, redact, runMessage, tagOf,
 } from "@sochen/integrations";
 
 /** Settings that decide where a token goes: changing one removes the token. */
@@ -34,6 +34,7 @@ const clean = (value) => String(value ?? "").trim();
 export function createIntegrations({ secrets, getConfig, setConfig, store, log = () => {}, fetch, bases = {}, now = Date.now }) {
   const deliveries = store ? new Deliveries({ store, now }) : null;
   const handled = new Set(); // Slack posts for needs and runs, already sent or in flight
+  const ciClients = new Map(); // provider → its CI client, for the token it was made with
   const cfg = (id) => getConfig()?.[id] ?? {};
   const known = (id) => {
     if (!CONNECTORS[id]) throw new Error(`there is no integration "${id}"`);
@@ -265,6 +266,22 @@ export function createIntegrations({ secrets, getConfig, setConfig, store, log =
           }
         },
       };
+    },
+
+    /**
+     * A CI client for a provider (ci.mjs), with the token of the
+     * connection it reads through; null when that is not connected. The
+     * token stays in this process, inside the client.
+     */
+    ciClient(provider = "github") {
+      const spec = CI_PROVIDERS[provider];
+      const token = spec ? secrets.get(spec.integration) : null;
+      if (!token) return null;
+      const key = `${provider}:${token.length}:${tagOf(token)}`;
+      if (ciClients.get(provider)?.key !== key) {
+        ciClients.set(provider, { key, client: connectCi(provider, { token, fetch, base: bases[spec.integration] ?? null, log: (line) => log(redact(line, [token])) }) });
+      }
+      return ciClients.get(provider).client;
     },
 
     /** The orchestrator's notifier for workflow `notify` entries. */

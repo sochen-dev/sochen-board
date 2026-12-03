@@ -9,6 +9,7 @@ import { drawPacer } from "../../../shared/draw-pace.mjs";
 import { applyThread } from "../../../shared/thread-ops.mjs";
 import { api, clock, folderName, isError, stepLine, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadLog, type ThreadMessage } from "../api";
 import { useConfirm } from "../Confirm";
+import { CI_LABEL, CiMark, CiPane } from "../Ci";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
 import type { Navigate } from "../Shell";
@@ -16,7 +17,7 @@ import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAct
 import { HandOffDialog } from "../Handoff";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
-type Tab = "diff" | "terminal" | "preview";
+type Tab = "diff" | "terminal" | "preview" | "ci";
 
 /** Save a patch of this task's UI state (the main process coalesces writes). */
 const save = (id: string, patch: Partial<Record<keyof TaskUi, unknown>>) => api().uiSet(id, patch);
@@ -1036,6 +1037,17 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
   const handoff = (state.team?.requests ?? []).find((x) => x.kind === "handoff" && x.direction === "out" && x.taskId === s.id) ?? null;
   const running = r?.status === "starting" || r?.status === "running";
   const finished = !["working", "checking", "blocked", "starting"].includes(s.status);
+  // The CI gate, when on for this repo: merging waits for green on the pushed head (the main process checks it again).
+  const gated = Boolean(s.worktree && (state.settings.ciGate ?? []).includes(s.worktree.repo));
+  const ciLine = state.ci?.tasks[s.id] ?? null;
+  const ciHolds = gated && !ciLine?.green;
+  const mergeTitle = !finished
+    ? "Wait for the agent to finish first"
+    : ciHolds
+      ? ciLine
+        ? `The CI gate is on for this repo: CI is ${CI_LABEL[ciLine.state]} on the pushed head. Merge once it is green.`
+        : "The CI gate is on for this repo: push the branch (CI tab) and merge once CI is green."
+      : "Squash this task's work onto your branch as one commit";
   const merge = async () => {
     try {
       const proof = await confirm({ action: "merge", id: s.id });
@@ -1096,7 +1108,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
             )
           )}
           {s.worktree && (
-            <button className="btn primary" disabled={!finished || busy} title={finished ? "Squash this task's work onto your branch as one commit" : "Wait for the agent to finish first"} onClick={merge}>
+            <button className="btn primary" disabled={!finished || busy || ciHolds} title={mergeTitle} onClick={merge}>
               <Merge /> Merge as one commit
             </button>
           )}
@@ -1151,6 +1163,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
   }
 
   const diffCount = s.changes ? `+${s.changes.added} −${s.changes.removed}` : null;
+  const ciLine = state.ci?.tasks[s.id] ?? null;
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: "1 1 auto" }}>
       <Header s={s} state={state} go={go} />
@@ -1162,9 +1175,11 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
               ["diff", "Diff", diffCount],
               ["terminal", "Terminal", s.run?.status === "running" ? "running" : null],
               ["preview", "Preview", s.run?.port ? `:${s.run.port}` : null],
+              ["ci", "CI", ciLine ? CI_LABEL[ciLine.state] : null],
             ] as const).map(([id, label, count]) => (
               <button key={id} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} id={`tab-${id}`} onClick={() => pick(id)}>
                 {label}
+                {id === "ci" && ciLine && <> <CiMark state={ciLine.state} label={false} /></>}
                 {count && <span className="count">{count}</span>}
               </button>
             ))}
@@ -1173,6 +1188,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
             {tab === "diff" && (s.external ? <div className="tab-body"><span className="muted">A session from your terminal works in your own checkout; its diff is in your editor.</span></div> : <DiffPane id={taskId} s={s} ui={ui} />)}
             {tab === "terminal" && <TerminalPane s={s} />}
             {tab === "preview" && <PreviewPane s={s} onRun={() => api().run(s.id)} />}
+            {tab === "ci" && <CiPane s={s} state={state} />}
           </div>
         </section>
       </div>

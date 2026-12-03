@@ -64,7 +64,7 @@ export const github = {
   docs: "https://docs.github.com/en/rest",
   secret: {
     label: "Personal access token",
-    hint: "A fine-grained token for the repos you pick: Issues read and write, Pull requests read, Checks read, Commit statuses read.",
+    hint: "A fine-grained token for the repos you pick: Issues read and write, Pull requests read, Checks read, Commit statuses read. For CI on pushed tasks also Actions read and Contents read; Pull requests write only if you open pull requests from Sochen Board.",
   },
   fields: [
     { key: "repo", label: "Repository", placeholder: "owner/repo" },
@@ -74,6 +74,7 @@ export const github = {
   sends: () => [
     "Reads issues, their comments, and check results of pull requests from api.github.com.",
     "Posts a comment on an issue or pull request only when a workflow says to, with the fields you tick.",
+    "For tasks you push: reads their CI runs, jobs and workflow file, and a failing job's log when you ask for it. GitHub hands the log out from its log storage at a signed address, which is read without your token. Opens a pull request only when you click for one.",
     "Your token goes only to api.github.com.",
   ],
 

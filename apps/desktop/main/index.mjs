@@ -39,7 +39,7 @@ import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
 import { Fleet, fleetAgentCatalog } from "@sochen/engine/fleet.mjs";
 import { testCommandFor } from "@sochen/engine/verify.mjs";
-import { GIT_INSTALL_URL, GIT_MISSING, applyPatch, commitIn, createWorktree, git, gitVersion, hasCommits, removeWorktree, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
+import { GIT_INSTALL_URL, GIT_MISSING, applyPatch, commitIn, commitTaskWork, createWorktree, git, gitVersion, hasCommits, pushBranch, remoteUrl, removeWorktree, repoRoot, sweepWorktrees, worktreePatch } from "@sochen/engine/worktree.mjs";
 import { Journal, digest } from "@sochen/engine/journal.mjs";
 import { adoptLoginPath } from "@sochen/engine/login-path.mjs";
 import { FleetRunner, Orchestrator, exampleWorkflow, formatError, writeExampleWorkflow } from "@sochen/orchestrator";
@@ -57,6 +57,7 @@ import { createEffects } from "./effects.mjs";
 import { throttle } from "./throttle.mjs";
 import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations } from "./integrations.mjs";
+import { createCi } from "./ci.mjs";
 import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
 import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
@@ -136,6 +137,7 @@ let hookServer = null;
 let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
 let integrations = null; // connected services; their tokens never leave this process
+let ci = null; // CI of pushed task branches, and the CI gate (ci.mjs)
 let team = null; // this computer's team, if any (team.mjs)
 let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
 let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inbox-mcp.mjs)
@@ -570,6 +572,7 @@ function sliceValues(names) {
       },
     }),
     inbox: () => ({ inbox: inboxView() }),
+    ci: () => ({ ci: { tasks: ci?.summary(sessions().filter((s) => s.worktree && !s.external)) ?? {} } }),
     window: () => ({ window: { maximized: Boolean(full && !full.isDestroyed() && full.isMaximized()) } }),
   };
   return Object.fromEntries(names.map((n) => [n, build[n]()]));
@@ -602,6 +605,8 @@ function sendState(targets = [panel, full, pill].filter(onScreen)) {
 /** Bring one window up to date at once, as it shows: its state, and the thread it follows. */
 function syncWindow(win) {
   if (!win || win.isDestroyed()) return;
+  // CI reads nothing while nobody looks and nothing works; the window showing picks it up again.
+  if (win === full) ci?.watcher.wake();
   sendState([win]);
   if (threadWindows.get(win.webContents.id)?.dirty) flushThread(win.webContents.id);
 }
@@ -1037,6 +1042,7 @@ function openTarget({ taskId, runId } = {}) {
 function closeTask(id) {
   if (external.get(id)) external.get(id).close();
   else fleet.close(id);
+  ci?.forgetTask(id);
 }
 
 /** What Claude Code's hook command runs; an AppImage's copy of the script is refreshed first. */
@@ -1124,15 +1130,29 @@ function riskyPurpose({ action, id, step }) {
   throw new Error("that action needs no confirmation");
 }
 
+/**
+ * The CI gate, when the person turned it on for the task's repo: the merge
+ * waits for CI to be green on the task's pushed head. Checked here, before
+ * the passkey (which it never replaces), and again in merge().
+ */
+async function ciGateFor(s) {
+  if (!ci || !s.worktree) return;
+  const g = await ci.gate({ repo: s.worktree.repo, worktree: s.worktree, taskId: s.id, title: s.name });
+  if (g.state === "pass") return;
+  throw new Error(g.state === "wait" ? `The CI gate is on for this repo: ${g.reason}. Merge once it is green.` : `The CI gate is on for this repo: ${g.reason}.`);
+}
+
 async function merge(id, proof) {
   const s = ownTask(id);
   const { purpose, expected } = riskyPurpose({ action: "merge", id });
+  await ciGateFor(s);
   passkeys.confirm(proof, purpose, { expected });
   const changes = s.snapshot().changes;
   const sha = await s.merge();
   // The one record of this merge: the session's own "merged" event is not journaled again.
   journal.add({ type: "merged", id, sha, name: s.name, ...(changes ?? {}), confirmedBy: proof.kind === "typed" ? "typed" : "passkey" });
   fleet.close(id);
+  ci?.forgetTask(id);
   return { sha };
 }
 
@@ -1583,6 +1603,37 @@ function registerIpc() {
     fleet.close(id);
     journal.add({ type: "discarded", id });
   });
+  // ── CI of pushed work (ci.mjs) ──
+  const needCi = () => {
+    if (!ci) throw new Error("CI needs the local store, which could not open");
+    return ci;
+  };
+  const pushable = (id) => {
+    const s = ownTask(String(id));
+    return { id: s.id, name: s.name, status: s.status, worktree: s.worktree, repo: s.snapshot().repo };
+  };
+  // The first push to a repo answers { confirm }: the page asks the person, then calls again with true.
+  mutation("task:push", (id, confirmed) => needCi().push(pushable(id), { confirmed: confirmed === true }));
+  mutation("task:openPr", (id) => needCi().openPullRequest(pushable(id)));
+  handle("ci:task", async (id) => ({ ci: await needCi().taskView(pushable(id)) }));
+  handle("ci:repo", async (repo) => {
+    const known = settings.get().repos.find((r) => r.path === String(repo));
+    if (!known) throw new Error("that is not one of your repos");
+    return { ci: await needCi().latestRuns(known.path) };
+  });
+  mutation("ci:refresh", (id, sha) => needCi().watcher.refresh(`${String(id)}@${String(sha)}`).then(() => ({})));
+  // The person's click: the failing step's log goes to the agent as its next prompt, the person driving it.
+  mutation("ci:sendFailure", (id, sha, jobId) => (stepIn(String(id)), needCi().sendFailure(pushable(id), { sha: String(sha), jobId: Number(jobId) })));
+  mutation("ci:gate", (repo, on) => {
+    const known = settings.get().repos.find((r) => r.path === String(repo));
+    if (!known) throw new Error("that is not one of your repos");
+    return needCi().setGate(known.path, on === true);
+  });
+  // A CI page in the browser: only the provider's own run, job, commit and pull request pages.
+  handle("ci:openLink", (url) => {
+    if (!needCi().linkOk(url)) throw new Error("that is not a CI page Sochen Board opens");
+    return shell.openExternal(String(url));
+  });
   handle("task:thread", (id) => thread(id));
   handle("task:diff", (id) => diffOf(id));
   // One file's diff to the clipboard, worked out here: the diff on screen is only the rows in view.
@@ -1591,7 +1642,9 @@ function registerIpc() {
     if (!file) throw new Error("that file is no longer in the diff");
     clipboard.writeText(fileDiffText(file));
   });
-  handle("confirm:begin", (request) => {
+  handle("confirm:begin", async (request) => {
+    // A merge the CI gate holds is refused before any passkey is asked for.
+    if (request?.action === "merge") await ciGateFor(ownTask(request.id));
     const { purpose, expected, describe, warning = null } = riskyPurpose(request ?? {});
     return { ...passkeys.begin(purpose), expected, describe, warning };
   });
@@ -1705,7 +1758,8 @@ function registerIpc() {
     // Hooks are switched only through hooks:enable / hooks:disable, after the person has seen the plan.
     // Integrations change only through their own calls, which guard their tokens.
     // Updates change only through updates:choose.
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, lastUpdateCheck, ...patch } = input;
+    // The CI gate and the yes to pushing change only through ci:gate and a push's own confirmation.
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
@@ -1962,6 +2016,8 @@ function startOrchestrator() {
     runner: workflowRunner,
     // A workflow's `notify` posts, through the services the person connected.
     notifier: integrations?.notifier() ?? null,
+    // The CI gate before a merge step, when the person turned it on for the repo (ci.mjs).
+    ciGate: (o) => (ci ? ci.forWorkflow(o) : Promise.resolve({ state: "pass" })),
     canStart: () => !(onBattery && settings.get().pauseRunsOnBattery),
     policyOf: agentPolicy,
     log,
@@ -2089,6 +2145,22 @@ if (process.argv.includes("--remove-claude-hooks")) {
       store: typeof store.transaction === "function" ? store : null,
       log,
     });
+    // CI of pushed task branches: read with the GitHub connection's token, pushed with the person's own git.
+    ci = createCi({
+      settings,
+      client: () => integrations?.ciClient("github") ?? null,
+      commitWork: commitTaskWork,
+      pushBranch,
+      remoteUrl,
+      record: (event) => journal.add(event),
+      pushesOf: (id) => store.events({ taskId: id }).filter((e) => e.kind === "pushed" || e.kind === "pushed-pr").map((e) => ({ ...e.payload, at: e.ts })),
+      notify: (item) => notifier?.ci(item),
+      prompt: (id, text) => promptOrQueue(id, text),
+      // Nothing is read while the window is away and no agent is working.
+      idle: () => !onScreen(full) && !fleet.list().some((s) => ["starting", "working", "checking", "blocked"].includes(s.status)),
+      changed: () => pushState(),
+      log,
+    });
     // Teams: secrets in a safeStorage-encrypted file; nothing connects until the person creates or joins one.
     // Updates: nothing loads or connects until the person turns checks on.
     const install = updateSupport({ packaged: app.isPackaged, platform: process.platform, env: process.env, execPath: process.execPath, productName: app.getName() });
@@ -2192,6 +2264,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
       source.on("change", (s) => {
         if (s) {
           const snap = s.snapshot();
+          if (snap.status === "working") ci?.watcher.wake();
           // A new permission ask goes into the store, so needs_you and the timeline see it.
           const request = snap.status === "blocked" ? snap.pendingPermission?.requestId : null;
           if (request && asked.get(snap.id) !== request && !workflowRunner?.owns(snap.id)) {
@@ -2236,6 +2309,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
     updates?.stop();
     effects?.stop();
     notifier?.close();
+    ci?.stop();
     // Runs stop listening before their agents are closed: quitting is not
     // a failure, and the next start finds what was running and resumes it.
     factoryHost?.stop();

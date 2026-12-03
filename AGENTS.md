@@ -23,7 +23,10 @@ agent. Read them before your first change.
 - `packages/integrations` (`@sochen/integrations`): one connector per
   service (`src/connectors/`), all through `src/http.mjs` (allowlisted
   hosts, timeouts, rate-limit waits, token redaction) on Node's own
-  `fetch`, no vendor SDKs. Posts go through `Deliveries` so a retry never
+  `fetch`, no vendor SDKs. CI providers live in `src/ci/` (one module
+  each, `github-actions.mjs` first, behind `CI_PROVIDERS`), with the
+  provider-neutral states, pipelines, watcher and failure logs beside
+  them. Posts go through `Deliveries` so a retry never
   posts twice. Each connector cites the API docs it follows; tests use the
   fake server in `test/fake-service.mjs`, never a real service.
 - `packages/context` (`@sochen/context`): runs the local compaction
@@ -41,6 +44,9 @@ agent. Read them before your first change.
   with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
   `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
   `context-help.mjs`, `integrations.mjs`, `secrets.mjs`, `factories.mjs`,
+  `ci.mjs` (a task's pushes, their CI through `@sochen/integrations`'s
+  `src/ci/`, the CI gate before merges, and a failing log to the agent
+  on the person's click),
   `me.mjs`, `updates.mjs`, `autostart.mjs` (start at login: an XDG
   autostart entry on Linux), `effects.mjs` (Slack, the tray and the team
   list on their own change signal, never on the windows' push),

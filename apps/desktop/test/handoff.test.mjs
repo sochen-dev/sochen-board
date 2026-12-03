@@ -47,9 +47,13 @@ test("the size estimate is never under what sealing really makes", () => {
   const them = deviceKeys(newDevice());
   for (const patch of [PATCH, `${PATCH}${"\"quoted\" \\ and unicode é ✓\n".repeat(2_000)}`]) {
     const body = buildHandoff({ id: "h4", title: "Sizes", summary: "S\n".repeat(500), patch, repo: { name: "calc", base: BASE }, parts: all });
-    const blob = sealTo({ to: them.key, toBox: them.box }, body, { team: "team-id", from: me.key, signPrivate: me.signPrivate });
+    // The hybrid (v2) way, the larger of the two.
+    const blob = sealTo({ to: them.key, toBox: them.box, toKem: them.kem }, body, { team: "team-id", from: me.key, signPrivate: me.signPrivate, dsaPrivate: me.dsaPrivate });
+    assert.match(blob, /^d2\./);
     assert.ok(sealedSize(body) >= blob.length, `${sealedSize(body)} < ${blob.length}`);
     assert.ok(sealedSize(body) < blob.length * 1.05 + 400, "and not far over");
+    const v1 = sealTo({ to: them.key, toBox: them.box }, body, { team: "team-id", from: me.key, signPrivate: me.signPrivate });
+    assert.ok(sealedSize(body) >= v1.length);
   }
 });
 

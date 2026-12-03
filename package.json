@@ -1,6 +1,6 @@
 {
   "name": "sochen-board",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "An agent development environment for Windows and Linux: many coding agents on your own subscriptions, a test gate before the next prompt, approvals, and a tray app.",
   "license": "Apache-2.0",

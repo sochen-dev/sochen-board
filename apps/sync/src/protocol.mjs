@@ -10,6 +10,22 @@
  * The server refuses a time more than five minutes off its own clock and
  * a nonce it has already seen from that key, so a captured request cannot
  * be sent again. Keys travel as their raw 32 bytes in base64url.
+ *
+ * This signature stays Ed25519 alone, on purpose, while what members seal
+ * for each other is hybrid post-quantum (apps/desktop team-crypto.mjs). It
+ * only tells the relay which member is asking: the relay reads nothing
+ * either way, and every message inside is signed again, both ways, by its
+ * sender. Forging one needs a quantum computer at the time of the forgery
+ * (a request is good for five minutes). What it would gain is the relay
+ * operator's power, extended to whoever on the network has that computer:
+ * see who talks to which team and when, fetch ciphertext, post ciphertext
+ * members refuse, and act for a member at the relay, including making them
+ * leave (which teammates then take as final) or, as the owner, removing
+ * others. It reads and forges no message in a post-quantum team. Recorded
+ * traffic is the harvest-now risk, and that is confidentiality, which the
+ * hybrid KEM covers. Keeping it means a relay from v0.1.0 serves v0.1.1 apps
+ * unchanged, on Node 22, with 64-byte signatures on every long poll
+ * rather than 3.3 KB ones.
  */
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, verify } from "node:crypto";
 

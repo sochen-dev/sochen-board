@@ -56,7 +56,7 @@ import { createContextHelp } from "./context-help.mjs";
 import { createEffects } from "./effects.mjs";
 import { throttle } from "./throttle.mjs";
 import { createFactoryHost } from "./factories.mjs";
-import { createIntegrations } from "./integrations.mjs";
+import { createIntegrations, localBases } from "./integrations.mjs";
 import { createCi } from "./ci.mjs";
 import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
@@ -1137,6 +1137,8 @@ function riskyPurpose({ action, id, step }) {
  */
 async function ciGateFor(s) {
   if (!ci || !s.worktree) return;
+  // The gate commits the worktree's work to compare it with what was pushed: never mid-turn.
+  if (["starting", "working", "blocked", "checking"].includes(s.status)) throw new Error("wait for the agent to finish first");
   const g = await ci.gate({ repo: s.worktree.repo, worktree: s.worktree, taskId: s.id, title: s.name });
   if (g.state === "pass") return;
   throw new Error(g.state === "wait" ? `The CI gate is on for this repo: ${g.reason}. Merge once it is green.` : `The CI gate is on for this repo: ${g.reason}.`);
@@ -2143,6 +2145,8 @@ if (process.argv.includes("--remove-claude-hooks")) {
       getConfig: () => settings.get().integrations ?? {},
       setConfig: (next) => settings.set({ integrations: next }),
       store: typeof store.transaction === "function" ? store : null,
+      // From source only: fake services on this machine, for UI checks (never in a packaged app).
+      bases: app.isPackaged ? {} : localBases(process.env.SOCHEN_SERVICE_BASES),
       log,
     });
     // CI of pushed task branches: read with the GitHub connection's token, pushed with the person's own git.

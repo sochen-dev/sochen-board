@@ -15,6 +15,27 @@ import {
   CI_PROVIDERS, CONNECTORS, Deliveries, NEED_FIELDS, RUN_FIELDS, connect, connectCi, createRunNotifier, defaultFields, describe, needMessage, promptFor, redact, runMessage, tagOf,
 } from "@sochen/integrations";
 
+/**
+ * Other addresses for services, for a run from source against fake ones on
+ * this machine (UI checks, demos): "github=http://127.0.0.1:4123,…". Only
+ * plain http to this machine is taken; a packaged app never reads it
+ * (index.mjs), so a token can never be pointed anywhere else this way.
+ */
+export function localBases(text) {
+  const out = {};
+  for (const pair of String(text ?? "").split(",")) {
+    const [id, url] = pair.split("=").map((x) => x?.trim());
+    if (!id || !url || !CONNECTORS[id]) continue;
+    try {
+      const u = new URL(url);
+      if (u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && !u.username && !u.password) out[id] = u.origin;
+    } catch {
+      // not an address
+    }
+  }
+  return out;
+}
+
 /** Settings that decide where a token goes: changing one removes the token. */
 const WHERE = { sentry: ["host"], posthog: ["host"], slack: ["mode"] };
 

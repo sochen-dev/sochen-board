@@ -671,7 +671,10 @@ button.fchip:hover { background: var(--hover); }
 .ci-node.queued, .ci-node.none { border-left-style: dashed; }
 .ci-node.cancelled, .ci-node.skipped { color: var(--ink-3); }
 .ci-node-text { display: flex; flex-direction: column; min-width: 0; gap: 2px; font-size: 13px; }
-.ci-node-meta { color: var(--ink-3); font-size: 11px; }
+.ci-node-meta { color: var(--ink-3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ci-attempt, .ci-pane .btn.small { white-space: nowrap; }
+/* .quiet alone is a page section's column; a quiet button here keeps its mark beside its words. */
+.ci-pane .btn.quiet, .repo-ci .btn.quiet { flex-direction: row; gap: 6px; }
 .ci-detail { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .ci-job { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .ci-list { width: 100%; border-collapse: collapse; font-size: 13px; }

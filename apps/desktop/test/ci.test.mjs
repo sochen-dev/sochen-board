@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { commitTaskWork, createWorktree, git, pushBranch, remoteUrl } from "@sochen/engine/worktree.mjs";
 import { connectCi } from "@sochen/integrations";
 import { createCi } from "../main/ci.mjs";
+import { localBases } from "../main/integrations.mjs";
 import { WORKFLOW, fakeGithubCi, job, run } from "../node_modules/@sochen/integrations/test/fake-github-ci.mjs";
 
 const TOKEN = ["gh", "p_", "desk0ci0value0", "y".repeat(24)].join("");
@@ -241,6 +242,15 @@ test("a pull request is opened on the click, from the pushed branch into the def
   const second = await s.ci.openPullRequest(s.task);
   assert.equal(second.existed, true);
   assert.equal(s.fake.calls("POST", /\/pulls$/).length, 1);
+});
+
+test("fake services for a run from source: only plain http to this machine, only known services", () => {
+  assert.deepEqual(localBases("github=http://127.0.0.1:4123/x, slack=http://localhost:9"), { github: "http://127.0.0.1:4123", slack: "http://localhost:9" });
+  assert.deepEqual(localBases("github=https://api.github.com"), {});
+  assert.deepEqual(localBases("github=http://evil.example.com"), {});
+  assert.deepEqual(localBases("github=http://u:p@127.0.0.1:1"), {});
+  assert.deepEqual(localBases("nope=http://127.0.0.1:1"), {});
+  assert.deepEqual(localBases(undefined), {});
 });
 
 test("links the page may open are the provider's own pages only", async () => {

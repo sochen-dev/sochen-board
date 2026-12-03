@@ -71,9 +71,9 @@ const short = (sha: string) => sha.slice(0, 7);
 
 // ── The graph ──────────────────────────────────────────────────────────
 
-const W = 176;
+const W = 156;
 const H = 46;
-const COL_GAP = 52;
+const COL_GAP = 40;
 const ROW_GAP = 12;
 
 /** Where each node sits: its stage's column, and its place in that column. */
@@ -170,7 +170,7 @@ function PipelineGraph({ p, selected, onSelect, now }: { p: CiPipeline; selected
                 <span className="ellipsis">{n.label}</span>
                 <span className="ci-node-meta mono">
                   {n.matrix ? `${n.jobs.length}× · ` : ""}
-                  {took(n, now) || CI_LABEL[n.state]}
+                  {(took(n, now).replace(" so far", "")) || CI_LABEL[n.state]}
                 </span>
               </span>
             </button>
@@ -257,21 +257,22 @@ function RunCard({ run, now, failing, onSend, busy }: { run: CiRun; now: number;
         <b>{run.name}</b>
         {run.event && <span className="muted">on {run.event}</span>}
         <span className="grow" />
-        {run.attempts.length > 1 && (
-          <span className="row" role="group" aria-label="Attempts: a re-run keeps the earlier ones" style={{ gap: 4 }}>
-            {run.attempts.map((a) => (
-              <button key={a.attempt} className={`btn small ${a.attempt === shown.attempt ? "" : "quiet"}`} aria-pressed={a.attempt === shown.attempt} onClick={() => setAttempt(a.attempt)}>
-                <CiMark state={a.state} label={false} /> Attempt {a.attempt}{a.latest ? " (latest)" : ""}
-              </button>
-            ))}
-          </span>
-        )}
         <span className="row" role="group" aria-label="Show as" style={{ gap: 2 }}>
           <button className={`btn small ${mode === "graph" ? "" : "quiet"}`} aria-pressed={mode === "graph"} onClick={() => setMode("graph")}>Graph</button>
           <button className={`btn small ${mode === "list" ? "" : "quiet"}`} aria-pressed={mode === "list"} onClick={() => setMode("list")}>List</button>
         </span>
         {run.url && <button className="btn small quiet" onClick={() => openLink(run.url)}>Open on GitHub</button>}
       </div>
+      {run.attempts.length > 1 && (
+        <div className="row wrap" role="group" aria-label="Attempts: a re-run keeps the earlier ones" style={{ gap: 4 }}>
+          {run.attempts.map((a) => (
+            <button key={a.attempt} className={`btn small ci-attempt ${a.attempt === shown.attempt ? "" : "quiet"}`} aria-pressed={a.attempt === shown.attempt} onClick={() => setAttempt(a.attempt)}>
+              <CiMark state={a.state} label={false} /> Attempt {a.attempt}{a.latest ? " (latest)" : " (before a re-run)"}
+              <span className="sr-only">: {CI_LABEL[a.state]}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {!p.nodes.length && <span className="hint">No jobs yet.</span>}
       {p.nodes.length > 0 && (mode === "graph" ? <PipelineGraph p={p} selected={selected} onSelect={(id) => setSelected(id === selected ? null : id)} now={now} /> : <PipelineList p={p} now={now} onSelect={setSelected} />)}
       {!run.edgesKnown && p.nodes.length > 1 && <span className="hint">The workflow file could not be read at this commit, so the jobs show without their needs.</span>}
@@ -355,7 +356,7 @@ export function CiPane({ s, state }: { s: Session; state: AppState }) {
         )}
         {view?.pr?.url && <button className="link" onClick={() => openLink(view.pr!.url)}>Pull request #{view.pr.number}</button>}
         <span className="grow" />
-        {view?.gate && <Chip tone="needs">CI gate on: merges wait for green</Chip>}
+        {view?.gate && <span title="Merges of this repo wait for CI to be green on the pushed head"><Chip tone="needs">CI gate on</Chip></span>}
         {current && <button className="btn small quiet" disabled={busy} onClick={async () => { await run(api().ciRefresh(s.id, current.sha)); load(); }}>Check now</button>}
       </div>
       {confirm && <PushConfirmCard c={confirm} busy={busy} onPush={() => push(true)} onCancel={() => setConfirm(null)} />}

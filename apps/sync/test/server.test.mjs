@@ -194,6 +194,23 @@ test("size and rate limits", async () => {
   await r.close();
 });
 
+test("the default limits fit post-quantum traffic: a hybrid invite, key wraps and a full-size handoff", async () => {
+  const r = await relay();
+  const { alice, bob, team } = await teamWithTwo(r.url);
+  const invite = (size) => call(r.url, alice, "POST", `/v1/teams/${team}/invites`, { id: randomId(), auth: createHash("sha256").update(randomBytes(32)).digest("hex"), blob: "i".repeat(size) });
+  // A v2 invite is about 6 KiB sealed; 16 KiB is the most a relay takes.
+  assert.equal((await invite(7 * 1024)).status, 201);
+  assert.equal((await invite(16 * 1024)).status, 201);
+  assert.equal((await invite(16 * 1024 + 1)).status, 413);
+  // A v2 wrap (ML-KEM ciphertext and both signatures) is about 7.6 KiB, a v2 hello about 12 KiB;
+  // a handoff is at most 290 KiB sealed.
+  for (const size of [8 * 1024, 12 * 1024, 290 * 1024, 300 * 1024]) {
+    assert.equal((await call(r.url, alice, "POST", `/v1/teams/${team}/messages`, { to: bob.key, blob: "w".repeat(size) })).status, 201, `${size}`);
+  }
+  assert.equal((await call(r.url, alice, "POST", `/v1/teams/${team}/messages`, { to: bob.key, blob: "w".repeat(300 * 1024 + 1) })).status, 413);
+  await r.close();
+});
+
 test("removing a member deletes what they sent and what was for them; only the owner removes others", async () => {
   const r = await relay();
   const { alice, bob, team } = await teamWithTwo(r.url);

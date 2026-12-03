@@ -473,10 +473,15 @@ export interface Teammate {
 export interface TeamMember {
   key: string;
   name: string;
+  /** Over all four public keys once their post-quantum keys are known; over the Ed25519 key otherwise. */
   fingerprint: string;
+  /** In a team from 0.1.0: the fingerprint a teammate still on 0.1.0 sees for them. */
+  classicFingerprint: string | null;
   you: boolean;
   owner: boolean;
   trusted: boolean;
+  /** Whether they have post-quantum keys (Sochen Board 0.1.1 or later); null until heard from. */
+  pq: boolean | null;
   joinedAt: string | null;
   seenAt: string | null;
 }
@@ -587,10 +592,14 @@ export interface TeamView {
     plainHttp: boolean;
     you: string;
     fingerprint: string;
+    classicFingerprint: string | null;
     owner: boolean;
     members: TeamMember[];
     invites: { id: string; expiresAt: string }[];
     generation: number;
+    /** 2: hybrid post-quantum. 1: a team from 0.1.0, until `needUpdate` members have updated. */
+    version: 1 | 2;
+    needUpdate: number;
   } | null;
   teammates: Teammate[];
   requests: TeamRequest[];

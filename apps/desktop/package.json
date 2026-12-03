@@ -1,7 +1,7 @@
 {
   "name": "@sochen/desktop",
   "productName": "Sochen Board",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Sochen Board: run many coding agents on your own subscriptions, with a test gate before the next prompt, approvals, and a tray app.",
   "license": "Apache-2.0",

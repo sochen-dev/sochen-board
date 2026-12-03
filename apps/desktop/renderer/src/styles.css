@@ -498,7 +498,9 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .perm-table { width: 100%; border-collapse: collapse; }
 .perm-table td { padding: 10px 0; border-top: 1px solid var(--line); vertical-align: top; }
 .perm-table tr:first-child td { border-top: 0; }
-.copyline { display: inline-flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px var(--mono); }
+.copyline { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 4px 4px 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px var(--mono); }
+.copyline code { min-width: 0; overflow-wrap: anywhere; }
+.copyline .btn { flex: none; }
 .status-ok { color: var(--pass); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pass); display: inline-block; }
 

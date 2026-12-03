@@ -30,7 +30,9 @@ export const DEFAULT_LIMITS = {
   teamBytes: 64 * 1024 * 1024, // everything waiting in one team's mailbox
   maxMembers: 50,
   maxInvites: 20, // open at once, per team
-  maxInviteBlob: 8 * 1024,
+  // A post-quantum invite carries the inviter's ML-KEM and ML-DSA keys (about 6 KiB
+  // sealed); apps keep invites under 8 KiB for older relays, this leaves room.
+  maxInviteBlob: 16 * 1024,
   inviteTtlMs: 24 * 3_600_000,
   maxInviteTtlMs: 7 * 24 * 3_600_000,
   retentionMs: 30 * 24 * 3_600_000,

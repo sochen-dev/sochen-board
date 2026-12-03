@@ -164,3 +164,44 @@ deliver it, drop it, or it is refused, they are told which.
 If the Team page says **You missed a key change**, this computer was
 away while the team key changed more than once and cannot follow on its
 own: ask a teammate for a new code, leave the team, and join again.
+
+## Post-quantum protection
+
+Teams made with Sochen Board 0.1.1 or later are post-quantum from the
+start: team keys, messages for one teammate and every signature use
+ML-KEM-768 with X25519 and ML-DSA-65 with Ed25519, so a quantum computer
+later on cannot open what was recorded today. Their codes start
+`sochen-team-2.`; Sochen Board 0.1.0 says that is not a team code, and the
+code stays unused until your teammate updates and pastes it again.
+
+A team made with 0.1.0 keeps working as it did while anyone in it is on
+0.1.0. Its Team page says, for example, **2 members need to update for
+post-quantum protection**, and marks who, under Members. Nothing else
+changes until then: you still see their tasks and send them reviews,
+runs, handoffs and messages. Messages between members who have updated
+are post-quantum already.
+
+When the last one updates, one of you makes a new team key on its own
+(no one has to do anything; if the one whose turn it is is away, the next
+one does it a minute later) and the page says **Post-quantum** under This
+team. It then asks you to **compare fingerprints once more**: the new
+ones, under Members, cover the post-quantum keys too, and those keys
+reached you the old way, before the switch. Read them out with each
+teammate, as when they joined. If the page says a switch **did not
+match**, a teammate switched for a member list or keys that differ from
+yours: this computer stays as it is so nobody is cut off; check that
+everyone has updated and remove anyone you do not recognise.
+
+From then on the team takes nothing the old way, and there is no
+going back: a computer put back on 0.1.0 would see nothing new from the
+team. A code made before the switch and used with 0.1.0 afterwards does
+not let anyone in; the inviter's Team page says so, and the person needs
+0.1.1 and a new code.
+
+One member who never updates keeps the team on the old way; so can a
+relay that lists someone nobody has heard from. The page shows who; the
+team's owner can remove them.
+
+The relay needs no update for this: a 0.1.0 relay carries post-quantum
+teams too. What is and is not post-quantum, and why, is in
+[the threat model](../teams.md#post-quantum-protection).

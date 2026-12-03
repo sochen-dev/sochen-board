@@ -25,6 +25,10 @@ Some agents may only be used by you, not by workflows, queues or other
 agents. Each card says how it is billed and, for those, **Only when you
 drive it**. See [Which agents can run on their own](agent-use.md).
 
+How much of each plan's limits you are using, and when they reset, is under
+**Plans and limits** on the same page, only as each agent reports it: see
+[Plans and limits](limits.md).
+
 ## Claude Code
 
 Install: [Claude Code setup](https://code.claude.com/docs/en/setup).
@@ -43,6 +47,10 @@ in a terminal and sign in there.
 **Use my Claude Code settings and CLAUDE.md** (Settings) is on by default.
 Turn it off to start Claude Code with only the repo's own settings.
 
+On a subscription login, Claude Code reports its plan's 5-hour and weekly
+windows in its own output; **Plans and limits** shows them, and its work
+waits when it reaches a limit ([Plans and limits](limits.md#claude-code)).
+
 ## Codex
 
 Install: [Codex CLI](https://developers.openai.com/codex/cli); sign-in: [Codex authentication](https://developers.openai.com/codex/auth).
@@ -55,6 +63,10 @@ codex login status    # what Sochen Board reads to show "signed in"
 On a computer without a browser, `codex login --device-auth` signs in
 with a one-time code instead (it must be allowed in your ChatGPT security
 settings).
+
+`codex exec` reports tokens per turn but not your plan's windows; when Codex
+reaches its usage limit, the time in its error is when its work goes on
+([Plans and limits](limits.md#codex)).
 
 ## ACP agents
 
@@ -82,6 +94,12 @@ are found on `PATH` by name; sign in with their own commands:
 OpenCode, Goose, Cline, Hermes Agent and OpenClaw run on your own provider
 keys: set them up in each one's own settings, as above. Vendor API keys in
 the app's environment are not passed to them.
+
+ACP has no standard way for an agent to report its plan's limits, so
+**Plans and limits** shows "not reported" for these agents' windows; it
+shows their context and cost when they send ACP's `usage_update`, and a
+limit when their error plainly says one was reached
+([Plans and limits](limits.md#acp-agents)).
 
 Devin CLI, Auggie and Qoder CLI can also sign in from a token variable for
 headless use: `WINDSURF_API_KEY`, `AUGMENT_SESSION_AUTH` (printed by

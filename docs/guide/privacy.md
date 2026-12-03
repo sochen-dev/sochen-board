@@ -97,6 +97,10 @@ nothing; the Windows uninstaller takes them out, and
   test outcomes, inbox messages, where you were in each task, a registered
   passkey's public key) in the app's data folder: `~/.config/Sochen Board` on Linux,
   `%APPDATA%\Sochen Board` on Windows.
+- What your agents report about their plans (windows used, reset times,
+  limits reached) and the app's own counts, in the local store; your caps
+  in the settings. They come from the agents' own output on this computer:
+  Sochen Board asks no vendor for them ([Plans and limits](limits.md)).
 - Integration tokens in `integrations.secrets.json` and team keys in
   `team.bin` there, encrypted with your keyring.
 - The Codex (API key) adapter's own Codex folder, `~/.sochen/codex-acp`,

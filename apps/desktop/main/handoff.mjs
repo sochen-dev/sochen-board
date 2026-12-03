@@ -148,11 +148,12 @@ export function steeringWarning(flags) {
 /**
  * Roughly how many bytes the handoff will be once sealed: its JSON, put
  * as a string inside the signed envelope, encrypted and base64url-encoded
- * (team-crypto.mjs sealTo). A little over, never under.
+ * (team-crypto.mjs sealTo), the v2 way: both signatures inside, the
+ * ML-KEM ciphertext outside. A little over, never under.
  */
 export function sealedSize(body) {
-  const envelope = JSON.stringify({ b: JSON.stringify(body), t: Date.now(), s: "x".repeat(86) });
-  return Math.ceil((Buffer.byteLength(envelope) + 16) * 4 / 3) + 120;
+  const envelope = JSON.stringify({ b: JSON.stringify(body), t: Date.now(), s: "x".repeat(86), q: "x".repeat(4412) });
+  return Math.ceil((Buffer.byteLength(envelope) + 16) * 4 / 3) + 1451 + 120;
 }
 
 /**

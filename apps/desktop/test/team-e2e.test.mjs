@@ -31,7 +31,11 @@ function memoryVault() {
   };
 }
 
-const member = (over = {}) => new Team({ vault: memoryVault(), log: (l) => process.env.TEAM_DEBUG && console.log(l), pollWait: 1, membersMs: 150, publishDelayMs: 10, heartbeatMs: 60_000, rotateDelayMs: 300, ...over });
+// What a test needs to seal something by hand the way v0.1.1 does in a post-quantum team.
+const signer = (t) => ({ signPrivate: t.keys.signPrivate, dsaPrivate: t.keys.dsaPrivate, v: 2 });
+const both = (t) => ({ box: t.keys.box, kem: t.keys.kem });
+
+const member = (over = {}) =>new Team({ vault: memoryVault(), log: (l) => process.env.TEAM_DEBUG && console.log(l), pollWait: 1, membersMs: 150, publishDelayMs: 10, heartbeatMs: 60_000, rotateDelayMs: 300, ...over });
 
 async function until(what, check, ms = 8_000) {
   const end = Date.now() + ms;
@@ -61,7 +65,7 @@ test("two desktops share tasks and a review through the relay, which only ever h
   try {
     await alice.create({ server: relay.url, teamName: "Acme payments", name: "Alice Example" });
     const { code } = await alice.invite();
-    assert.match(code, /^sochen-team-1\./);
+    assert.match(code, /^sochen-team-2\./);
     await bob.join({ code, name: "Bob Example" });
     await until("both to trust each other", () => trusted(alice, bob.me) && trusted(bob, alice.me));
     await until("the used code to drop off alice's open invites", () => alice.view().team.invites.length === 0);
@@ -88,6 +92,16 @@ test("two desktops share tasks and a review through the relay, which only ever h
     const back = await until("the review to come back", () => alice.request(out.id).result);
     assert.equal(back.text, "Looks right. Cap the delay at 30 s.");
     assert.equal(alice.request(out.id).state, "done");
+
+    // A new team is post-quantum: the invite brought each side the other's ML-KEM and
+    // ML-DSA keys, and every wrap, broadcast and direct message went the v2 way.
+    assert.deepEqual([alice.view().team.version, bob.view().team.version], [2, 2]);
+    assert.deepEqual([bob.data.team.roster[alice.me].kem, bob.data.team.roster[alice.me].dsa], [alice.keys.kem, alice.keys.dsa]);
+    assert.deepEqual([alice.data.team.roster[bob.me].kem, alice.data.team.roster[bob.me].dsa], [bob.keys.kem, bob.keys.dsa]);
+    const kinds = relay.sync.db.prepare("SELECT substr(blob, 1, 2) AS k, count(*) AS n FROM messages GROUP BY k").all();
+    assert.ok(kinds.length && kinds.every((r) => /^[mwd]2$/.test(r.k)), JSON.stringify(kinds));
+    assert.ok(kinds.some((r) => r.k === "w2") && kinds.some((r) => r.k === "d2") && kinds.some((r) => r.k === "m2"));
+    assert.match(relay.sync.db.prepare("SELECT blob FROM invites").get()?.blob ?? "i2.", /^i2\./);
 
     // The relay never held a readable name, title, path, patch, note or review.
     const bytes = await relayBytes(dir, relay);
@@ -208,7 +222,7 @@ test("a review's diff reaches only the teammate it was for: other members and a 
     await assert.rejects(() => carol.receive({ seq: 9_999, from: alice.me, to: carol.me, blob: row.blob }));
     assert.equal(carol.view().requests.length, 0);
     // A request sealed under the team key (readable by everyone) is not taken as one for bob.
-    const broad = seal(currentKey(alice.data.team.keys), { team: teamId, from: alice.me, body: { kind: "run-request", id: "x1", prompt: "do it", title: "t" }, signPrivate: alice.keys.signPrivate });
+    const broad = seal(currentKey(alice.data.team.keys), { team: teamId, from: alice.me, body: { kind: "run-request", id: "x1", prompt: "do it", title: "t" }, ...signer(alice) });
     await bob.receive({ seq: 10_000, from: alice.me, to: bob.me, blob: broad });
     assert.equal(bob.view().requests.filter((r) => r.id === "x1").length, 0);
   } finally {
@@ -231,8 +245,8 @@ test("a key a teammate planted far ahead is refused, and one they made is droppe
       trusted(alice, victim.me) && trusted(alice, mallory.me) && trusted(victim, mallory.me) && trusted(mallory, victim.me) && trusted(victim, alice.me) && trusted(mallory, alice.me));
     const teamId = alice.view().team.id;
     const plant = async (n) => {
-      const key = newTeamKey(n - 1);
-      const blob = wrapFor(victim.keys.box, { kind: "key", key }, { team: teamId, from: mallory.me, signPrivate: mallory.keys.signPrivate });
+      const key = newTeamKey(n - 1, null, 2);
+      const blob = wrapFor(both(victim), { kind: "key", key }, { team: teamId, from: mallory.me, ...signer(mallory) });
       await mallory.relay().call("POST", `/v1/teams/${teamId}/messages`, { to: victim.me, blob });
       return key;
     };
@@ -281,8 +295,8 @@ test("a same-generation key a removed member planted earlier is dropped before a
 
     // While still a member, mallory wraps the victim a key one generation
     // ahead, with an id that wins any tie at that generation.
-    const planted = { ...newTeamKey(base), id: "zzzzzzzzzzzz" };
-    const blob = wrapFor(victim.keys.box, { kind: "key", key: planted }, { team: teamId, from: mallory.me, signPrivate: mallory.keys.signPrivate });
+    const planted = { ...newTeamKey(base, null, 2), id: "zzzzzzzzzzzz" };
+    const blob = wrapFor(both(victim), { kind: "key", key: planted }, { team: teamId, from: mallory.me, ...signer(mallory) });
     await mallory.relay().call("POST", `/v1/teams/${teamId}/messages`, { to: victim.me, blob });
     await until("the victim to take it", () => victim.data.team.keys.some((k) => k.id === planted.id));
 
@@ -319,20 +333,20 @@ test("a teammate's key more than one generation ahead is refused with a notice o
     const teamId = alice.view().team.id;
     const base = currentKey(bob.data.team.keys).n;
     const wrap = async (key) => {
-      const blob = wrapFor(bob.keys.box, { kind: "key", key }, { team: teamId, from: alice.me, signPrivate: alice.keys.signPrivate });
+      const blob = wrapFor(both(bob), { kind: "key", key }, { team: teamId, from: alice.me, ...signer(alice) });
       await alice.relay().call("POST", `/v1/teams/${teamId}/messages`, { to: bob.me, blob });
     };
     assert.equal(bob.view().notice, null);
 
     // Bob missed generation base+1: base+2 is refused, and he is told why.
-    const skipped = newTeamKey(base + 1);
+    const skipped = newTeamKey(base + 1, null, 2);
     await wrap(skipped);
     await until("bob to see the notice", () => bob.view().notice === MISSED_KEY);
     assert.ok(!bob.data.team.keys.some((k) => k.id === skipped.id));
     assert.match(bob.view().notice, /missed a key change.*new invite code/);
 
     // A key he can follow clears it.
-    const next = newTeamKey(base);
+    const next = newTeamKey(base, null, 2);
     await wrap(next);
     await until("bob to take the next key", () => bob.data.team.keys.some((k) => k.id === next.id));
     assert.equal(bob.view().notice, null);
@@ -392,15 +406,15 @@ test("a used code and its invite, leaked later, give neither the team key nor a 
     // The relay keeps the sealed invite; whoever runs it can copy it.
     const kept = relay.sync.db.prepare("SELECT blob FROM invites WHERE id = ?").get(invite).blob;
     const teamKey = currentKey(alice.data.team.keys).key;
-    assert.ok(!JSON.stringify(openInvite(secret, kept, { team: teamId, invite })).includes(teamKey), "the invite carries the team key");
+    assert.ok(!JSON.stringify(openInvite(secret, kept, { team: teamId, invite, v: 2 })).includes(teamKey), "the invite carries the team key");
 
     await bob.join({ code, name: "Bob" });
     await until("bob to be welcomed with the team key", () => trusted(alice, bob.me) && trusted(bob, alice.me) && currentKey(bob.data.team.keys)?.key === teamKey);
 
     // Later, the code leaks too. The relay lists eve as a member and she says hello under the invite's key.
-    const once = openInvite(secret, kept, { team: teamId, invite }).once;
+    const once = openInvite(secret, kept, { team: teamId, invite, v: 2 }).once;
     relay.sync.db.prepare("INSERT INTO members (team, key, box, joined_at) VALUES (?, ?, ?, ?)").run(teamId, eve.me, eve.keys.box, Date.now());
-    const hello = seal({ ...once, n: 0 }, { team: teamId, from: eve.me, body: { kind: "join", name: "Eve", box: eve.keys.box }, signPrivate: eve.keys.signPrivate });
+    const hello = seal({ ...once, n: 0 }, { team: teamId, from: eve.me, body: { kind: "join", name: "Eve", box: eve.keys.box, kem: eve.keys.kem, dsa: eve.keys.dsa }, ...signer(eve) });
     const { seq } = await eve.relay(relay.url).call("POST", `/v1/teams/${teamId}/messages`, { to: alice.me, blob: hello });
     await until("alice to read past eve's hello", () => alice.data.team.cursor >= seq);
     await new Promise((done) => setTimeout(done, 200));
@@ -433,11 +447,11 @@ test("an invite revoked here, or past its expiry, gets no team key even through 
     const helloFor = async (code, at = Date.now()) => {
       const { invite, secret } = decodeInvite(code);
       const kept = relay.sync.db.prepare("SELECT blob FROM invites WHERE id = ?").get(invite).blob;
-      const once = openInvite(secret, kept, { team: teamId, invite }).once;
+      const once = openInvite(secret, kept, { team: teamId, invite, v: 2 }).once;
       const who = member();
       others.push(who);
       relay.sync.db.prepare("INSERT INTO members (team, key, box, joined_at) VALUES (?, ?, ?, ?)").run(teamId, who.me, who.keys.box, Date.now());
-      const blob = seal({ ...once, n: 0 }, { team: teamId, from: who.me, body: { kind: "join", name: "Joiner", box: who.keys.box }, signPrivate: who.keys.signPrivate, at });
+      const blob = seal({ ...once, n: 0 }, { team: teamId, from: who.me, body: { kind: "join", name: "Joiner", box: who.keys.box, kem: who.keys.kem, dsa: who.keys.dsa }, ...signer(who), at });
       return { who, m: { seq: ++seq, from: who.me, to: alice.me, blob } };
     };
     const wrappedTo = (who) => relay.sync.db.prepare("SELECT count(*) AS n FROM messages WHERE recipient = ?").get(who.me).n;
@@ -501,12 +515,12 @@ test("only a message under a key not held yet waits for it; a forged one is drop
     bob.unopened = [];
 
     // Under the team key, claiming to be alice, signed by someone else: never opens, so never kept.
-    const forged = seal(key, { team: teamId, from: alice.me, body, signPrivate: eve.keys.signPrivate });
+    const forged = seal(key, { team: teamId, from: alice.me, body, ...signer(eve) });
     await assert.rejects(bob.receive({ seq: 1, from: alice.me, to: null, blob: forged }), /signature does not hold/);
     assert.equal(bob.unopened.length, 0);
 
     // Under a key whose wrap has not arrived yet: kept for when it does.
-    const ahead = seal(newTeamKey(key.n), { team: teamId, from: alice.me, body, signPrivate: alice.keys.signPrivate });
+    const ahead = seal(newTeamKey(key.n, null, 2), { team: teamId, from: alice.me, body, ...signer(alice) });
     await assert.rejects(bob.receive({ seq: 2, from: alice.me, to: null, blob: ahead }), /key this device does not hold/);
     assert.equal(bob.unopened.length, 1);
   } finally {

@@ -418,6 +418,8 @@ export interface TeamMember {
   you: boolean;
   owner: boolean;
   trusted: boolean;
+  /** Whether they have post-quantum keys (Sochen Board 0.1.1 or later); null until heard from. */
+  pq: boolean | null;
   joinedAt: string | null;
   seenAt: string | null;
 }
@@ -532,6 +534,9 @@ export interface TeamView {
     members: TeamMember[];
     invites: { id: string; expiresAt: string }[];
     generation: number;
+    /** 2: hybrid post-quantum. 1: a team from 0.1.0, until `needUpdate` members have updated. */
+    version: 1 | 2;
+    needUpdate: number;
   } | null;
   teammates: Teammate[];
   requests: TeamRequest[];

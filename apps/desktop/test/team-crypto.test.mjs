@@ -63,7 +63,7 @@ test("a new team key wrapped to one member opens only for that member, from that
 test("an invite code round-trips; its relay half is hashed and its wrap half opens the invite", () => {
   const { invite, secret } = newInvite();
   const code = encodeInvite({ server: "https://relay.example.org", team, invite, secret });
-  assert.deepEqual(decodeInvite(` ${code}\n`), { server: "https://relay.example.org", team, invite, secret });
+  assert.deepEqual(decodeInvite(` ${code}\n`), { server: "https://relay.example.org", team, invite, secret, v: 1 });
   assert.throws(() => decodeInvite("hello"), /not a Sochen Board team code/);
   assert.throws(() => decodeInvite("sochen-team-1.@@@"), /damaged/);
 

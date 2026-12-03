@@ -51,7 +51,9 @@ agent. Read them before your first change.
   and reads the thread whole again on a gap));
   `index.mjs` wires them to Electron, and the pages only render what it
   sends. Teams live in `team.mjs` (membership, the mailbox loop,
-  requests), `team-crypto.mjs` (node:crypto only), `team-vault.mjs`
+  requests), `team-crypto.mjs` (node:crypto only; v2 is hybrid
+  post-quantum, ML-KEM-768 + X25519 and ML-DSA-65 + Ed25519, see the
+  Post-quantum section of `docs/teams.md`), `team-vault.mjs`
   (safeStorage), `team-share.mjs` (what a teammate sees), `conflicts.mjs`
   (the radar), `team-board.mjs` (Needs you, notifications, prompts) and
   `handoff.mjs` (what a handoff carries, and the prompt it starts with).
@@ -98,7 +100,9 @@ pnpm docs:agents                # the guide's policy table, from the agent regis
 pnpm agents:refresh             # refresh the ACP registry snapshot (fetches it; contributors only)
 ```
 
-Node 22.13 or later. Use the pnpm version pinned in `package.json`
+Node 22.13 or later; the desktop's tests need Node 24.7 or later
+(ML-KEM and ML-DSA in node:crypto; the app itself runs on Electron's
+Node). Use the pnpm version pinned in `package.json`
 (`corepack enable` picks it up).
 
 ## Rules that keep it trustworthy
@@ -161,6 +165,10 @@ Node 22.13 or later. Use the pnpm version pinned in `package.json`
   seals it to their own key; the team key carries only broadcasts. A
   task's title is shared only when the person named it.
   Team secrets go only in the safeStorage vault, never the store.
+  A post-quantum team (`version: 2`) sends and takes only v2: never add
+  a path that sends or accepts `m1`/`w1`/`d1` there, and
+  `test/team-versions.test.mjs` runs the released v0.1.0 team code
+  (`test/v0.1.0/`) against today's for anything that changes the wire.
   A handoff carries only the parts the person ticked in its preview
   (`buildHandoff` in `handoff.mjs`), and starts nothing until its person
   accepts it in Needs you with a repo, an agent and the first prompt in

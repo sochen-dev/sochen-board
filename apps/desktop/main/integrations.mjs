@@ -12,8 +12,29 @@
  * Posts go through Deliveries, on the local store, so none is sent twice.
  */
 import {
-  CONNECTORS, Deliveries, NEED_FIELDS, RUN_FIELDS, connect, createRunNotifier, defaultFields, describe, needMessage, promptFor, redact, runMessage,
+  CI_PROVIDERS, CONNECTORS, Deliveries, NEED_FIELDS, RUN_FIELDS, connect, connectCi, createRunNotifier, defaultFields, describe, needMessage, promptFor, redact, runMessage, tagOf,
 } from "@sochen/integrations";
+
+/**
+ * Other addresses for services, for a run from source against fake ones on
+ * this machine (UI checks, demos): "github=http://127.0.0.1:4123,…". Only
+ * plain http to this machine is taken; a packaged app never reads it
+ * (index.mjs), so a token can never be pointed anywhere else this way.
+ */
+export function localBases(text) {
+  const out = {};
+  for (const pair of String(text ?? "").split(",")) {
+    const [id, url] = pair.split("=").map((x) => x?.trim());
+    if (!id || !url || !CONNECTORS[id]) continue;
+    try {
+      const u = new URL(url);
+      if (u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && !u.username && !u.password) out[id] = u.origin;
+    } catch {
+      // not an address
+    }
+  }
+  return out;
+}
 
 /** Settings that decide where a token goes: changing one removes the token. */
 const WHERE = { sentry: ["host"], posthog: ["host"], slack: ["mode"] };
@@ -34,6 +55,7 @@ const clean = (value) => String(value ?? "").trim();
 export function createIntegrations({ secrets, getConfig, setConfig, store, log = () => {}, fetch, bases = {}, now = Date.now }) {
   const deliveries = store ? new Deliveries({ store, now }) : null;
   const handled = new Set(); // Slack posts for needs and runs, already sent or in flight
+  const ciClients = new Map(); // provider → its CI client, for the token it was made with
   const cfg = (id) => getConfig()?.[id] ?? {};
   const known = (id) => {
     if (!CONNECTORS[id]) throw new Error(`there is no integration "${id}"`);
@@ -265,6 +287,22 @@ export function createIntegrations({ secrets, getConfig, setConfig, store, log =
           }
         },
       };
+    },
+
+    /**
+     * A CI client for a provider (ci.mjs), with the token of the
+     * connection it reads through; null when that is not connected. The
+     * token stays in this process, inside the client.
+     */
+    ciClient(provider = "github") {
+      const spec = CI_PROVIDERS[provider];
+      const token = spec ? secrets.get(spec.integration) : null;
+      if (!token) return null;
+      const key = `${provider}:${token.length}:${tagOf(token)}`;
+      if (ciClients.get(provider)?.key !== key) {
+        ciClients.set(provider, { key, client: connectCi(provider, { token, fetch, base: bases[spec.integration] ?? null, log: (line) => log(redact(line, [token])) }) });
+      }
+      return ciClients.get(provider).client;
     },
 
     /** The orchestrator's notifier for workflow `notify` entries. */

@@ -289,6 +289,123 @@ steps:
   assert.deepEqual(attempts(store, id).filter((a) => a.step === "build").map((a) => a.cause), ["start", "fix"]);
 });
 
+// ── The CI gate before a merge ─────────────────────────────────────────
+
+const CI_FLOW = (merge = "merge: {}") => `name: shipping
+steps:
+  - id: build
+    prompt: add numbers
+  - id: ship
+    needs: [build]
+    ${merge}
+`;
+
+/** An agent that leaves a change behind each turn, so there is something to merge. */
+const writer = () => {
+  let n = 0;
+  return new ScriptedRunner({ onStart: (e) => writeFileSync(join(e.spec.cwd, "impl.txt"), `version ${++n}\n`) });
+};
+
+test("CI gate: the merge waits while CI runs, saying so, and merges once it is green", async () => {
+  const repo = await tempRepo();
+  const answers = [{ state: "wait", reason: "CI is running", retryMs: 20_000 }, { state: "pass" }];
+  const asked = [];
+  const runner = writer();
+  const { orch, store, clock } = await setup({ runner, ciGate: async (o) => (asked.push(o), answers.shift()) });
+  orch.register(workflow(CI_FLOW()));
+  orch.start();
+  const id = orch.startRun({ workflow: "shipping", repo });
+  await settle(orch, () => runner.starts.length === 1);
+  runner.finish(runner.starts[0]);
+  await settle(orch, () => asked.length === 1);
+  assert.equal(asked[0].step.name, "ship");
+  assert.equal(asked[0].worktree.branch, orch.run(id).worktree.branch, "asked about the run's own branch");
+  await settle(orch, () => stepRow(store, id, "ship").reason === "waiting for CI: CI is running");
+  assert.equal(await git(repo, ["log", "-1", "--format=%s"]), "init", "nothing merged while CI runs");
+  clock.advance(20_000);
+  await settle(orch, () => orch.run(id).status === "succeeded");
+  assert.equal(stepRow(store, id, "ship").reason, null);
+  assert.match(await git(repo, ["log", "-1", "--format=%s"]), /shipping/);
+});
+
+test("CI gate: red stops the run with the failing job named, and nothing is merged", async () => {
+  const repo = await tempRepo();
+  const runner = writer();
+  const { orch } = await setup({ runner, ciGate: async () => ({ state: "red", reason: 'CI is red: test (step "Run tests") failed', prompt: "fenced" }) });
+  orch.register(workflow(CI_FLOW()));
+  orch.start();
+  const id = orch.startRun({ workflow: "shipping", repo });
+  await settle(orch, () => runner.starts.length === 1);
+  runner.finish(runner.starts[0]);
+  await settle(orch, () => orch.run(id).status === "failed");
+  assert.match(orch.run(id).reason, /CI red: CI is red: test \(step "Run tests"\) failed/);
+  assert.equal(runner.starts.length, 1, "no merge fix named: nobody is sent the failure");
+  assert.equal(await git(repo, ["log", "-1", "--format=%s"]), "init");
+});
+
+test("CI gate: with the merge's fix, red goes back to that agent as a fenced prompt, a limited number of times", async () => {
+  const repo = await tempRepo();
+  const runner = writer();
+  const prompt = "CI failed on the work you pushed. …\n\n````text\nnot ok 1\n````";
+  const answers = [{ state: "red", reason: "test failed", prompt }, { state: "pass" }];
+  const { orch, store } = await setup({ runner, ciGate: async () => answers.shift() });
+  orch.register(workflow(CI_FLOW("merge: { fix: build }")));
+  orch.start();
+  const id = orch.startRun({ workflow: "shipping", repo });
+  await settle(orch, () => runner.starts.length === 1);
+  runner.starts[0].hooks.session("sess-build");
+  runner.finish(runner.starts[0]);
+  await settle(orch, () => runner.starts.length === 2);
+  const fix = runner.starts[1];
+  assert.equal(fix.spec.resume, "sess-build", "the same conversation");
+  assert.equal(fix.spec.prompt, `${prompt}\n\nThe task was:\nadd numbers`);
+  assert.equal(stepRow(store, id, "ship").strikes, 1);
+  assert.ok(kinds(store, id).includes("ci"));
+  runner.finish(fix);
+  await settle(orch, () => orch.run(id).status === "succeeded");
+  assert.deepEqual(attempts(store, id).filter((a) => a.step === "build").map((a) => a.cause), ["start", "fix"]);
+
+  // Red every time: the step's strikes stop it.
+  const repo2 = await tempRepo();
+  const runner2 = writer();
+  const again = await setup({ runner: runner2, strikes: 2, ciGate: async () => ({ state: "red", reason: "still red", prompt }) });
+  again.orch.register(workflow(CI_FLOW("merge: { fix: build }")));
+  again.orch.start();
+  const id2 = again.orch.startRun({ workflow: "shipping", repo: repo2 });
+  for (let i = 1; i <= 2; i++) {
+    await settle(again.orch, () => runner2.starts.length === i);
+    runner2.finish(runner2.starts[i - 1]);
+  }
+  await settle(again.orch, () => again.orch.run(id2).status === "failed");
+  assert.match(again.orch.run(id2).reason, /circuit breaker/);
+  assert.equal(runner2.starts.length, 2, "one fix, then the limit");
+});
+
+test("CI gate: a fix agent that may run only when the person drives it is never sent the failure", async () => {
+  const repo = await tempRepo();
+  const runner = writer();
+  let interactive = false;
+  const policyOf = (agent) => (interactive ? { use: "interactive", why: "Its terms say a person drives it." } : policyFor(agent));
+  const { orch } = await setup({ runner, policyOf, ciGate: async () => ({ state: "red", reason: "test failed", prompt: "fenced" }) });
+  orch.register(workflow(CI_FLOW("merge: { fix: build }")));
+  orch.start();
+  const id = orch.startRun({ workflow: "shipping", repo });
+  await settle(orch, () => runner.starts.length === 1);
+  interactive = true;
+  runner.finish(runner.starts[0]);
+  await settle(orch, () => orch.run(id).status === "failed");
+  assert.equal(runner.starts.length, 1);
+  assert.match(orch.run(id).reason, /CI red: test failed/);
+});
+
+test("a merge's fix must name an agent step it waits for", () => {
+  const bad = parseWorkflow("name: x\nsteps:\n  - id: a\n    prompt: hi\n  - id: m\n    needs: [a]\n    merge: { fix: nope }\n", { agents: AGENTS });
+  assert.match(bad.errors[0].message, /the merge's fix names "nope"/);
+  const good = parseWorkflow(CI_FLOW("merge: { fix: build, message: Ship it }"), { agents: AGENTS });
+  assert.deepEqual(good.errors, []);
+  assert.equal(good.workflow.steps[1].fix, "build");
+});
+
 // ── Waits ──────────────────────────────────────────────────────────────
 
 test("a wait holds its step until the time comes, and a restart neither moves the time nor counts a strike", async () => {

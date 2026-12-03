@@ -125,7 +125,7 @@ test("merging with red or unclear tests stays possible, but the confirmation say
   assert.match(mergeWarning(null), /^No test run has checked this task/);
   const main = readFileSync(new URL("../main/index.mjs", import.meta.url), "utf8");
   assert.match(main, /const warning = mergeWarning\(s\.snapshot\(\)\.verified\);/);
-  assert.match(main, /return \{ \.\.\.passkeys\.begin\(purpose\), expected, describe, warning \};/);
+  assert.match(main, /return \{ \.\.\.passkeys\.begin\(purpose\), expected, describe, warning, files, filesWarning: mergeCodeWarning\(files\) \};/);
   const dialog = readFileSync(new URL("../renderer/src/Confirm.tsx", import.meta.url), "utf8");
   assert.ok(dialog.indexOf("c.warning") > 0 && dialog.indexOf("c.warning") < dialog.indexOf('phase === "typed"'), "shown before the key or the typed name");
 });

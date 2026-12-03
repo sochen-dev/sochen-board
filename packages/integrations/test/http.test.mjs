@@ -40,6 +40,27 @@ test("redirects are not followed, so a token never travels to another address", 
   assert.equal(s.requests.length, 1);
 });
 
+test("a redirect the caller asked for is returned, not followed; a signed address's signature is redacted", async () => {
+  const s = await serve([{ method: "GET", path: "/logs", reply: () => ({ status: 302, headers: { location: "https://store.example.com/x?sv=1&sig=SIGNEDPART&se=2" } }) }]);
+  const http = createHttp({ service: "x", hosts: [new URL(s.base).host] });
+  const res = await http.get(`${s.base}/logs`, { ok: [302] });
+  assert.equal(res.status, 302);
+  assert.equal(s.requests.length, 1);
+  assert.equal(redact(res.headers.get("location")), "https://store.example.com/x?sv=1&sig=[redacted]&se=2");
+});
+
+test("hosts named by a pattern match whole; tailBytes keeps only the end of a long body", async () => {
+  const http = createHttp({ service: "x", hosts: [], hostPatterns: [/^[a-z0-9-]+\.store\.example\.com$/] });
+  assert.ok(http.check("https://eu-1.store.example.com/a"));
+  assert.throws(() => http.check("https://eu-1.store.example.com.evil.example/a"), /not one of the hosts/);
+  assert.throws(() => http.check("https://store.example.com/a"), /not one of the hosts/);
+  const s = await serve([{ method: "GET", path: "/big", reply: () => ({ text: `${"0123456789\n".repeat(10_000)}last` }) }]);
+  const local = createHttp({ service: "x", hosts: [new URL(s.base).host] });
+  const res = await local.get(`${s.base}/big`, { tailBytes: 1_000 });
+  assert.ok(res.text.length <= 1_000);
+  assert.match(res.text, /^0123456789\n[\s\S]*last$/);
+});
+
 test("a 429 waits as long as Retry-After says (seconds or a date), then tries again", async () => {
   let n = 0;
   const s = await serve([{

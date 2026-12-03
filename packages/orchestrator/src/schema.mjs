@@ -448,12 +448,18 @@ export function parseWorkflow(source, { file = null, agents = knownAgents(), def
       } else if (kind === "merge") {
         const entry = map.get("merge");
         step.message = null;
+        step.fix = null;
         if (!isEmpty(entry)) {
           const fields = entries(entry.node, `${label}'s merge`);
           if (fields) {
-            onlyKeys(fields, ["message"], `${label}'s merge`);
+            onlyKeys(fields, ["message", "fix"], `${label}'s merge`);
             step.message = text(fields.get("message"), "the merge message", { required: fields.has("message") });
             if (step.message) info.refs.push({ text: step.message, node: where(fields.get("message")) });
+            // With the app's CI gate on: the step that gets a red CI's failure, as a gate's fix gets red tests.
+            if (fields.has("fix")) {
+              step.fix = text(fields.get("fix"), "the merge's fix step", { required: true });
+              info.fixNode = where(fields.get("fix"));
+            }
           }
         }
       } else if (kind === "wait") {
@@ -550,11 +556,12 @@ export function parseWorkflow(source, { file = null, agents = knownAgents(), def
           }
         }
       }
-      if (step.kind === "gate" && step.fix) {
+      if ((step.kind === "gate" || step.kind === "merge") && step.fix) {
         const fix = byId.get(step.fix);
-        if (!fix) error(info.fixNode, `the gate's fix names "${step.fix}", and there is no step with that id`);
-        else if (fix.kind !== "agent") error(info.fixNode, `the gate's fix should be an agent step; "${step.fix}" is a ${fix.kind} step`);
-        else if (!before.has(step.fix)) error(info.fixNode, `the gate's fix should be a step "${step.id}" waits for; "${step.fix}" is not`);
+        const whose = `the ${step.kind}'s fix`;
+        if (!fix) error(info.fixNode, `${whose} names "${step.fix}", and there is no step with that id`);
+        else if (fix.kind !== "agent") error(info.fixNode, `${whose} should be an agent step; "${step.fix}" is a ${fix.kind} step`);
+        else if (!before.has(step.fix)) error(info.fixNode, `${whose} should be a step "${step.id}" waits for; "${step.fix}" is not`);
       }
     }
   }

@@ -8,7 +8,9 @@ leaves your computer, and when.
 
 | What | Where | When |
 |---|---|---|
-| Requests to a service you connected, with your token | That service's own API (GitHub, Linear, Sentry, PostHog, HubSpot, Slack), or your own Sentry or PostHog server | Only when you use it: browsing issues, a workflow's `notify`, a factory's intake and measurements, Slack posts you turned on |
+| Requests to a service you connected, with your token | That service's own API (GitHub, Linear, Sentry, PostHog, HubSpot, Slack), or your own Sentry or PostHog server | Only when you use it: browsing issues, a workflow's `notify`, a factory's intake and measurements, Slack posts you turned on, the CI of a task you pushed (see [CI](ci.md)) |
+| A failing CI job's log | GitHub's log storage, at the signed address GitHub's API hands out (without your token) | Only when you click **Send failure to agent**, or a workflow's merge step with `fix` finds CI red |
+| `git push` of a task's branch | That repo's own `origin`, with your own git credentials | Only when you click **Push branch** (the first time per repo after you say yes), or a workflow's merge step with the CI gate on, in a repo you already pushed to |
 | Encrypted team updates | The relay whose address you gave | Only after you make or join a team. The relay sees the team id, members' public keys, message sizes and timing; never a team key, a name, a task or a file. A handoff or an inbox message to a teammate goes only when you send it (one your agent wrote, only after you choose Send), sealed to that teammate alone |
 | `git fetch origin` in your copy of a repo | That repo's own `origin` | Only when you accept a teammate's handoff whose base commit you do not have, and choose Fetch origin and accept |
 | The update check | `github.com` (and GitHub's release download hosts) | Only if you said yes; at most once a day. See below |

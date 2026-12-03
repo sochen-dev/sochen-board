@@ -80,6 +80,7 @@ export function pathReasons(path) {
   if (dirs.some((d) => HOOK_DIRS.has(d)) || HOOK_FILES.has(base) || (dirs.at(-1) === "hooks" && dirs.includes(".git"))) why.push("git hooks");
   if ((lower[0] === ".vscode" && /^(tasks|settings|launch)\.json$/.test(base)) || lower[0] === ".devcontainer") why.push("editor or container tasks");
   if (BUILD_FILES.has(base) || BUILD_CONFIG.test(base) || (lower[0] === ".cargo" && /^config(\.toml)?$/.test(base))) why.push("build or test config that runs code");
+  if (base === ".sochen.json") why.push("the test and run commands Sochen Board runs for this repo");
   return why;
 }
 
@@ -136,6 +137,36 @@ export function steeringFiles(patch) {
     if (why.size) out.push({ path, why: [...why] });
   }
   return out;
+}
+
+/**
+ * The files a task's change (its whole diff, as a merge would take it)
+ * that steer agents or run code, as steeringFiles finds them, plus any
+ * under the repo's own core.hooksPath (`hooksPath`, as git config gives
+ * it: a folder in the repo, such as "tools/hooks"). For the merge
+ * confirmation: merging runs the person's git hooks, and the test gate
+ * runs the repo's commands, so the person sees these before the passkey.
+ */
+export function mergeFlags(patch, { hooksPath = null } = {}) {
+  const flags = steeringFiles(patch);
+  const root = String(hooksPath ?? "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  if (!root || root.startsWith("/") || /^[A-Za-z]:/.test(root) || root.startsWith("..")) return flags;
+  for (const path of patchStats(patch).paths) {
+    if (!path.replace(/\\/g, "/").startsWith(`${root}/`)) continue;
+    const hit = flags.find((f) => f.path === path);
+    const why = `git hooks (this repo's core.hooksPath, ${root}/): they run when you commit and merge`;
+    if (hit) {
+      if (!hit.why.includes(why)) hit.why.push(why);
+    } else flags.push({ path, why: [why] });
+  }
+  return flags;
+}
+
+/** The merge confirmation's plain warning for those files, or null when there are none. */
+export function mergeCodeWarning(flags) {
+  if (!flags?.length) return null;
+  const n = flags.length;
+  return `This task changes ${n === 1 ? "a file" : `${n} files`} that ${n === 1 ? "steers" : "steer"} agents or ${n === 1 ? "runs" : "run"} code: merging runs your git hooks as they will then be, and tests and builds run the repo's commands and scripts. Read ${n === 1 ? "it" : "them"} before you confirm.`;
 }
 
 /** The plain warning line for those files, or null when there are none. */

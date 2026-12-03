@@ -24,6 +24,23 @@ pill; they open the window. You can merge a task whose last test run was
 red or unclear, or that no test run checked, but the confirmation says so
 first, before the key or the typed name.
 
+### Code that runs when you merge or test
+
+An agent's change can include code that runs on your computer later, as
+you: a git hook (in `.husky/`, `.githooks/`, or the folder your repo's
+`core.hooksPath` names), a changed `package.json` script, the repo's test
+and run commands in `.sochen.json`, a `Makefile`, test-runner config, a
+CI workflow, or instructions and settings that steer agents. **Merge as
+one commit** runs your own git hooks, as the merge leaves them, and your
+tests and builds run the repo's scripts. Your hooks keep running: they
+are your checks, and the test gate runs the repo's commands anyway.
+
+So the merge confirmation (and the approval of a workflow step that
+merges) lists every such file the change touches, with why, before you
+use your key or type the name. Read them first; if one looks wrong,
+cancel and look at the diff. Pushing a task never runs any hook (see
+[CI](ci.md#push-a-task)).
+
 - **Windows:** Windows Hello (face, fingerprint or PIN), or a security key.
 - **Linux:** a security key (FIDO2/WebAuthn, such as a YubiKey).
 

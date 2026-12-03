@@ -14,7 +14,7 @@
  * the repo root (one path per line, e.g. `.env.local`) are copied.
  */
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -213,13 +213,143 @@ async function stageWork(wt, { intentOnly = false } = {}) {
   if (linked.length) await git(wt.path, ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ...linked]);
 }
 
+let emptyHooks = null;
+
+/**
+ * Git options that run none of the repo's hooks: core.hooksPath at an empty
+ * folder of our own (a hooks folder the repo names, such as .husky, is
+ * content the agent may have rewritten), and no fsmonitor command. For git
+ * commands Sochen Board runs in an agent's worktree on the person's behalf.
+ */
+export function noHooks() {
+  // A folder only this process made; made again if anything appeared in it.
+  if (!emptyHooks || !existsSync(emptyHooks) || readdirSync(emptyHooks).length) emptyHooks = mkdtempSync(join(tmpdir(), "sochen-no-hooks-"));
+  return ["-c", `core.hooksPath=${emptyHooks}`, "-c", "core.fsmonitor=false"];
+}
+
 /** Commit whatever the agent left in the worktree, so the branch holds it all. */
 async function snapshot(wt, message) {
   await stageWork(wt);
   const staged = await git(wt.path, ["diff", "--cached", "--name-only"]);
   if (!staged) return false;
-  await git(wt.path, ["-c", "core.hooksPath=", "commit", "-q", "--no-verify", "-m", message]);
+  await git(wt.path, [...noHooks(), "commit", "-q", "--no-verify", "-m", message]);
   return true;
+}
+
+/**
+ * Commit what the agent left in the worktree onto the task's branch (as a
+ * merge would), and give the branch's head: the commit a push sends.
+ */
+export async function commitTaskWork(wt, message) {
+  await snapshot(wt, message);
+  return git(wt.path, ["rev-parse", "HEAD"]);
+}
+
+/** The address `remote` fetches from (or, with `push`, pushes to), or null when there is no such remote. */
+export function remoteUrl(repo, remote = "origin", { push = false } = {}) {
+  return git(repo, ["remote", "get-url", ...(push ? ["--push"] : []), remote]).then((u) => u || null, () => null);
+}
+
+/**
+ * Nobody is asked for anything: no terminal prompt, no password window
+ * (askpass programs that only fail), no credential manager dialog. A push
+ * with no stored credentials fails with git's own words instead of waiting.
+ */
+export const NO_PROMPT = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ASKPASS: "false",
+  SSH_ASKPASS: "false",
+  SSH_ASKPASS_REQUIRE: "never",
+  GCM_INTERACTIVE: "never",
+};
+
+/**
+ * Git's words with any credential taken out: an address's user and
+ * password ("https://user:token@host"), and token-shaped strings.
+ */
+export function redactGit(text) {
+  return String(text ?? "")
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@")
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[abposre]-[A-Za-z0-9-]{8,})/g, "[redacted]")
+    .replace(/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]");
+}
+
+/**
+ * Whether the worktree's content uses Git LFS: a tracked .gitattributes
+ * with filter=lfs, or LFS settings in the repo's own config.
+ */
+export async function usesLfs(wt) {
+  const files = (await git(wt.path, ["ls-files", "-z", "--", ".gitattributes", "*/.gitattributes"]).catch(() => "")).split("\0").filter(Boolean);
+  for (const f of files) {
+    const text = await readFile(join(wt.path, f), "utf8").catch(() => "");
+    if (/(^|\s)filter=lfs(\s|$)/m.test(text)) return true;
+  }
+  const local = await git(wt.path, ["config", "--local", "--get-regexp", "^(lfs|filter\\.lfs)\\."]).catch(() => "");
+  return Boolean(local.trim());
+}
+
+/** The git-lfs program and arguments that upload a branch's LFS objects: the person's own binary, never a repo script. */
+export const lfsPushCommand = (remote, ref) => ({ command: "git-lfs", args: ["push", remote, ref] });
+
+function runProgram(command, args, { cwd, timeout, env }) {
+  return new Promise((resolvePromise, reject) => {
+    execFile(command, args, { cwd, timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
+      if (err?.code === "ENOENT") return reject(Object.assign(new Error(`${command} is not installed`), { missing: true }));
+      if (err) return reject(new Error(String(stderr || err.message).trim().split(/\r?\n/).slice(-3).join(" ")));
+      resolvePromise(String(stdout).trim());
+    });
+  });
+}
+
+/** How many commits on the task's branch `remote` does not have yet: the agent's, and any it was built on. */
+export async function unpushedCount(wt, remote = "origin") {
+  const n = await git(wt.path, ["rev-list", "--count", "HEAD", "--not", `--remotes=${remote}`]).catch(() => null);
+  return n === null ? null : Number(n);
+}
+
+/**
+ * Push the task's branch to `remote`, with the person's own git and their
+ * own credentials (a credential helper, an SSH key). Never forced: no
+ * --force and no "+" in the refspec, so a remote branch with commits the
+ * task does not have is refused, never overwritten. Returns the commit
+ * pushed.
+ *
+ * No hook runs (noHooks, --no-verify): the worktree is the agent's, and a
+ * pre-push hook in it is code the agent could have written, which this
+ * would run as the person. A repo that uses Git LFS gets its objects
+ * uploaded first by the person's own git-lfs (`git-lfs push`), which is
+ * what its pre-push hook would have done.
+ */
+export async function pushBranch(wt, { remote = "origin", timeout = 120_000, run = runProgram } = {}) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(remote)) throw new Error(`"${remote}" is not a remote name`);
+  const sha = await git(wt.path, ["rev-parse", "HEAD"]);
+  const ref = `refs/heads/${wt.branch}`;
+  const signIn = (why) => new Error(`git needs your credentials for ${remote}: push once from a terminal so your credential helper or SSH key has them, then try again. (${why})`);
+  if (await usesLfs(wt)) {
+    const { command, args } = lfsPushCommand(remote, ref);
+    try {
+      await run(command, args, { cwd: wt.path, timeout, env: NO_PROMPT });
+    } catch (err) {
+      if (err.missing) throw new Error("this repo uses Git LFS and git-lfs is not installed here: install it, then push again. Nothing was pushed");
+      const why = redactGit(err.message);
+      if (/terminal prompts disabled|could not read (Username|Password)|Authentication|credential|Permission denied|403|401/i.test(why)) throw signIn(why);
+      throw new Error(`Git LFS could not upload this branch's large files to ${remote}, so nothing was pushed: ${why}`);
+    }
+  }
+  try {
+    // Without git's advice, the line that says why is among the last ones git() keeps.
+    const quiet = ["advice.pushUpdateRejected", "advice.pushNonFFCurrent", "advice.pushNonFFMatching", "advice.pushFetchFirst", "advice.pushNeedsForce"].flatMap((k) => ["-c", `${k}=false`]);
+    await git(wt.path, [...noHooks(), ...quiet, "push", "--no-verify", remote, `${ref}:${ref}`], { timeout, env: NO_PROMPT });
+  } catch (err) {
+    const why = redactGit(err.message);
+    if (/remote rejected/i.test(why)) throw new Error(`${remote} refused the push: ${why}`);
+    if (/\[rejected\]|non-fast-forward|fetch first|stale info/i.test(why)) {
+      throw new Error(`${remote} already has commits on ${wt.branch} that this task does not; Sochen Board never force-pushes, so nothing was pushed`);
+    }
+    if (/terminal prompts disabled|could not read (Username|Password)|Authentication failed|Permission denied|403|askpass/i.test(why)) throw signIn(why);
+    throw new Error(`the push to ${remote} failed: ${why}`);
+  }
+  return { sha, remote, branch: wt.branch };
 }
 
 const MAX_PATHS = 200;

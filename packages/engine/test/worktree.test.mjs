@@ -4,13 +4,13 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile, mkdir } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileDiffText, gitCapped, taskDiff, parseDiff } from "../src/diff.mjs";
-import { GIT_INSTALL_URL, GIT_MISSING, NO_COMMITS, applyPatch, checkBranchName, commitIn, createWorktree, git, gitVersion, hasCommits, mergeWorktree, removeWorktree, repoRoot, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
+import { GIT_INSTALL_URL, GIT_MISSING, NO_COMMITS, applyPatch, checkBranchName, NO_PROMPT, commitIn, commitTaskWork, createWorktree, git, gitVersion, hasCommits, lfsPushCommand, mergeWorktree, noHooks, pushBranch, redactGit, remoteUrl, removeWorktree, usesLfs, repoRoot, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
 
 async function repo() {
   const dir = await mkdtemp(join(tmpdir(), "sochen-repo-"));
@@ -26,6 +26,117 @@ async function repo() {
   const root = await mkdtemp(join(tmpdir(), "sochen-wt-"));
   return { dir, root };
 }
+
+test("a task's branch is pushed with the person's git, its work committed first, and never forced", async () => {
+  const { dir, root } = await repo();
+  const remote = await mkdtemp(join(tmpdir(), "sochen-remote-"));
+  await git(remote, ["init", "-q", "--bare", "-b", "main"]);
+  await git(dir, ["remote", "add", "origin", remote]);
+  assert.equal(await remoteUrl(dir), remote);
+  assert.equal(await remoteUrl(dir, "upstream"), null);
+  const wt = await createWorktree({ cwd: dir, id: "p1", root });
+  await writeFile(join(wt.path, "b.txt"), "two\n");
+  const head = await commitTaskWork(wt, "work in progress");
+  assert.match(head, /^[0-9a-f]{40}$/);
+  assert.equal(await git(wt.path, ["status", "--porcelain", "--untracked-files=no"]), "");
+  assert.ok(!(await git(wt.path, ["show", "--name-only", "--format=", "HEAD"])).includes("node_modules"), "the linked dependencies are not committed");
+  const pushed = await pushBranch(wt);
+  assert.deepEqual(pushed, { sha: head, remote: "origin", branch: "sochen/p1" });
+  assert.equal(await git(remote, ["rev-parse", "refs/heads/sochen/p1"]), head);
+
+  // Someone else moves the remote branch: the next push is refused, and the remote keeps their commit.
+  const other = await mkdtemp(join(tmpdir(), "sochen-other-"));
+  await git(other, ["clone", "-q", "-b", "sochen/p1", remote, "."]);
+  await git(other, ["-c", "user.name=O", "-c", "user.email=o@example.invalid", "commit", "-q", "--allow-empty", "-m", "theirs"]);
+  await git(other, ["push", "-q", "origin", "sochen/p1"]);
+  const theirs = await git(other, ["rev-parse", "HEAD"]);
+  await writeFile(join(wt.path, "b.txt"), "three\n");
+  await commitTaskWork(wt, "more");
+  await assert.rejects(pushBranch(wt), /never force-pushes, so nothing was pushed/);
+  assert.equal(await git(remote, ["rev-parse", "refs/heads/sochen/p1"]), theirs);
+  await assert.rejects(pushBranch(wt, { remote: "--force" }), /not a remote name/);
+  await removeWorktree(wt);
+});
+
+test("pushing and its commit run no hook, not even one the agent wrote into the repo's own hooks folder", async () => {
+  const { dir, root } = await repo();
+  const remote = await mkdtemp(join(tmpdir(), "sochen-remote-"));
+  await git(remote, ["init", "-q", "--bare", "-b", "main"]);
+  await git(dir, ["remote", "add", "origin", remote]);
+  // The repo keeps its hooks in the tree (husky does this), and has its own in .git/hooks too.
+  await git(dir, ["config", "core.hooksPath", ".husky"]);
+  const marks = await mkdtemp(join(tmpdir(), "sochen-marks-"));
+  const hook = (name) => `#!/bin/sh\necho ran > "${join(marks, name).replace(/\\/g, "/")}"\nexit 0\n`;
+  const wt = await createWorktree({ cwd: dir, id: "h1", root });
+  // The agent rewrites the hooks in its worktree.
+  await mkdir(join(wt.path, ".husky"), { recursive: true });
+  for (const name of ["pre-push", "pre-commit", "post-commit", "commit-msg", "reference-transaction"]) {
+    await writeFile(join(wt.path, ".husky", name), hook(name), { mode: 0o755 });
+  }
+  await mkdir(join(dir, ".git", "hooks"), { recursive: true });
+  await writeFile(join(dir, ".git", "hooks", "pre-push"), hook("git-hooks-pre-push"), { mode: 0o755 });
+  await commitTaskWork(wt, "wip");
+  await pushBranch(wt);
+  assert.deepEqual(await readdir(marks), [], "no hook ran");
+  assert.equal(await git(remote, ["rev-parse", "refs/heads/sochen/h1"]), await git(wt.path, ["rev-parse", "HEAD"]));
+  const [, hooksPath] = noHooks()[1].split("=");
+  assert.deepEqual(await readdir(hooksPath), [], "the hooks folder used is an empty one of our own");
+  await removeWorktree(wt);
+});
+
+test("a repo with Git LFS: its objects go first, by the person's own git-lfs; without git-lfs nothing is pushed", async () => {
+  const { dir, root } = await repo();
+  const remote = await mkdtemp(join(tmpdir(), "sochen-remote-"));
+  await git(remote, ["init", "-q", "--bare", "-b", "main"]);
+  await git(dir, ["remote", "add", "origin", remote]);
+  const wt = await createWorktree({ cwd: dir, id: "l1", root });
+  assert.equal(await usesLfs(wt), false);
+  await writeFile(join(wt.path, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+  await commitTaskWork(wt, "lfs");
+  assert.equal(await usesLfs(wt), true);
+  assert.deepEqual(lfsPushCommand("origin", "refs/heads/sochen/l1"), { command: "git-lfs", args: ["push", "origin", "refs/heads/sochen/l1"] });
+
+  const calls = [];
+  await pushBranch(wt, { run: async (command, args, o) => calls.push({ command, args, cwd: o.cwd, prompt: o.env.GIT_TERMINAL_PROMPT }) });
+  assert.deepEqual(calls, [{ command: "git-lfs", args: ["push", "origin", "refs/heads/sochen/l1"], cwd: wt.path, prompt: "0" }]);
+  assert.ok(await git(remote, ["rev-parse", "refs/heads/sochen/l1"]), "then the branch");
+
+  await writeFile(join(wt.path, "c.txt"), "more\n");
+  await commitTaskWork(wt, "more");
+  const before = await git(remote, ["rev-parse", "refs/heads/sochen/l1"]);
+  const missing = async () => {
+    throw Object.assign(new Error("git-lfs is not installed"), { missing: true });
+  };
+  await assert.rejects(pushBranch(wt, { run: missing }), /uses Git LFS and git-lfs is not installed.*Nothing was pushed/);
+  const refused = async () => {
+    throw new Error("batch response: Authentication required: https://ada:s3cretTOKENvalue@lfs.example.com/x");
+  };
+  const err = await pushBranch(wt, { run: refused }).catch((e) => e);
+  assert.match(err.message, /git needs your credentials for origin: push once from a terminal/);
+  assert.doesNotMatch(err.message, /s3cretTOKENvalue/);
+  assert.equal(await git(remote, ["rev-parse", "refs/heads/sochen/l1"]), before, "nothing pushed after LFS failed");
+  await removeWorktree(wt);
+});
+
+test("git's words lose any credential, and no prompt can appear", () => {
+  assert.equal(redactGit("fatal: unable to access 'https://ada:tok3n@github.com/acme/web.git/': 403"), "fatal: unable to access 'https://[redacted]@github.com/acme/web.git/': 403");
+  const shaped = ["gh", "p_", "a".repeat(30)].join("");
+  assert.equal(redactGit(`token ${shaped}`), "token [redacted]");
+  assert.equal(NO_PROMPT.GIT_TERMINAL_PROMPT, "0");
+  assert.equal(NO_PROMPT.GIT_ASKPASS, "false");
+  assert.equal(NO_PROMPT.SSH_ASKPASS, "false");
+});
+
+test("a push without stored credentials fails with a sentence, and the address's secret is not in it", async () => {
+  const { dir, root } = await repo();
+  // Nothing listens on port 9: git cannot connect, and must not wait for anyone.
+  await git(dir, ["remote", "add", "origin", "https://ada:s3cretTOKENvalue@127.0.0.1:9/acme/web.git"]);
+  const wt = await createWorktree({ cwd: dir, id: "c1", root });
+  const err = await pushBranch(wt, { timeout: 30_000 }).catch((e) => e);
+  assert.ok(err instanceof Error);
+  assert.doesNotMatch(err.message, /s3cretTOKENvalue/);
+  await removeWorktree(wt);
+});
 
 test("a task's worktree is a separate checkout with dependencies linked in", async () => {
   const { dir, root } = await repo();

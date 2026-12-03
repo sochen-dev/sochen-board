@@ -16,6 +16,7 @@ import { TimelinePage } from "./pages/Timeline";
 import { Workspace } from "./pages/Workspace";
 import { Switcher } from "./Switcher";
 import { StateMark } from "./ui";
+import { CiMark } from "./Ci";
 import { LimitMeter } from "./pages/Limits";
 
 // Pages opened now and then load when first opened; the timeline, a task, Needs you and Threads come with the window.
@@ -147,6 +148,7 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
               <button key={s.id} aria-current={nav.taskId === s.id ? "true" : undefined} title={[s.name, stepLine(s.step)].filter(Boolean).join("\n")} onClick={() => go({ route: "task", taskId: s.id })}>
                 <StateMark s={s} />
                 <span className="grow ellipsis">{s.name}</span>
+                {state.ci?.tasks[s.id] && <CiMark state={state.ci.tasks[s.id].state} />}
                 {s.verified?.verdict === "red" ? <span className="error" style={{ whiteSpace: "nowrap" }}>red</span> : <span className="count mono">{monogram(s.agentLabel)}</span>}
               </button>
             ))}

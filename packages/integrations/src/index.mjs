@@ -26,6 +26,11 @@ export { useEnvProxy } from "./proxy.mjs";
 export { createRunNotifier } from "./notify.mjs";
 export { NEED_FIELDS, RUN_FIELDS, allowedFields, defaultFields, fenceFor, fenceUntrusted, needMessage, promptFor, runMessage, tagOf, untrustedAfter, untrustedNote, uuidOf } from "./message.mjs";
 
+export {
+  CI_PROVIDERS, CiWatcher, LOG_LIMITS, POLL, attemptsOf, baseName, buildPipeline, ciRepoOf, combine, connectCi, failedStep, failurePrompt,
+  current, gateVerdict, githubRepoOf, layers, logTail, nameMatches, nextPollMs, scrubLog, settledNow, stateOf, summarize, workflowJobs,
+} from "./ci/index.mjs";
+
 export const CONNECTORS = { github, linear, sentry, posthog, hubspot, slack };
 
 const named = (group) => Object.fromEntries(Object.entries(group).map(([id, g]) => [id, { label: g.label, params: g.params ?? [], ...(g.dedupe ? { dedupe: g.dedupe } : {}) }]));

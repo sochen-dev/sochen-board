@@ -653,3 +653,59 @@ button.fchip:hover { background: var(--hover); }
 
 /* Focus lands here after the last "show earlier" click; no ring unless from the keyboard. */
 .cell:focus:not(:focus-visible), .reply-chunks:focus:not(:focus-visible) { outline: none; }
+
+/* The merge confirmation's list of files that run code: left-aligned, scrolls when long. */
+.confirm-files { display: flex; flex-direction: column; gap: 6px; text-align: left; align-self: stretch; }
+.confirm-files ul { margin: 0; padding: 0 0 0 16px; max-height: 140px; overflow: auto; font-size: 12px; line-height: 18px; }
+
+/* CI: a shape per state (tick, cross, ring, dashed ring, slash), never colour alone. */
+.ci-mark { flex: 0 0 auto; display: inline-block; vertical-align: middle; overflow: visible; }
+.ci-mark .fill { stroke: none; }
+.ci-mark .on-fill { fill: none; stroke: var(--bg); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ci-mark .ring, .ci-mark .arc { fill: none; stroke: var(--ink-3); stroke-width: 1.5; stroke-linecap: round; }
+.ci-mark .ring.dashed { stroke-dasharray: 2 2; }
+.ci-mark .ring.faint { stroke: var(--control); }
+.ci-mark.success .fill { fill: var(--pass); }
+.ci-mark.failure .fill { fill: var(--failed); }
+.ci-mark.running .ring { stroke: var(--line); }
+.ci-mark.running .arc { stroke: var(--signal); transform-origin: 6px 6px; animation: ci-spin 1.1s linear infinite; }
+@keyframes ci-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ci-mark.running .arc { animation: none; } }
+
+.ci-pane .card-pad { display: flex; flex-direction: column; gap: 6px; }
+.ci-confirm { border-color: var(--signal); }
+.ci-run { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.ci-graph-scroll { overflow-x: auto; padding: 4px 2px 8px; }
+.ci-graph { position: relative; }
+.ci-edges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.ci-edge { fill: none; stroke: var(--control); stroke-width: 1.4; }
+.ci-edge.failure { stroke: var(--failed); stroke-dasharray: 4 3; }
+.ci-edge.success { stroke: var(--pass); }
+.ci-node {
+  position: absolute; display: flex; align-items: center; gap: 8px; padding: 0 10px; text-align: left;
+  border: 1px solid var(--line); border-left-width: 3px; border-radius: 6px; background: var(--raised); color: var(--ink);
+}
+.ci-node:hover { background: var(--hover); }
+.ci-node:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ci-node[aria-pressed="true"] { border-color: var(--ink-2); box-shadow: 0 0 0 1px var(--ink-2); }
+.ci-node.success { border-left-color: var(--pass); }
+.ci-node.failure { border-left-color: var(--failed); background: var(--failed-wash); }
+.ci-node.running { border-left-color: var(--signal); }
+.ci-node.queued, .ci-node.none { border-left-style: dashed; }
+.ci-node.cancelled, .ci-node.skipped { color: var(--ink-3); }
+.ci-node-text { display: flex; flex-direction: column; min-width: 0; gap: 2px; font-size: 13px; }
+.ci-node-meta { color: var(--ink-3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ci-attempt, .ci-pane .btn.small { white-space: nowrap; }
+/* .quiet alone is a page section's column; a quiet button here keeps its mark beside its words. */
+.ci-pane .btn.quiet, .repo-ci .btn.quiet { flex-direction: row; gap: 6px; }
+.ci-detail { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.ci-job { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.ci-list { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ci-list th, .ci-list td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); font-weight: 400; vertical-align: middle; }
+.ci-list thead th { color: var(--ink-3); font-size: 12px; }
+.ci-list tbody th { font-weight: 500; }
+.ci-list .ci-sub th, .ci-list .ci-sub td { color: var(--ink-2); }
+.ci-list .ci-sub-name { padding-left: 24px; font-weight: 400; }
+.ci-repo-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ci-repo-runs li { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; }
+.repo-ci { grid-column: 1 / -1; padding: 6px 0 2px; }

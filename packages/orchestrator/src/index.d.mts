@@ -31,7 +31,7 @@ export type Step =
   | (StepBase & { kind: "person"; ask: string; answer: "approve" | "text" })
   | (StepBase & AgentFields & { kind: "fanout"; each: string[]; prompt: string; require: "all" | "any"; parallel?: number })
   | (StepBase & { kind: "join"; from: string })
-  | (StepBase & { kind: "merge"; message: string | null })
+  | (StepBase & { kind: "merge"; message: string | null; fix: string | null })
   | (StepBase & { kind: "wait"; forMs?: number; until?: string; days?: string[] });
 
 export type SourceService = "github" | "linear" | "sentry" | "hubspot";
@@ -174,6 +174,13 @@ export type OrchestratorOptions = {
   canStart?: () => boolean;
   /** Posts a finished run's notifications (the app's integrations). Without one they fail, and the run keeps its result. */
   notifier?: ((request: { key: string; target: Notify; status: RunStatus; run: RunView; retry: boolean }) => Promise<{ url?: string | null; already?: boolean; uncertain?: boolean }>) | null;
+  /** Asked before a merge step merges (the app's CI gate). */
+  ciGate?: ((o: { run: object; step: object; worktree: { repo: string; path: string; branch: string } }) => Promise<
+    | { state: "pass" }
+    | { state: "wait"; reason: string; retryMs?: number }
+    | { state: "red"; reason: string; failing?: object[]; prompt?: string | null }
+    | { state: "fail"; reason: string }
+  >) | null;
   faults?: { afterPerform?: (row: object, result: object) => unknown };
   log?: (line: string) => void;
 };

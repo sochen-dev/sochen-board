@@ -23,7 +23,10 @@ agent. Read them before your first change.
 - `packages/integrations` (`@sochen/integrations`): one connector per
   service (`src/connectors/`), all through `src/http.mjs` (allowlisted
   hosts, timeouts, rate-limit waits, token redaction) on Node's own
-  `fetch`, no vendor SDKs. Posts go through `Deliveries` so a retry never
+  `fetch`, no vendor SDKs. CI providers live in `src/ci/` (one module
+  each, `github-actions.mjs` first, behind `CI_PROVIDERS`), with the
+  provider-neutral states, pipelines, watcher and failure logs beside
+  them. Posts go through `Deliveries` so a retry never
   posts twice. Each connector cites the API docs it follows; tests use the
   fake server in `test/fake-service.mjs`, never a real service.
 - `packages/context` (`@sochen/context`): runs the local compaction
@@ -41,6 +44,9 @@ agent. Read them before your first change.
   with tests (`needs.mjs`, `timeline.mjs`, `left-off.mjs`, `ui-state.mjs`,
   `notify-policy.mjs`, `passkey.mjs`, `serve.mjs`, `agents-info.mjs`,
   `context-help.mjs`, `integrations.mjs`, `secrets.mjs`, `factories.mjs`,
+  `ci.mjs` (a task's pushes, their CI through `@sochen/integrations`'s
+  `src/ci/`, the CI gate before merges, and a failing log to the agent
+  on the person's click),
   `me.mjs`, `updates.mjs`, `autostart.mjs` (start at login: an XDG
   autostart entry on Linux), `effects.mjs` (Slack, the tray and the team
   list on their own change signal, never on the windows' push),
@@ -126,6 +132,21 @@ Node). Use the pnpm version pinned in `package.json`
   Claude Code and Codex get no API key at all. Every new spawn of an agent
   goes through it. Launches that copy another CLI's login, and community
   adapters, are refused (`launchRefusal` in `agents/official.mjs`).
+- **Show what runs before a merge.** An agent's change can include code
+  that runs later as the person: git hooks, package.json scripts, the
+  repo's test commands (`.sochen.json`), Makefiles, CI workflows. The
+  person's own hooks still run on Merge, and the test gate runs the
+  repo's commands, so the merge confirmation lists every such file
+  (`mergeFlags` in `main/handoff.mjs`, from the worktree's whole diff)
+  before the passkey. A new kind of file that runs code goes in
+  `pathReasons` there, with a test.
+- **Never run a repo's hooks from an agent's worktree on the person's
+  behalf.** A worktree is the agent's, and a hook in it (`.husky/`, any
+  `core.hooksPath` in the tree) is code it could have rewritten. Git
+  commands the app runs there for the person (the commit before a push,
+  the push) use `noHooks()` in `packages/engine/src/worktree.mjs` and
+  `--no-verify`; what a hook did that must still happen (Git LFS uploads)
+  is done by the person's own program, never a script from the repo.
 - **Respect each agent's rules on automation.** `agent-policy.mjs` in the
   engine, from each registry entry's `policy`, says which agents may run on their own and which only when the
   person drives them; every launch says who starts it (`by`), and the

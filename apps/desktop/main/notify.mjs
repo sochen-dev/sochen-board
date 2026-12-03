@@ -145,6 +145,10 @@ export function createNotifier({ gate, find, record, onOpen, answerRun, icon = n
     limit(item) {
       return consider(item);
     },
+    /** CI went red (the person's move) or green on a task's pushed work (ci.mjs). It only opens the task. */
+    ci(item) {
+      return consider(item);
+    },
     /** A run is waiting on the person at `waiting.step`. */
     run(run, waiting, { risky = false } = {}) {
       return consider({ ...runItemOf(run, waiting), risky, answer: waiting.answer });

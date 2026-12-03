@@ -19,6 +19,7 @@ export const SLICES = {
   history: ["history", "repos"],
   team: ["team", "conflicts", "teamShare"],
   inbox: ["inbox"],
+  ci: ["ci"],
   window: ["window"],
   // Plans and limits (plan-limits.mjs): the page's rows and the sidebar's meter.
   limits: ["limits"],

@@ -88,7 +88,8 @@ export function redact(text, secrets = []) {
   for (const pattern of TOKEN_PATTERNS) out = out.replace(pattern, "[redacted]");
   out = out.replace(/hooks\.slack\.com\/(?:services|workflows|triggers)\/[^\s"'<>]+/g, "hooks.slack.com/[redacted]");
   out = out.replace(/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]");
-  out = out.replace(/([?&](?:token|key|api_key|apikey|access_token|personal_api_key|auth)=)[^&\s"']+/gi, "$1[redacted]");
+  // Signed download addresses (a CI log's): the signature is the secret part.
+  out = out.replace(/([?&](?:token|key|api_key|apikey|access_token|personal_api_key|auth|sig|signature|x-amz-signature|x-amz-credential|x-goog-signature)=)[^&\s"']+/gi, "$1[redacted]");
   return out;
 }
 
@@ -162,6 +163,30 @@ function summary(data, text) {
   return plain.replace(/\s+/g, " ").trim();
 }
 
+/** The last `max` bytes of a body, read as it streams, so a long log never sits in memory whole. */
+async function readTail(res, max) {
+  if (!res.body) return "";
+  const kept = [];
+  let size = 0;
+  let cut = false;
+  for await (const chunk of res.body) {
+    kept.push(chunk);
+    size += chunk.length;
+    while (size - kept[0].length >= max) {
+      size -= kept.shift().length;
+      cut = true;
+    }
+  }
+  let buf = Buffer.concat(kept.map((c) => Buffer.from(c)));
+  if (buf.length > max) {
+    buf = buf.subarray(buf.length - max);
+    cut = true;
+  }
+  const text = buf.toString("utf8");
+  // A cut can land inside a line, or a character: start at the next whole line.
+  return cut ? text.slice(text.indexOf("\n") + 1) : text;
+}
+
 const clip = (text, max = 300) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
 /**
@@ -180,6 +205,8 @@ const clip = (text, max = 300) => (text.length <= max ? text : `${text.slice(0, 
  * @param {number} [o.backoffMs] the first back-off; it doubles each try. Default 500 ms.
  * @param {(line: string) => void} [o.log]
  * @param {Record<string, string|undefined>} [o.env] where the proxy variables are read, with Node's own fetch
+ * @param {RegExp[]} [o.hostPatterns] hostnames matched whole, for a service that names its download hosts by a
+ *   pattern (GitHub's log storage); still https only, and a token is never sent to them by this module
  */
 export function createHttp({
   service,
@@ -194,6 +221,7 @@ export function createHttp({
   backoffMs = 500,
   log = () => {},
   env = process.env,
+  hostPatterns = [],
 }) {
   // Behind a company proxy, Node's own fetch must be told to use it.
   if (doFetch === globalThis.fetch) useEnvProxy({ env, log });
@@ -210,7 +238,11 @@ export function createHttp({
     }
     const host = url.hostname.toLowerCase();
     if (url.username || url.password) throw new IntegrationError(`${service}: addresses with a user name or password are refused`, { service });
-    if (!allowed.has(host) && !allowed.has(url.host.toLowerCase())) {
+    const patterned = hostPatterns.some((p) => {
+      const m = p.exec(host);
+      return Boolean(m) && m[0] === host;
+    });
+    if (!allowed.has(host) && !allowed.has(url.host.toLowerCase()) && !patterned) {
       throw new IntegrationError(`${service}: ${host} is not one of the hosts this connection may reach (${[...allowed].join(", ")})`, { service });
     }
     if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(host))) {
@@ -227,10 +259,11 @@ export function createHttp({
    * @param {Record<string, string|number|boolean|null|undefined>} [o.query]
    * @param {unknown} [o.json] a body sent as JSON
    * @param {string} [o.body] a body sent as is
-   * @param {number[]} [o.ok] statuses that are not errors (default any 2xx)
+   * @param {number[]} [o.ok] statuses that are not errors (default any 2xx); a 3xx listed here is returned, not followed
+   * @param {number} [o.tailBytes] keep only the last this many bytes of the body (a long log), read as it streams
    * @returns {Promise<{ status: number, headers: Headers, data: any, text: string, url: string }>}
    */
-  async function request(method, target, { headers = {}, query = null, json, body, ok = null } = {}) {
+  async function request(method, target, { headers = {}, query = null, json, body, ok = null, tailBytes = 0 } = {}) {
     const url = check(String(target));
     for (const [k, v] of Object.entries(query ?? {})) if (v !== null && v !== undefined && v !== "") url.searchParams.set(k, String(v));
     const verb = method.toUpperCase();
@@ -258,7 +291,7 @@ export function createHttp({
         log(`${service}: ${where} failed: ${scrub(why)}`);
         throw new IntegrationError(scrub(`${service}: ${why}`), { service, retryable: true, notSent: safe ? true : notSent, code });
       }
-      const text = await res.text().catch(() => "");
+      const text = await (tailBytes > 0 ? readTail(res, tailBytes) : res.text()).catch(() => "");
       let data = null;
       if (text && /json/i.test(res.headers.get("content-type") ?? "") || /^\s*[[{]/.test(text)) {
         try {
@@ -280,7 +313,7 @@ export function createHttp({
           service, status: res.status, code: "rate_limited", retryable: true, notSent: true, retryAfterMs: wait,
         });
       }
-      if (res.status >= 300 && res.status < 400) {
+      if (res.status >= 300 && res.status < 400 && !ok?.includes(res.status)) {
         throw new IntegrationError(`${service}: the service answered with a redirect (${res.status}); redirects are not followed`, { service, status: res.status });
       }
       if (res.status >= 500 && safe && attempt < retries) {

@@ -57,6 +57,8 @@ export interface Session {
   held: { reason: string; limit?: boolean; until?: string | null; kind?: "limit" | "cap" | "throttle"; retry?: boolean } | null;
   /** Whether automation waits for this task's agent now: a limit it reported, or the person's cap. */
   limit?: LimitPause | null;
+  /** Prompts you sent (CI's failure, say) while the agent waited for a limit: they go first after the reset. */
+  waitingForLimit?: string[];
   /** How a running turn can be steered: "now" into it, "stop" ends it and sends next; a one-line hint. */
   steer?: { now: boolean; stop: boolean; hint: string | null };
   /** Stop and send was pressed: the turn is ending, the message goes next. */
@@ -345,6 +347,10 @@ export interface Settings {
   setupDone: boolean;
   checkForUpdates: boolean | null;
   lastUpdateCheck: string | null;
+  /** Repos whose merges wait for CI to be green on the pushed head (changed only through ciGate). */
+  ciGate?: string[];
+  /** Repos the person said yes to pushing task branches to. */
+  pushRepos?: string[];
 }
 
 /** The update check (main/updates.mjs). Off, or not answered yet, it sends nothing. */
@@ -729,6 +735,8 @@ export interface AppState {
   conflicts: Record<string, Overlap[]>;
   teamShare: { repos: { path: string; name: string; shared: boolean }[]; preview: SharedTask[] };
   inbox: InboxView | null;
+  /** CI of each task's latest push, for the dot on its row (main/ci.mjs). */
+  ci?: { tasks: Record<string, CiLine> };
   /** Plans and limits, per agent (main/plan-limits.mjs). */
   limits?: LimitsState;
   /** The name the person chose (null until they do), and what setup suggests. */
@@ -738,6 +746,136 @@ export interface AppState {
   /** This copy's version, from its package. */
   appVersion: string;
   window: { maximized: boolean };
+}
+
+// ── CI of pushed work (main/ci.mjs, @sochen/integrations src/ci) ─────
+
+export type CiState = "none" | "queued" | "running" | "success" | "failure" | "cancelled" | "skipped";
+
+export interface CiFailing {
+  run: string | null;
+  runId: number | null;
+  job: string | null;
+  jobId: number | null;
+  url: string | null;
+  step: string | null;
+  check?: boolean;
+}
+
+/** A task's row: its latest push's CI. */
+export interface CiLine {
+  sha: string;
+  state: CiState;
+  green: boolean;
+  pushes: number;
+  pr: { number: number | null; url: string | null } | null;
+  failing: CiFailing[];
+  at: string | null;
+}
+
+export interface CiJob {
+  id: number;
+  name: string;
+  state: CiState;
+  startedAt: string | null;
+  completedAt: string | null;
+  durationMs: number | null;
+  url: string | null;
+}
+
+export interface CiNode {
+  id: string;
+  label: string;
+  state: CiState;
+  matrix: boolean;
+  jobs: CiJob[];
+  startedAt: string | null;
+  completedAt: string | null;
+  durationMs: number | null;
+  url: string | null;
+  needs: string[];
+  column: number;
+}
+
+export interface CiPipeline {
+  nodes: CiNode[];
+  edges: { from: string; to: string }[];
+  columns: number;
+  edgesKnown: boolean;
+}
+
+export interface CiRun {
+  id: number;
+  name: string;
+  title: string | null;
+  event: string | null;
+  url: string | null;
+  attempt: number;
+  state: CiState;
+  startedAt: string | null;
+  updatedAt: string | null;
+  edgesKnown: boolean;
+  attempts: { attempt: number; latest: boolean; state: CiState; pipeline: CiPipeline }[];
+}
+
+export interface CiView {
+  sha: string;
+  repo: string;
+  state: CiState;
+  complete: boolean;
+  /** Finished, and nothing changed for a minute: no late run is expected. */
+  settled: boolean;
+  green: boolean;
+  failing: CiFailing[];
+  runs: CiRun[];
+  checks: { id: number | string; name: string; app: string | null; url: string | null; state: CiState }[];
+  checkedAt: string;
+  error: string | null;
+  errorPermanent?: boolean;
+  note: string | null;
+  paused: boolean;
+  nextAt: number | null;
+}
+
+export interface CiPush {
+  sha: string;
+  at: string | null;
+  branch: string | null;
+  remote: string;
+  slug: string | null;
+  view: CiView | null;
+}
+
+/** The CI tab. */
+export interface CiTaskView {
+  repo: string | null;
+  remote: string | null;
+  provider: { id: string; label: string; slug: string; permissions: { name: string; access: string; why: string; optional?: boolean }[] } | null;
+  connected: boolean;
+  mayPush: boolean;
+  gate: boolean;
+  pushes: CiPush[];
+  pr: { number: number | null; url: string | null } | null;
+}
+
+/** The first push to a repo: what the person is asked before it goes. */
+export interface PushConfirm {
+  repo: string;
+  remote: string;
+  url: string;
+  branch: string;
+  ci: string | null;
+  /** Commits on the branch the remote does not have yet, the person's own unpushed ones included. */
+  unpushed: number | null;
+}
+
+/** The Repos page: the latest runs on a repo's default branch. */
+export interface CiRepoRuns {
+  provider: string | null;
+  slug?: string;
+  branch?: string;
+  reason: string | null;
+  runs: { id: number; name: string; title: string | null; url: string | null; event: string | null; sha: string | null; attempt: number; status: string | null; conclusion: string | null; startedAt: string | null; updatedAt: string | null }[];
 }
 
 export interface Clip {
@@ -827,7 +965,7 @@ export interface DiffFile {
 }
 
 export interface TaskUi {
-  tab?: "diff" | "terminal" | "preview";
+  tab?: "diff" | "terminal" | "preview" | "ci";
   scroll?: number;
   diffFile?: string;
   diffLine?: number;
@@ -868,6 +1006,9 @@ export interface LeftOff {
 
 export interface Challenge {
   challenge: string;
+  /** A merge's files that steer agents or run code (hooks, scripts, test commands, CI), with why. */
+  files?: { path: string; why: string[] }[];
+  filesWarning?: string | null;
   rpId: string;
   user: string;
   userId: string;
@@ -916,6 +1057,16 @@ export interface Bridge {
   stopRun(id: string): Result;
   openPreview(id: string): Result;
   merge(id: string, proof: Proof): Result<{ sha: string }>;
+  /** Push the task's branch with your own git; the first time for a repo it answers `confirm` instead. */
+  push(id: string, confirmed?: boolean): Result<{ confirm?: PushConfirm; pushed?: { sha: string; branch: string; remote: string } }>;
+  openPr(id: string): Result<{ pr: { number: number | null; url: string | null }; existed: boolean }>;
+  ciTask(id: string): Result<{ ci: CiTaskView }>;
+  ciRepo(repo: string): Result<{ ci: CiRepoRuns }>;
+  ciRefresh(id: string, sha: string): Result;
+  /** The person's click: the failing step's log, fenced, as the agent's next prompt. */
+  ciSendFailure(id: string, sha: string, jobId: number): Result<{ sent?: boolean; queued?: boolean; waiting?: "limit" }>;
+  ciGate(repo: string, on: boolean): Result;
+  ciOpenLink(url: string): Result;
   discard(id: string): Result;
   thread(id: string): Result<Thread>;
   /** Follow a task's thread: all of it now, then only what changed (onThread). */

@@ -35,12 +35,27 @@ Needs: **Issues: Read and write** (list issues, comment), **Pull requests:
 Read-only**, **Checks: Read-only** and **Commit statuses: Read-only** (a
 pull request's checks). Metadata: Read-only is added by GitHub.
 
+For [CI on pushed tasks](ci.md), add:
+
+| Permission | Access | For |
+|---|---|---|
+| Actions | Read-only | Workflow runs, their jobs (every attempt) and a failing job's log |
+| Checks | Read-only | Check runs from other CI apps on the same commit |
+| Commit statuses | Read-only | CI that reports commit statuses (Jenkins and others); already in the list above |
+| Contents | Read-only | The workflow file at the pushed commit, for the jobs' `needs` (without it the jobs show, without edges) |
+| Pull requests | Read and write | Only if you open pull requests from Sochen Board; Read-only is enough otherwise |
+
+The token is used only for the API. Pushing is your own `git push`, with
+your own git credentials (a credential helper or an SSH key), never this
+token.
+
 1. Open [New fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
    ([GitHub's guide](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)).
 2. Name it, set an expiration, and pick the **Resource owner** that owns
    the repo (an organization may need to approve the token).
 3. **Repository access → Only select repositories**, and pick the repos.
-4. Under **Permissions → Repository permissions**, set the four above.
+4. Under **Permissions → Repository permissions**, set the four above
+   (and the CI ones, if you want CI).
 5. **Generate token**, copy it.
 6. In the GitHub card: paste it, set **Repository** (`owner/repo`) and
    **Issues with label** (for example `agent`).
@@ -156,5 +171,6 @@ Then use **Send a test post**, and tick **Post when a task needs you** or
 - A workflow's `notify:` posts when a run ends; see
   [packages/orchestrator](../../packages/orchestrator/README.md#notifications).
 - A [factory](factories.md) reads its intake through these connections.
+- [CI](ci.md): a pushed task's CI runs, read through the GitHub connection.
 - **Disconnect** removes the token from this computer. Revoke it at the
   service too if you no longer need it.

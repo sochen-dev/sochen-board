@@ -273,8 +273,12 @@ whose remote they know.
 
 From Sochen Board 0.1.1, team encryption is hybrid post-quantum, following
 NIST's standards next to the classical algorithms it had: ML-KEM-768
-(FIPS 203) with X25519, and ML-DSA-65 (FIPS 204) with Ed25519. Breaking
-one algorithm of each pair is not enough; an attacker has to break both.
+(FIPS 203) with X25519, and ML-DSA-65 (FIPS 204) with Ed25519. What is
+sealed to a member's keys takes breaking both X25519 and ML-KEM-768 to
+open, and what a member signs takes breaking both Ed25519 and ML-DSA-65
+to forge. That holds once each computer has the right keys for each
+member; how sure it is of that is its own question, answered under
+[Whose keys are whose](#whose-keys-are-whose).
 The worry it answers is "harvest now, decrypt later": someone who records
 a team's traffic today (whoever runs the relay, or the network in between)
 and opens it with a quantum computer years from now.
@@ -292,8 +296,9 @@ and opens it with a quantum computer years from now.
   public keys. Either secret alone leaves the key unknown.
 - **Signatures.** Each computer has an ML-DSA-65 key pair next to its
   Ed25519 one. Every message, key wrap and direct message is signed by
-  both over the same bytes (under a label that names version 2), and a
-  member takes it only if both hold.
+  both over the same bytes (under a label that names version 2, and a
+  hash of the signer's ML-DSA public key), and a member takes it only if
+  both hold against the keys it has pinned for the sender.
 - **Content.** Messages stay AES-256-GCM under 256-bit keys. A quantum
   computer's known speed-up on symmetric keys (Grover's) halves their
   strength to about 128 bits, which is still out of reach.
@@ -302,8 +307,36 @@ and opens it with a quantum computer years from now.
   is nothing in it for a quantum computer to break. A post-quantum team's
   invite also carries its inviter's ML-KEM and ML-DSA public keys, and the
   joiner's first hello, under the invite's one-time key, carries theirs.
-  Each member's post-quantum keys are then fixed to them: a hello that
-  names other ones is ignored.
+
+### Whose keys are whose
+
+Exactly what is checked the post-quantum way, and what is not:
+
+- **Between inviter and joiner: post-quantum.** Each gets the other's
+  keys under keys derived from the code's secret.
+- **The joiner, to everyone else, in a post-quantum team: post-quantum.**
+  As soon as the inviter has the joiner's hello, it vouches for the
+  joiner's keys in a message to the team signed both ways, before the
+  joiner can say anything to the team. Teammates fix the joiner's keys
+  from that vouch only. A hello claiming to be from someone nobody has
+  vouched for waits until a vouch comes, and is then checked against it;
+  a hello naming other keys than the ones fixed is ignored.
+- **Everyone else, to the joiner: post-quantum.** The inviter's first key
+  wrap to the joiner, which only the joiner can open and which is signed
+  both ways, carries a SHA-256 hash of each member's four public keys as
+  the inviter has them. The keys themselves come with each member's
+  hello, and the joiner takes them only if they hash to that.
+- **This rests on each inviter's own keys,** in a chain back to whoever
+  made the team. Comparing fingerprints out loud (they now cover all four
+  public keys, in 128 bits) checks the chain end to end.
+- **A team made with 0.1.0: classical, until you compare.** Its members'
+  post-quantum keys reach each other in hellos signed with Ed25519 under a
+  team key that was wrapped with X25519, and the switch to post-quantum
+  is itself authenticated that way. Someone who could break those then
+  (with a quantum computer at the time of the switch, not later) could
+  pass their own post-quantum keys off as a member's. So after the switch
+  the Team page asks everyone to compare the new fingerprints once more;
+  once you have, those keys are as sure as in a team made post-quantum.
 
 **What is not, and why:**
 
@@ -311,14 +344,17 @@ and opens it with a quantum computer years from now.
   relay which member is asking; it reads nothing either way, and every
   message inside is signed again, both ways. Forging one needs a quantum
   computer at the time of the forgery (each request is good for five
-  minutes), and would get what the relay's operator already has: post
-  ciphertext that members refuse, read ciphertext, delete a member's
-  mailbox. Recorded traffic is a risk to confidentiality, which the
-  hybrid key exchange covers. This also lets a relay from 0.1.0 serve
-  0.1.1 unchanged.
-- **The fingerprint** you compare with a teammate is still a hash of
-  their Ed25519 key. Their ML-DSA and ML-KEM keys are tied to it by the
-  invite's secret and by their signed hello under the team key.
+  minutes). It would hand whoever on the network has one the relay
+  operator's power: see who talks to which team and when, fetch
+  ciphertext, post ciphertext that members refuse, and act for a member
+  at the relay, which includes making them leave (their teammates then
+  treat them as gone) and, as the owner, removing others. It reads and
+  forges no message in a post-quantum team. Recorded traffic is a risk to
+  confidentiality, which the hybrid key exchange covers. This also lets a
+  relay from 0.1.0 serve 0.1.1 unchanged.
+- **The fingerprint** of a teammate still on 0.1.0 is the old one, a hash
+  of their Ed25519 key only; the Team page also shows yours the old way
+  for them to compare.
 - **Passkeys** use whatever algorithm the authenticator does (Windows
   Hello, a security key).
 - **HTTPS** to the relay and the update check is the TLS of Chromium and
@@ -335,13 +371,28 @@ version 1 team. Members on 0.1.1 still talk to members on 0.1.0 the old
 way, and the Team page says how many need to update. Between two members
 who have both updated, direct messages are post-quantum already; the team
 key and broadcasts are not, because a 0.1.0 member must be able to read
-them. Once every trusted member has published post-quantum keys (that is,
-runs 0.1.1), the member with the smallest key makes a new team key and
-wraps it to each member the post-quantum way only. From then on the team
-is post-quantum, on every member's computer, for good: a key wrap, a
-message or a direct message the old way is refused, whoever sends it, and
-so is a message under a team key from before the upgrade. There is no
-setting to go back.
+them. Two updated members refuse the old way from each other.
+
+Once every member the relay lists has post-quantum keys on a computer
+(that is, runs 0.1.1, and has said so), that computer may make the
+switch: the member with the smallest key first; if it does not (it is
+away), the next one a minute later, and so on. Two that switch at once
+make keys of the same generation, and every computer picks the same one.
+The switch is a new team key wrapped to each member the post-quantum way
+only, naming every member it was made for and their keys. A computer
+takes it only if that matches who it counts and the keys it has for
+them; otherwise it stays as it is, so nobody is cut off, and its Team
+page says the switch did not match (it takes it later if the difference
+was only news that had not reached it yet). From then on the team is
+post-quantum, on every member's computer, for good: a key wrap, a message
+or a direct message the old way is refused, whoever sends it, and so is a
+message under a team key from before the switch. There is no setting to
+go back. Then compare fingerprints once more (see above).
+
+The relay, or one member, can keep a team from switching: a member who
+never updates, a relay that lists a member nobody has heard from, or one
+that holds back a member's hello. The Team page shows who has not
+updated; the team's owner can remove them.
 
 **What 0.1.0 does with this.** A team made with 0.1.1 is post-quantum
 from its first key, and its codes start `sochen-team-2.`: 0.1.0 says
@@ -363,7 +414,9 @@ code with an older Sochen Board.
 | Message to the team | `m1.<key id>.<nonce>.<ciphertext>`, Ed25519 signature inside; about 0.2 KB | `m2.…`, the same shape, Ed25519 and ML-DSA-65 signatures inside (64 + 3,309 bytes); about 6 KB |
 | Team key for one member | `w1.<X25519 ephemeral>.<nonce>.<ciphertext>`; about 0.4 KB | `w2.<X25519 ephemeral>.<ML-KEM-768 ciphertext, 1,088 bytes>.<nonce>.<ciphertext>`, both signatures inside; about 7.6 KB |
 | Message for one member | `d1.…`, like `w1`; about 0.25 KB plus the body | `d2.…`, like `w2`; about 7.4 KB plus the body |
-| A member's hello | their X25519 key | also their ML-KEM-768 (1,184 bytes) and ML-DSA-65 (1,952 bytes) public keys; about 12 KB |
+| A member's hello | their X25519 key | also their ML-KEM-768 (1,184 bytes) and ML-DSA-65 (1,952 bytes) public keys, and the ML-DSA key once more outside the signed body, for a joiner who has only its hash; about 15 KB |
+| An inviter's vouch for a joiner | none | the joiner's four public keys, signed both ways by the inviter; about 12 KB, once per join |
+| A joiner's first team key | as any key wrap | also each member's name, X25519 key and a 32-byte hash of their four public keys; about 23 KB for 50 members |
 | Invite | code `sochen-team-1.`, `i1.<nonce>.<ciphertext>`; about 0.4 KB | code `sochen-team-2.`, `i2.…` with the inviter's post-quantum keys; about 6 KB (at most 6.5 KB, under the 8 KiB a 0.1.0 relay takes) |
 
 A handoff still has to fit in 290 KB once sealed; the larger envelope is

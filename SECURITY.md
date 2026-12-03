@@ -38,8 +38,10 @@ release; please update before reporting.
   one teammate and the signatures inside every message are hybrid
   post-quantum (ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) in teams made
   or upgraded with 0.1.1. Only team encryption: passkeys, HTTPS, code
-  signing and the relay's request signatures are not, and a team still on
-  0.1.0 stays classical until everyone updates ([why](docs/teams.md#post-quantum-protection)).
+  signing and the relay's request signatures are not, a team still on
+  0.1.0 stays classical until everyone updates, and in a team that
+  switched from 0.1.0 whose keys are whose is only as sure as the old
+  algorithms until you compare fingerprints again ([why](docs/teams.md#post-quantum-protection)).
 - **No telemetry.** The app makes no connections of its own except the
   ones you turn on. See [Privacy](docs/guide/privacy.md).
 

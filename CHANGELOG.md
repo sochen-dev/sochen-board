@@ -6,13 +6,17 @@
   ML-DSA-65 keys next to its X25519 and Ed25519 ones. In a new team,
   every team key wrapped to a member and every message for one member
   uses ML-KEM-768 with X25519, and every signature inside a message is
-  ML-DSA-65 with Ed25519; both of each pair must be broken to break it.
+  ML-DSA-65 with Ed25519, checked both ways. A joiner's post-quantum keys
+  reach the team through their inviter's vouch, signed both ways, never
+  through a hello alone, and fingerprints now cover all four public keys.
   Content stays AES-256-GCM. See [the threat model](docs/teams.md#post-quantum-protection).
 - **Teams made with 0.1.0 upgrade themselves.** They keep working with
   members still on 0.1.0, and the Team page says how many need to update
   for post-quantum protection. Once everyone has, the team switches to a
-  new key sent only the post-quantum way, and from then on refuses
-  anything sent the old way.
+  new key sent only the post-quantum way, made for the members everyone
+  counts (or nobody switches), and from then on refuses anything sent the
+  old way. Their members' post-quantum keys were exchanged the old way,
+  so the Team page then asks everyone to compare fingerprints again.
 - **Invite codes from post-quantum teams** start `sochen-team-2.`;
   0.1.0 refuses them before they are used.
 - **The relay** takes invites up to 16 KiB. A 0.1.0 relay keeps working:

@@ -182,12 +182,25 @@ runs, handoffs and messages. Messages between members who have updated
 are post-quantum already.
 
 When the last one updates, one of you makes a new team key on its own
-(no one has to do anything) and the page says **Post-quantum** under This
-team. From then on the team takes nothing the old way, and there is no
+(no one has to do anything; if the one whose turn it is is away, the next
+one does it a minute later) and the page says **Post-quantum** under This
+team. It then asks you to **compare fingerprints once more**: the new
+ones, under Members, cover the post-quantum keys too, and those keys
+reached you the old way, before the switch. Read them out with each
+teammate, as when they joined. If the page says a switch **did not
+match**, a teammate switched for a member list or keys that differ from
+yours: this computer stays as it is so nobody is cut off; check that
+everyone has updated and remove anyone you do not recognise.
+
+From then on the team takes nothing the old way, and there is no
 going back: a computer put back on 0.1.0 would see nothing new from the
 team. A code made before the switch and used with 0.1.0 afterwards does
 not let anyone in; the inviter's Team page says so, and the person needs
 0.1.1 and a new code.
+
+One member who never updates keeps the team on the old way; so can a
+relay that lists someone nobody has heard from. The page shows who; the
+team's owner can remove them.
 
 The relay needs no update for this: a 0.1.0 relay carries post-quantum
 teams too. What is and is not post-quantum, and why, is in

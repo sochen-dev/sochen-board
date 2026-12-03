@@ -9,6 +9,7 @@ import { api, isError, type AgentInfo, type AppState, type ContextStatus, type P
 import type { Navigate } from "../Shell";
 import { AgentChip, AgentUseNote, CopyLine, InstallHelp, ONLY_YOU, useAction } from "../ui";
 import { TeamSharing } from "./TeamSharing";
+import { PlansAndLimits } from "./Limits";
 import { UpdatesRow } from "../Updates";
 import { useAddPasskey } from "../Confirm";
 
@@ -291,6 +292,8 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
             <b>Also works with any agent that speaks ACP</b>
             <p className="hint" style={{ margin: "4px 0 0" }}>A command you name yourself starts with this app's environment as it is, API key variables included (all but GEMINI_API_KEY, which only Antigravity gets). Whether its terms allow automated use is yours to check.</p>
           </div>
+
+          <PlansAndLimits limits={state.limits} />
 
           <section ref={settingsRef} aria-label="Settings" style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 12 }}>
             <h1>Settings</h1>

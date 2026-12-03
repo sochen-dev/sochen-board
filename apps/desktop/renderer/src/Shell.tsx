@@ -16,6 +16,7 @@ import { TimelinePage } from "./pages/Timeline";
 import { Workspace } from "./pages/Workspace";
 import { Switcher } from "./Switcher";
 import { StateMark } from "./ui";
+import { LimitMeter } from "./pages/Limits";
 
 // Pages opened now and then load when first opened; the timeline, a task, Needs you and Threads come with the window.
 const Accounts = lazy(() => import("./pages/Accounts").then((m) => ({ default: m.Accounts })));
@@ -152,6 +153,7 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
           </div>
         ))}
       <div className="usage" aria-label="Today">
+        <LimitMeter limits={state.limits} onOpen={() => go({ route: "accounts" })} />
         <span>Today, from the journal</span>
         <span className="line"><span>Agent time</span><span className="mono">{u.agentMs ? duration(u.agentMs) : "none yet"}</span></span>
         <span className="line"><span>Turns · green</span><span className="mono">{u.turns} · {u.green}</span></span>

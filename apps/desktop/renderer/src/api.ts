@@ -53,7 +53,10 @@ export interface Session {
   verified: TestRun | null;
   validations: { key: string; command: string; verdict: Verdict; reason: string }[];
   queue: string[];
-  held: { reason: string } | null;
+  /** Why the queue waits; `limit`: for the agent's usage limit (or the person's cap), until `until` (null: until the person resumes). */
+  held: { reason: string; limit?: boolean; until?: string | null; kind?: "limit" | "cap" } | null;
+  /** Whether automation waits for this task's agent now: a limit it reported, or the person's cap. */
+  limit?: LimitPause | null;
   /** How a running turn can be steered: "now" into it, "stop" ends it and sends next; a one-line hint. */
   steer?: { now: boolean; stop: boolean; hint: string | null };
   /** Stop and send was pressed: the turn is ending, the message goes next. */
@@ -90,6 +93,60 @@ export interface Session {
   /** A workflow step's place in its run. */
   step?: StepPlace | null;
   attention: { tier: 0 | 1 | 2 | 3; reason: string; since: string | null };
+}
+
+/** Automation waits for an agent: a usage limit it reported, or the person's cap on a window it reports. */
+export interface LimitPause {
+  kind: "limit" | "cap";
+  /** When it resets, as the agent said; null when it did not say. */
+  until: string | null;
+  window?: string | null;
+  reason: string;
+  source?: string;
+}
+
+/** One of an agent's plan windows, as the agent reported it. */
+export interface PlanWindow {
+  id: string;
+  label: string;
+  /** Percent of the window used, as reported; null when not reported. */
+  usedPct: number | null;
+  resetsAt: string | null;
+  status: "allowed" | "allowed_warning" | "rejected" | null;
+  /** False once its reset has passed: the report is stale. */
+  current?: boolean;
+  /** The person's soft cap on it, in percent. */
+  cap: number | null;
+}
+
+export interface UseCounts {
+  turns: number;
+  agentMs: number;
+  input: number;
+  output: number;
+  /** Turns that came with a token report from the agent. */
+  tokenTurns: number;
+}
+
+/** Plans and limits for one agent: each value with where it came from. */
+export interface AgentLimits {
+  id: string;
+  label: string;
+  driver: string;
+  reports: { windows: boolean; text: string };
+  plan: { at: string; source: string; sourceLabel: string; status: string | null; windows: PlanWindow[] } | null;
+  hit: { at: string; source: string; sourceLabel: string; window: string | null; limitName: string | null; resetsAt: string | null; text: string | null } | null;
+  paused: LimitPause | null;
+  context: { at: string; sourceLabel: string; used: number | null; size: number | null; cost: { amount: number; currency: string } | null } | null;
+  measured: { today: UseCounts; week: UseCounts; sourceLabel: string };
+  caps: Record<string, number>;
+}
+
+export interface LimitsState {
+  agents: AgentLimits[];
+  at: string;
+  /** The sidebar's meter: the fullest current window per reporting agent, and pauses. */
+  meter: { id: string; label: string; window: { id: string; label: string; usedPct: number; resetsAt: string | null } | null; paused: { kind: "limit" | "cap"; until: string | null } | null }[];
 }
 
 /** Whether automation may start an agent, or only the person driving it. */
@@ -263,6 +320,8 @@ export interface Settings {
   repos: { path: string; name: string }[];
   defaultAgent: string;
   apiKeyAgents: string[];
+  /** Soft caps on agents' reported plan windows: agent → window → percent. */
+  limitCaps?: Record<string, Record<string, number>>;
   useMySettings: boolean;
   codexModel: string | null;
   openAtLogin: boolean;
@@ -587,7 +646,7 @@ export interface FactoryView {
   paused: { at: string; by: "person" | "stop-rule"; reason: string } | null;
   intake: { kind: string; label: string; checkedAt: string | null; error: string | null; everyMs: number | null }[];
   nextSchedule: string | null;
-  stations: { id: string; workflow: string; when: { labels: string[]; from: string[]; title: string | null } | null; agent: string | null; permission: Permission | null }[];
+  stations: { id: string; workflow: string; when: { labels: string[]; from: string[]; title: string | null } | null; agent: string | null; permission: Permission | null; fallback?: string | null; paused?: { agent: string; kind: "limit" | "cap"; until: string | null; reason: string; toFallback: boolean } | null }[];
   people: string[];
   limits: {
     /** Runs at once now: the file's own, or the default for its agents' sign-in. */
@@ -661,6 +720,8 @@ export interface AppState {
   conflicts: Record<string, Overlap[]>;
   teamShare: { repos: { path: string; name: string; shared: boolean }[]; preview: SharedTask[] };
   inbox: InboxView | null;
+  /** Plans and limits, per agent (main/plan-limits.mjs). */
+  limits?: LimitsState;
   /** The name the person chose (null until they do), and what setup suggests. */
   me: { name: string | null; suggested: string };
   passkeys: number;
@@ -885,6 +946,10 @@ export interface Bridge {
   inspectRepo(path: string): Result<{ repo: string | null; branch: string | null; test: { line: string; source: string } | null; workflows: WorkflowInfo[]; errors: string[] }>;
   pickFiles(): Result<{ files: string[] }>;
   setSettings(patch: Partial<Settings>): Result;
+  /** Resume now: the agent may go again after a usage limit it reported. */
+  limitsResume(agent: string): Result<{ sent: number }>;
+  /** A soft cap on a window the agent reports; null clears it. */
+  limitsCap(spec: { agent: string; window: string; pct: number | null }): Result;
   refreshAgents(): Result;
   describeAgents(): Result<{ agents: AgentInfo[] }>;
   /** Opens the agent's install (or sign-in) docs from the registry in the browser. */

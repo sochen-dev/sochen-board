@@ -2,7 +2,8 @@
 import { useEffect, useState } from "react";
 import { api, type Session } from "./api";
 import { Close, Down, Up } from "./icons";
-import { useAction } from "./ui";
+import { useAction, useNow } from "./ui";
+import { left } from "./pages/Limits";
 
 function QueuedStep({ s, index, text }: { s: Session; index: number; text: string }) {
   const [value, setValue] = useState(text);
@@ -40,6 +41,22 @@ function QueuedStep({ s, index, text }: { s: Session; index: number; text: strin
   );
 }
 
+/** The queue waits for the agent's usage limit (or the person's cap): until when, counting down, and Resume now. */
+function LimitHold({ s }: { s: Session }) {
+  const now = useNow(15_000);
+  const { run, busy } = useAction();
+  const until = s.held?.until ?? null;
+  return (
+    <div className="row wrap" role="status" style={{ gap: 8 }}>
+      <span className="limit-paused grow">
+        Waiting: {s.held?.reason}
+        {until ? (left(until, now) ? ` · goes on by itself in ${left(until, now)}` : " · going on now") : " · goes on when you resume it"}
+      </span>
+      {s.held?.kind !== "cap" && <button className="btn small" disabled={busy} onClick={() => run(api().limitsResume(s.agent))}>Resume now</button>}
+    </div>
+  );
+}
+
 export function QueueEditor({ s, label = true }: { s: Session; label?: boolean }) {
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState("");
@@ -51,7 +68,8 @@ export function QueueEditor({ s, label = true }: { s: Session; label?: boolean }
   }
   return (
     <div className="label" style={{ gap: 8 }}>
-      {label && <span className="hint">Then… sent one at a time, only after the tests pass{s.held ? ` · held: ${s.held.reason}` : ""}</span>}
+      {label && <span className="hint">Then… sent one at a time, only after the tests pass{s.held && !s.held.limit ? ` · held: ${s.held.reason}` : ""}</span>}
+      {s.held?.limit && <LimitHold s={s} />}
       {s.queue.length > 0 && (
         <ol className="queue-list" aria-label="Then… steps">
           {s.queue.map((q, i) =>

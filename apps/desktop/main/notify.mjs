@@ -47,7 +47,7 @@ export function createNotifier({ gate, find, record, onOpen, answerRun, icon = n
 
   /** Show one item; `actions` are `{ key, label, run }`. */
   function show(item, actions) {
-    const open = () => onOpen({ taskId: item.taskId ?? undefined, runId: item.runId ?? undefined });
+    const open = () => onOpen({ taskId: item.taskId ?? undefined, runId: item.runId ?? undefined, route: item.route ?? undefined });
     const pick = (key) => {
       if (key === "default" || key === undefined) return open();
       const action = actions.find((a) => a.key === key);
@@ -139,6 +139,10 @@ export function createNotifier({ gate, find, record, onOpen, answerRun, icon = n
     },
     /** A teammate's request or answer (team-board.mjs). It only ever opens the app: accepting runs an agent. */
     team(item) {
+      return consider(item);
+    },
+    /** An agent reached its usage limit, or the pause it caused ended (limitItemOf). Opens Agents and settings; no buttons. */
+    limit(item) {
       return consider(item);
     },
     /** A run is waiting on the person at `waiting.step`. */

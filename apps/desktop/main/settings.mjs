@@ -39,6 +39,9 @@ export const DEFAULTS = {
   // Agents the person signs in to with an API key (pay per use), which may then
   // run on their own. Only agents whose plan terms are unclear offer this.
   apiKeyAgents: [],
+  // Soft caps on agents' plan windows, as the agents report them: agent → window → percent.
+  // At the cap, that agent's Then… steps, workflow steps and factory stations wait for the reset.
+  limitCaps: {},
   // The timeline's zoom and the agent groups folded away.
   zoom: "today", // 1h | today | since
   collapsedAgents: [],

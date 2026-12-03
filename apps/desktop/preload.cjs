@@ -70,6 +70,8 @@ contextBridge.exposeInMainWorld("sochen", {
   inspectRepo: call("repo:inspect"),
   pickFiles: call("files:pick"),
   setSettings: call("settings:set"),
+  limitsResume: call("limits:resume"),
+  limitsCap: call("limits:cap"),
   refreshAgents: call("agents:refresh"),
   describeAgents: call("agents:describe"),
   openAgentDocs: call("agents:openDocs"),

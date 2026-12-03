@@ -20,6 +20,8 @@ export const SLICES = {
   team: ["team", "conflicts", "teamShare"],
   inbox: ["inbox"],
   window: ["window"],
+  // Plans and limits (plan-limits.mjs): the page's rows and the sidebar's meter.
+  limits: ["limits"],
 };
 
 /** What each kind of window draws from. */

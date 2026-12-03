@@ -63,7 +63,9 @@ import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
 import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
 import { boundNeeds, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine } from "./needs.mjs";
 import { createNotifier } from "./notify.mjs";
-import { NotificationGate } from "./notify-policy.mjs";
+import { NotificationGate, limitItemOf } from "./notify-policy.mjs";
+import { cleanCaps, limitsView, meterOf, withCap } from "./plan-limits.mjs";
+import { whenText } from "@sochen/engine/plan-limits.mjs";
 import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
@@ -571,6 +573,11 @@ function sliceValues(names) {
     }),
     inbox: () => ({ inbox: inboxView() }),
     window: () => ({ window: { maximized: Boolean(full && !full.isDestroyed() && full.isMaximized()) } }),
+    limits: () => {
+      const now = Date.now();
+      const view = limitsView({ catalog: agents ?? [], limits: fleet.limits.view({ now }), events: journal.since(new Date(now - 7 * 86_400_000).toISOString()), caps: settings.get().limitCaps, now });
+      return { limits: { ...view, meter: meterOf(view, now) } };
+    },
   };
   return Object.fromEntries(names.map((n) => [n, build[n]()]));
 }
@@ -1026,9 +1033,10 @@ async function askAboutUpdates() {
   await updates.choose(response === 0);
 }
 
-function openTarget({ taskId, runId } = {}) {
+function openTarget({ taskId, runId, route } = {}) {
   if (taskId) showFull({ route: "task", taskId });
   else if (runId) showFull({ route: "workflows", runId });
+  else if (route === "accounts") showFull({ route: "accounts" });
   else showFull({ route: "needs" });
 }
 
@@ -1711,6 +1719,7 @@ function registerIpc() {
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
     if ("contextHelp" in patch) patch.contextHelp = patch.contextHelp === true;
     if ("apiKeyAgents" in patch) patch.apiKeyAgents = cleanApiKeyAgents(patch.apiKeyAgents);
+    if ("limitCaps" in patch) patch.limitCaps = cleanCaps(patch.limitCaps);
     const { contextServerPath: contextPath, contextHelp: contextOn } = settings.get();
     await settings.set(patch);
     const contextChanged =
@@ -1720,6 +1729,24 @@ function registerIpc() {
     applySettings();
     if ("pill" in patch) syncPill();
     if (patch.setupDone === true) setTimeout(askAboutUpdates, 500);
+  });
+  // ── Plans and limits ──
+  // Resume now: the person says this agent may go again after a limit it reported.
+  mutation("limits:resume", async (agent) => {
+    if (typeof agent !== "string" || !agent) throw new Error("which agent?");
+    const sent = fleet.resumeAgent(agent);
+    orchestrator?.limitsChanged();
+    factoryHost?.nudge();
+    return { sent };
+  });
+  // A soft cap: automation on `agent` waits at `pct`% of a window the agent reports; null clears it.
+  mutation("limits:cap", async ({ agent, window, pct = null } = {}) => {
+    if (typeof agent !== "string" || !agent || typeof window !== "string" || !/^[a-z_]{1,40}$/.test(window)) throw new Error("which agent and window?");
+    if (pct !== null && !(Number.isInteger(pct) && pct >= 1 && pct <= 100)) throw new Error("a cap is a whole percent from 1 to 100");
+    await settings.set({ limitCaps: withCap(settings.get().limitCaps, agent, window, pct) });
+    fleet.limits.check();
+    orchestrator?.limitsChanged();
+    factoryHost?.nudge();
   });
   // ── Team ──
   const inTeam = () => {
@@ -1939,6 +1966,32 @@ function openLocalStore(file) {
   }
 }
 
+/** What the journal keeps of agents' plan limits, read back at start. */
+const LIMIT_ENTRIES = new Set(["plan-usage", "limit-hit", "limit-cleared"]);
+
+/**
+ * Plans and limits (plan-limits.mjs in the engine): the person's caps, what
+ * the agents reported before this start (from the journal, which keeps
+ * what they report from now on), notices when a limit is hit or resets,
+ * and steps and stations looking again when the limits change.
+ */
+function watchPlanLimits() {
+  const limits = fleet.limits;
+  limits.caps = () => cleanCaps(settings.get().limitCaps);
+  const since = new Date(Date.now() - 8 * 86_400_000).toISOString();
+  limits.restore(journal.since(since).filter((e) => LIMIT_ENTRIES.has(e.type)));
+  limits.on("record", (entry) => journal.add(entry));
+  limits.on("hit", (agent, hit) => {
+    notifier?.limit(limitItemOf({ type: "hit", agent, label: limits.label(agent), resetsAt: hit.resetsAt, at: hit.at, when: (t) => whenText(t) }));
+  });
+  limits.on("reset", (agent, was) => {
+    if (was?.kind === "limit") notifier?.limit(limitItemOf({ type: "reset", agent, label: limits.label(agent), resetsAt: was.until ?? null, at: new Date().toISOString() }));
+    orchestrator?.limitsChanged();
+    factoryHost?.nudge();
+  });
+  limits.on("change", () => pushState());
+}
+
 /**
  * Workflow runs: their agent steps are sessions in the fleet, so they
  * show on the board and ask for permissions like any task. They start and
@@ -1964,6 +2017,8 @@ function startOrchestrator() {
     notifier: integrations?.notifier() ?? null,
     canStart: () => !(onBattery && settings.get().pauseRunsOnBattery),
     policyOf: agentPolicy,
+    // A step whose agent reported a usage limit (or is over the person's cap) waits for the reset.
+    planLimits: fleet.limits,
     log,
   });
   orchestrator.on("change", () => {
@@ -2116,6 +2171,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
     team.on("change", () => pushState());
 
     fleet = new Fleet({ log, defaults: { verify: true }, policy: agentPolicy });
+    watchPlanLimits();
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
     // The inbox, and its tools for the agents this app launches: 127.0.0.1, a fresh token per task.
@@ -2179,7 +2235,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
       // A workflow step's session (a workflow's or a factory's run): its run records the turn
       // itself; the journal keeps only its time, for today's totals, under no task id.
       if (workflowRunner?.owns(event.id)) {
-        if (event.type === "turn") journal.add({ type: "step-turn", session: event.id, verdict: event.verdict ?? null, stopReason: event.stopReason ?? null, ms: event.ms ?? 0 });
+        if (event.type === "turn") journal.add({ type: "step-turn", session: event.id, verdict: event.verdict ?? null, stopReason: event.stopReason ?? null, ms: event.ms ?? 0, agentId: event.agentId ?? null, ...(event.tokens ? { tokens: event.tokens } : {}) });
         return;
       }
       if (event.type === "turn") {

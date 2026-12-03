@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ago, api, duration, folderName, isError, type AppState, type FactoryItem, type FactoryMetric, type FactorySpec, type FactoryView, type WorkflowInfo } from "../api";
 import type { Navigate } from "../Shell";
 import { AutomationAgents, Chip, useAction } from "../ui";
+import { resetText } from "./Limits";
 
 const SOURCE: Record<string, string> = { github: "GitHub", linear: "Linear", sentry: "Sentry", slack: "Slack", schedule: "Schedule", manual: "Added" };
 const STATUS: Record<FactoryItem["status"], { label: string; tone: "pass" | "failed" | "plain" }> = {
@@ -187,7 +188,13 @@ function Line({ f, go }: { f: FactoryView; go: Navigate }) {
           return (
             <div key={s.id} className="fstage">
               <span className="fstage-head"><b className="ellipsis">{s.id}</b><span className="count mono">{here.length} working</span></span>
-              <span className="hint ellipsis" title={`${s.workflow} · ${rule(s)}`}>{s.workflow === s.id ? "" : `${s.workflow} · `}{rule(s)}{s.agent ? ` · ${s.agent}` : ""}{s.permission ? ` · ${s.permission}` : ""}</span>
+              <span className="hint ellipsis" title={`${s.workflow} · ${rule(s)}`}>{s.workflow === s.id ? "" : `${s.workflow} · `}{rule(s)}{s.agent ? ` · ${s.agent}` : ""}{s.permission ? ` · ${s.permission}` : ""}{s.fallback ? ` · fallback ${s.fallback}` : ""}</span>
+              {s.paused && (
+                <span className="hint limit-paused" title={s.paused.reason}>
+                  {s.paused.kind === "cap" ? "At your cap" : "At its limit"}{s.paused.until ? ` until ${resetText(s.paused.until)}` : ""}
+                  {s.paused.toFallback ? ` · new work goes to ${s.fallback}` : " · new work waits"}
+                </span>
+              )}
               {here.map((i) => (
                 <button key={i.id} className="fchip ellipsis" onClick={open(i)} title={i.title}>
                   <span className="mark working live" aria-hidden="true" /> {i.title}{i.step ? <span className="muted"> · {i.step}</span> : null}

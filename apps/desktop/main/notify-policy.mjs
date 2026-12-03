@@ -39,6 +39,9 @@ export function itemOf(s) {
     return { ...base, key: `end:${s.id}:${s.status}`, kind: "stopped", yourMove: true, title: `${who} stopped`, body: s.error ?? "The agent exited." };
   }
   if (s.status !== "done") return null;
+  // A turn its agent's usage limit cut short is told once, for the agent (limitItemOf), not once per task.
+  if (s.held?.limit && s.held.kind !== "cap") return null;
+  if (s.stopReason === "error" && s.limit?.kind === "limit") return null;
   const turn = `${s.id}:${s.turns}`;
   if (s.held) return { ...base, key: `held:${turn}`, kind: "held", yourMove: true, title: `${who}: next step held`, body: s.held.reason };
   const v = s.verified;
@@ -66,6 +69,36 @@ export function runItemOf(run, waiting) {
     project: run.repo,
     title: `Workflow · ${run.title ?? run.workflow ?? "a run"} asks you`,
     body: waiting.ask,
+  };
+}
+
+/**
+ * An agent's usage limit, as an item: `hit` when it reached one (as the
+ * agent reported it), `reset` when the pause it caused ended. Each hit and
+ * each reset is told once; quiet hours and muted notifications move them
+ * to the digest like anything else. Both open Agents and settings.
+ */
+export function limitItemOf({ type, agent, label, resetsAt = null, at, when = (iso) => iso }) {
+  const base = { taskId: null, project: null, route: "accounts", agent };
+  if (type === "hit") {
+    return {
+      ...base,
+      key: `limit:${agent}:${resetsAt ?? at}`,
+      kind: "limit",
+      yourMove: true,
+      title: `${label} reached its usage limit`,
+      body: resetsAt
+        ? `It resets at ${when(resetsAt)}, as ${label} reports it. Its Then… steps, workflow steps and factory stations wait until then.`
+        : `${label} did not say when it resets. Its Then… steps, workflow steps and factory stations wait until you choose Resume now in Agents and settings.`,
+    };
+  }
+  return {
+    ...base,
+    key: `limit-reset:${agent}:${resetsAt ?? at}`,
+    kind: "limit-reset",
+    yourMove: true,
+    title: `${label}'s limit has reset`,
+    body: "Work that waited for it goes on now.",
   };
 }
 

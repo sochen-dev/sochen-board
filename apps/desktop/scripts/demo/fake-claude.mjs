@@ -9,6 +9,10 @@
  *   [ask]   ask permission to run a command first
  *   [slow]  keep working for a long while
  *   [red]   leave a failing test behind
+ *   [usage:N]  report the plan's 5-hour window at N% (weekly at half that),
+ *           as Claude Code's rate_limit_event does on a subscription
+ *   [limit:S]  the request is refused at the 5-hour limit, resetting in S
+ *           seconds, in Claude Code's words and shapes
  *
  * Like Claude Code, it takes a message written while it works after the
  * step it is on (and says so), echoes each message it takes when started
@@ -88,7 +92,29 @@ async function turn(msg) {
   if (inbox.length) turn(inbox.shift());
 }
 
+/** The plan's windows (`[usage:N]`) or a refusal at its limit (`[limit:S]`); true when the turn was refused. */
+function planLimits(text) {
+  const now = Math.floor(Date.now() / 1000);
+  const usage = /\[usage:(\d+)\]/.exec(text);
+  if (usage) {
+    const used = Number(usage[1]) / 100;
+    const status = used >= 0.8 ? "allowed_warning" : "allowed";
+    send({ type: "rate_limit_event", session_id: SID, rate_limit_info: { status, resetsAt: now + 2 * 3600 + 900, rateLimitType: "five_hour", utilization: used, unifiedWindows: { five_hour: { utilization: used, resetsAt: now + 2 * 3600 + 900, status }, seven_day: { utilization: used / 2, resetsAt: now + 4 * 86400, status: "allowed" } } } });
+  }
+  const limit = /\[limit:(\d+)\]/.exec(text);
+  if (!limit) return false;
+  const resetsAt = now + Number(limit[1]);
+  const at = new Date(resetsAt * 1000);
+  const line = `You've hit your session limit · resets ${at.getHours() % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")}${at.getHours() < 12 ? "am" : "pm"}`;
+  const info = { status: "rejected", resetsAt, rateLimitType: "five_hour", utilization: 1, isUsingOverage: false };
+  send({ type: "rate_limit_event", session_id: SID, rate_limit_info: { ...info, unifiedWindows: { five_hour: { utilization: 1, resetsAt, status: "rejected" }, seven_day: { utilization: 0.55, resetsAt: now + 4 * 86400, status: "allowed" } } } });
+  send({ type: "assistant", session_id: SID, error: "rate_limit", is_api_error_message: true, api_error: "usage_limit_reached", api_error_params: { rate_limit_info: info, plan_limit_line: line }, message: { role: "assistant", content: [{ type: "text", text: line }] } });
+  send({ type: "result", subtype: "success", is_error: true, result: line, session_id: SID, usage: { input_tokens: 0, output_tokens: 0 } });
+  return true;
+}
+
 async function work(text) {
+  if (planLimits(text)) return;
   const steps = ["Read the code and the test that covers it", "Make the change", "Run the tests"];
   await plan(steps, 0);
   say("Reading the code first.");

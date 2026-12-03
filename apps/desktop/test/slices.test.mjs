@@ -12,6 +12,7 @@ const state = (over = {}) => ({
   team: null, conflicts: {}, teamShare: { repos: [], preview: [] },
   inbox: null,
   window: { maximized: false },
+  limits: { agents: [], at: "2026-12-03T10:00:00.000Z", meter: [] },
   ...over,
 });
 

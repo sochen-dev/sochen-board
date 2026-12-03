@@ -943,6 +943,9 @@ export interface LeftOff {
 
 export interface Challenge {
   challenge: string;
+  /** A merge's files that steer agents or run code (hooks, scripts, test commands, CI), with why. */
+  files?: { path: string; why: string[] }[];
+  filesWarning?: string | null;
   rpId: string;
   user: string;
   userId: string;

@@ -637,6 +637,10 @@ button.fchip:hover { background: var(--hover); }
 /* Focus lands here after the last "show earlier" click; no ring unless from the keyboard. */
 .cell:focus:not(:focus-visible), .reply-chunks:focus:not(:focus-visible) { outline: none; }
 
+/* The merge confirmation's list of files that run code: left-aligned, scrolls when long. */
+.confirm-files { display: flex; flex-direction: column; gap: 6px; text-align: left; align-self: stretch; }
+.confirm-files ul { margin: 0; padding: 0 0 0 16px; max-height: 140px; overflow: auto; font-size: 12px; line-height: 18px; }
+
 /* CI: a shape per state (tick, cross, ring, dashed ring, slash), never colour alone. */
 .ci-mark { flex: 0 0 auto; display: inline-block; vertical-align: middle; overflow: visible; }
 .ci-mark .fill { stroke: none; }

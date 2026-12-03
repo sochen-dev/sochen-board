@@ -179,6 +179,16 @@ export function ConfirmHost({ user, platform, children }: { user: string | null;
               <h2 id="confirm-title">Confirm with your passkey or security key</h2>
               <span className="who">{user ? `Approving as ${user}` : "Approving on this computer"}</span>
               {c.warning && <span className="error" role="alert">{c.warning}</span>}
+              {c.filesWarning && (
+                <div className="confirm-files" role="alert">
+                  <span className="error">{c.filesWarning}</span>
+                  <ul aria-label="Files that steer agents or run code">
+                    {(c.files ?? []).map((f) => (
+                      <li key={f.path}><span className="mono">{f.path}</span> <span className="muted">· {f.why.join("; ")}</span></li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <span>{c.describe}</span>
             </div>
             {phase === "typed" ? (

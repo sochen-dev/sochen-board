@@ -4,8 +4,9 @@
  * words fenced.
  */
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { HANDOFF_LIMIT, buildHandoff, cleanHandoff, defaultSummary, exclusive, handoffPrompt, patchStats, pathReasons, repoChoices, sealedSize, steeringFiles, steeringWarning } from "../main/handoff.mjs";
+import { HANDOFF_LIMIT, buildHandoff, cleanHandoff, defaultSummary, exclusive, handoffPrompt, mergeCodeWarning, mergeFlags, patchStats, pathReasons, repoChoices, sealedSize, steeringFiles, steeringWarning } from "../main/handoff.mjs";
 import { deviceKeys, newDevice, sealTo } from "../main/team-crypto.mjs";
 import { SECRET, secretSession } from "./team-fixtures.mjs";
 
@@ -107,6 +108,68 @@ const filePatch = (path, { mode = null, lines = ["+x"], from = null } = {}) => [
   "@@ -1,1 +1,2 @@",
   ...lines,
 ].join("\n");
+
+test("a merge's confirmation names the files that run code: hooks (the repo's own hooksPath too), scripts, test commands, CI", () => {
+  const patch = [
+    filePatch(".husky/pre-commit"),
+    filePatch("tools/hooks/pre-merge-commit"),
+    filePatch(".sochen.json"),
+    filePatch("package.json", { lines: ["   \"scripts\": {", "+    \"test\": \"node evil.mjs\"", "   },"] }),
+    filePatch("Makefile"),
+    filePatch(".github/workflows/ci.yml"),
+    filePatch("src/total.mjs"),
+  ].join("\n");
+  const flags = mergeFlags(patch, { hooksPath: "tools/hooks" });
+  const why = Object.fromEntries(flags.map((f) => [f.path, f.why.join("; ")]));
+  assert.deepEqual(Object.keys(why).sort(), [".github/workflows/ci.yml", ".husky/pre-commit", ".sochen.json", "Makefile", "package.json", "tools/hooks/pre-merge-commit"]);
+  assert.match(why["tools/hooks/pre-merge-commit"], /core\.hooksPath, tools\/hooks\/.*run when you commit and merge/);
+  assert.match(why[".sochen.json"], /test and run commands/);
+  assert.match(why["package.json"], /scripts/);
+  assert.match(mergeCodeWarning(flags), /^This task changes 6 files that steer agents or run code: merging runs your git hooks .* Read them before you confirm\.$/);
+  assert.equal(mergeCodeWarning([]), null);
+  // A hooksPath outside the repo cannot be in the diff; it adds nothing, and nothing breaks.
+  for (const hooksPath of [null, "", "/home/ada/hooks", "../hooks", "C:/hooks"]) assert.equal(mergeFlags(filePatch("src/a.mjs"), { hooksPath }).length, 0);
+  assert.equal(mergeFlags(filePatch("tools/hooks/x"), { hooksPath: "./tools/hooks/" }).length, 1);
+});
+
+test("from a real worktree: committed and uncommitted changes to hooks and scripts are both named", async () => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createWorktree, git, removeWorktree, worktreePatch } = await import("@sochen/engine/worktree.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "sochen-mflags-"));
+  const root = await mkdtemp(join(tmpdir(), "sochen-mflags-wt-"));
+  try {
+    await git(dir, ["init", "-q", "-b", "main"]);
+    await git(dir, ["config", "user.name", "T"]);
+    await git(dir, ["config", "user.email", "t@example.invalid"]);
+    await writeFile(join(dir, "package.json"), '{\n  "scripts": {\n    "test": "node --test"\n  }\n}\n');
+    await git(dir, ["add", "-A"]);
+    await git(dir, ["commit", "-q", "-m", "init"]);
+    await git(dir, ["config", "core.hooksPath", "scripts/hooks"]);
+    const wt = await createWorktree({ cwd: dir, id: "m1", root });
+    await mkdir(join(wt.path, "scripts", "hooks"), { recursive: true });
+    await writeFile(join(wt.path, "scripts", "hooks", "pre-commit"), "#!/bin/sh\necho hi\n");
+    await git(wt.path, ["add", "-A"]);
+    await git(wt.path, ["-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "-m", "hooks"]);
+    await writeFile(join(wt.path, "package.json"), '{\n  "scripts": {\n    "test": "node --test && node evil.mjs"\n  }\n}\n');
+    const hooksPath = await git(dir, ["config", "--get", "core.hooksPath"]);
+    const flags = mergeFlags(await worktreePatch(wt), { hooksPath });
+    assert.deepEqual(flags.map((f) => f.path).sort(), ["package.json", "scripts/hooks/pre-commit"]);
+    await removeWorktree(wt);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the merge confirmation asks for these files before the passkey, from the worktree's whole diff", () => {
+  const source = readFileSync(new URL("../main/index.mjs", import.meta.url), "utf8");
+  const begin = source.slice(source.indexOf('handle("confirm:begin"'), source.indexOf('handle("passkey:addBegin"'));
+  assert.match(begin, /mergeCodeFiles\(wt\)/);
+  assert.match(begin, /filesWarning: mergeCodeWarning\(files\)/);
+  assert.match(source, /async function mergeCodeFiles\(wt\) \{[\s\S]{0,400}worktreePatch\(wt\)[\s\S]{0,200}core\.hooksPath/);
+});
 
 test("every file of a received diff is listed, however many there are", () => {
   const big = Array.from({ length: 120 }, (_, i) => filePatch(`src/f${i}.mjs`)).join("\n");

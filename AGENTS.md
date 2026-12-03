@@ -132,6 +132,14 @@ Node). Use the pnpm version pinned in `package.json`
   Claude Code and Codex get no API key at all. Every new spawn of an agent
   goes through it. Launches that copy another CLI's login, and community
   adapters, are refused (`launchRefusal` in `agents/official.mjs`).
+- **Show what runs before a merge.** An agent's change can include code
+  that runs later as the person: git hooks, package.json scripts, the
+  repo's test commands (`.sochen.json`), Makefiles, CI workflows. The
+  person's own hooks still run on Merge, and the test gate runs the
+  repo's commands, so the merge confirmation lists every such file
+  (`mergeFlags` in `main/handoff.mjs`, from the worktree's whole diff)
+  before the passkey. A new kind of file that runs code goes in
+  `pathReasons` there, with a test.
 - **Never run a repo's hooks from an agent's worktree on the person's
   behalf.** A worktree is the agent's, and a hook in it (`.husky/`, any
   `core.hooksPath` in the tree) is code it could have rewritten. Git

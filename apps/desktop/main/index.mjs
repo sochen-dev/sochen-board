@@ -48,7 +48,7 @@ import { describeAgents, permissionsFor } from "./agents-info.mjs";
 import { agentEntry } from "@sochen/engine/agents/registry.mjs";
 import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
-import { buildHandoff, defaultSummary, exclusive, handoffPrompt, patchStats, repoChoices, sealedSize, steeringFiles, steeringWarning, HANDOFF_LIMIT } from "./handoff.mjs";
+import { buildHandoff, defaultSummary, exclusive, handoffPrompt, mergeCodeWarning, mergeFlags, patchStats, repoChoices, sealedSize, steeringFiles, steeringWarning, HANDOFF_LIMIT } from "./handoff.mjs";
 import { Inbox, fleetTasks, whoWrote } from "./inbox.mjs";
 import { startInboxMcp } from "./inbox-mcp.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
@@ -1144,6 +1144,19 @@ async function ciGateFor(s) {
   throw new Error(g.state === "wait" ? `The CI gate is on for this repo: ${g.reason}. Merge once it is green.` : `The CI gate is on for this repo: ${g.reason}.`);
 }
 
+/**
+ * The files a merge would bring in that steer agents or run code (hooks,
+ * package.json scripts, .sochen.json, Makefiles, CI workflows…), from the
+ * whole diff of the worktree, for the confirmation before the passkey.
+ * The person's hooks still run on the merge; this shows what they will be.
+ */
+async function mergeCodeFiles(wt) {
+  if (!wt?.path || !existsSync(wt.path)) return [];
+  const patch = await worktreePatch(wt).catch(() => "");
+  const hooksPath = await git(wt.repo, ["config", "--get", "core.hooksPath"]).catch(() => null);
+  return mergeFlags(patch, { hooksPath });
+}
+
 async function merge(id, proof) {
   const s = ownTask(id);
   const { purpose, expected } = riskyPurpose({ action: "merge", id });
@@ -1648,7 +1661,10 @@ function registerIpc() {
     // A merge the CI gate holds is refused before any passkey is asked for.
     if (request?.action === "merge") await ciGateFor(ownTask(request.id));
     const { purpose, expected, describe, warning = null } = riskyPurpose(request ?? {});
-    return { ...passkeys.begin(purpose), expected, describe, warning };
+    // What in the change runs code or steers agents, said before the key or the typed name.
+    const wt = request?.action === "merge" ? ownTask(request.id).worktree : request?.action === "runApprove" ? orchestrator?.run(request.id)?.worktree : null;
+    const files = (await mergeCodeFiles(wt)).slice(0, 50);
+    return { ...passkeys.begin(purpose), expected, describe, warning, files, filesWarning: mergeCodeWarning(files) };
   });
   // Adding another passkey (Settings): an assertion from a registered key first.
   handle("passkey:addBegin", () => ({ ...passkeys.beginAdd(), expected: "", describe: "Add a passkey or security key on this computer." }));

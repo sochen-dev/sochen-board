@@ -17,7 +17,7 @@ export declare function linkNext(header: string | null | undefined): string | nu
 export declare function retryAfterMs(value: string | null | undefined, now?: number): number | null;
 export declare function rateLimitWait(headers: Headers, now?: number): number | null;
 
-type RequestOptions = { headers?: Record<string, string>; query?: Record<string, unknown> | null; json?: unknown; body?: string; ok?: number[] };
+type RequestOptions = { headers?: Record<string, string>; query?: Record<string, unknown> | null; json?: unknown; body?: string; ok?: number[]; tailBytes?: number };
 type Response = { status: number; headers: Headers; data: any; text: string; url: string };
 
 export type Http = {
@@ -42,6 +42,8 @@ export declare function createHttp(options: {
   backoffMs?: number;
   log?: (line: string) => void;
   env?: Record<string, string | undefined>;
+  /** Hostnames matched whole, for download hosts a service names by pattern. */
+  hostPatterns?: RegExp[];
 }): Http;
 
 /** Something that can become a task. */
@@ -131,3 +133,104 @@ export declare function createRunNotifier(options: {
   open(service: string): (Connector & { id: string }) | null;
   ticked(service: string): string[] | null;
 }): (request: { key: string; target: { to: string; issue?: string; state?: string; fields?: string[]; note?: string }; status: string; run: object; retry?: boolean }) => Promise<object>;
+
+// ── CI status (src/ci/) ──────────────────────────────────────────────
+
+export type CiState = "none" | "queued" | "running" | "success" | "failure" | "cancelled" | "skipped";
+
+export type CiPipelineNode = {
+  id: string;
+  label: string;
+  state: CiState;
+  matrix: boolean;
+  jobs: { id: number; name: string; state: CiState; startedAt: string | null; completedAt: string | null; durationMs: number | null; url: string | null }[];
+  startedAt: string | null;
+  completedAt: string | null;
+  durationMs: number | null;
+  url: string | null;
+  needs: string[];
+  column: number;
+};
+export type CiPipeline = { nodes: CiPipelineNode[]; edges: { from: string; to: string }[]; columns: number; edgesKnown: boolean };
+
+export type CiFailing = { run: string | null; runId: number | null; job: string | null; jobId: number | null; url: string | null; step: string | null; check?: boolean };
+
+export type CiView = {
+  key: string;
+  repo: string;
+  sha: string;
+  pushedAt: string;
+  meta: Record<string, unknown>;
+  state: CiState;
+  complete: boolean;
+  green: boolean;
+  failing: CiFailing[];
+  runs: {
+    id: number;
+    name: string;
+    title: string | null;
+    event: string | null;
+    url: string | null;
+    attempt: number;
+    state: CiState;
+    startedAt: string | null;
+    updatedAt: string | null;
+    edgesKnown: boolean;
+    attempts: { attempt: number; latest: boolean; state: CiState; pipeline: CiPipeline }[];
+  }[];
+  checks: { id: number; name: string; app: string | null; url: string | null; state: CiState; startedAt: string | null; completedAt: string | null }[];
+  checkedAt: string;
+  error: string | null;
+  note: string | null;
+  paused: boolean;
+  nextAt: number | null;
+};
+
+export type CiClient = {
+  id: string;
+  label: string;
+  rate: { remaining: number | null; resetAt: number | null };
+  commit(repo: string, sha: string): Promise<{ runs: any[]; checks: any[] }>;
+  jobs(repo: string, runId: number): Promise<any[]>;
+  job(repo: string, jobId: number): Promise<any>;
+  workflowFile(repo: string, path: string, sha: string): Promise<string | null>;
+  jobLog(repo: string, jobId: number, options?: { tailBytes?: number }): Promise<string>;
+  hasCi(repo: string): Promise<boolean>;
+  defaultBranch(repo: string): Promise<string | null>;
+  latest(repo: string, branch: string, options?: { limit?: number }): Promise<any[]>;
+  pullRequestFor(repo: string, branch: string): Promise<{ number: number; url: string } | null>;
+  openPullRequest(repo: string, pr: { head: string; base: string; title: string; body?: string }): Promise<{ number: number | null; url: string | null }>;
+  redact(text: unknown): string;
+};
+
+export declare const CI_PROVIDERS: Record<string, { id: string; label: string; integration: string; hosts: string[]; docs: string; permissions: { name: string; access: string; why: string; optional?: boolean }[]; repoOf(remote: string): string | null }>;
+export declare function ciRepoOf(remote: string): { provider: string; integration: string; label: string; repo: string } | null;
+export declare function githubRepoOf(remote: string): string | null;
+export declare function connectCi(id: string, options: { token: string; base?: string | null; fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void; timeoutMs?: number; retries?: number }): CiClient;
+export declare function stateOf(status: string | null, conclusion: string | null): CiState;
+export declare function combine(states: CiState[]): CiState;
+export declare function summarize(input: { runs?: any[]; checks?: any[] }): { state: CiState; complete: boolean; green: boolean; failing: CiFailing[] };
+export declare function failedStep(job: { steps?: { name: string; conclusion: string | null }[] }): { name: string } | null;
+export declare const POLL: Record<string, number>;
+export declare function nextPollMs(input: { state: CiState; complete: boolean; unchanged?: number; sincePushMs?: number; rate?: { remaining: number | null; resetAt: number | null } | null; now?: number }, poll?: Record<string, number>): number | null;
+export declare function workflowJobs(text: string): Record<string, { name: string | null; needs: string[]; matrix: boolean }> | null;
+export declare function baseName(name: string): string;
+export declare function buildPipeline(jobs: any[], workflow?: Record<string, { name: string | null; needs: string[]; matrix: boolean }> | null, options?: { complete?: boolean }): CiPipeline;
+export declare function attemptsOf(run: any, jobs: any[], workflow?: object | null): { attempt: number; latest: boolean; state: CiState; pipeline: CiPipeline }[];
+export declare const LOG_LIMITS: { lines: number; chars: number };
+export declare function scrubLog(text: string, redactWith?: (text: string) => string): string;
+export declare function logTail(text: string, options?: { lines?: number; chars?: number }): { text: string; cut: boolean };
+export declare function failurePrompt(input: { provider?: string; run?: string | null; job?: string | null; step?: string | null; url?: string | null; sha?: string | null; log?: string; cut?: boolean }): string;
+export declare function gateVerdict(view: CiView | null): { verdict: "green" | "red" | "pending" | "none"; reason: string; failing: CiFailing[] };
+export declare class CiWatcher {
+  constructor(options: { client: () => CiClient | null; clock?: { now(): number; setTimeout(fn: () => void, ms: number): any; clearTimeout(t: any): void }; idle?: () => boolean; log?: (line: string) => void; poll?: Record<string, number>; maxTargets?: number });
+  watch(key: string, target: { repo: string; sha: string; pushedAt?: number; meta?: Record<string, unknown> }): CiView;
+  forget(key: string): void;
+  get(key: string): CiView | null;
+  keys(): string[];
+  wake(): void;
+  refresh(key: string): Promise<CiView | null>;
+  stop(): void;
+  on(event: "change", fn: (key: string, view: CiView) => void): this;
+  on(event: "transition", fn: (key: string, view: CiView, before: CiState | null) => void): this;
+}

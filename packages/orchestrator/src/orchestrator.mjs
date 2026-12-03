@@ -203,6 +203,10 @@ export class Orchestrator extends EventEmitter {
    * @param {() => boolean} [options.canStart] false holds new and resumed runs (on battery, say)
    * @param {(request: object) => Promise<object>} [options.notifier] posts a finished run's
    *   notifications (the app's integrations); the orchestrator itself sends nothing
+   * @param {(o: { run: object, step: object, worktree: object }) => Promise<{ state: "pass" } | { state: "wait", reason: string, retryMs?: number }
+   *   | { state: "red", reason: string, failing?: object[], prompt?: string } | { state: "fail", reason: string }>} [options.ciGate]
+   *   asked before a merge step merges (the app's CI gate): "wait" holds the merge, "red" stops it or, with the
+   *   merge's `fix`, sends the failure back to that step; the orchestrator itself reads no CI
    * @param {{ afterPerform?: (row: object, result: object) => unknown }} [options.faults] for tests:
    *   awaited between performing an effect and recording it, to freeze a worker there
    */
@@ -224,6 +228,7 @@ export class Orchestrator extends EventEmitter {
     worktrees = null,
     canStart = () => true,
     notifier = null,
+    ciGate = null,
     faults = {},
     log = () => {},
   } = {}) {
@@ -248,6 +253,7 @@ export class Orchestrator extends EventEmitter {
     this.worktrees = worktrees;
     this.canStart = canStart;
     this.notifier = notifier;
+    this.ciGate = ciGate;
     this.faults = faults;
     this.log = log;
     this.owner = `orchestrator-${randomBytes(6).toString("hex")}`;
@@ -1100,6 +1106,8 @@ export class Orchestrator extends EventEmitter {
     }
     if (a.cause === "fix") {
       const failure = a.output?.failure ?? {};
+      // CI's failure comes already fenced: its log is someone else's text.
+      if (failure.source === "ci" && failure.prompt) return `${failure.prompt}\n\nThe task was:\n${task}`;
       return [
         `The repo's own tests are failing after your change (${failure.reason ?? "red"}). Fix the code so they pass; do not change or skip the tests to make them pass.`,
         failure.tail ? `The end of the test output:\n\`\`\`\n${failure.tail}\n\`\`\`` : null,
@@ -1358,6 +1366,28 @@ export class Orchestrator extends EventEmitter {
   }
 
   /**
+   * CI is red on the work a merge step would merge: nothing is merged. With
+   * the merge's `fix`, and an agent there that may run on its own, the
+   * failure (its log fenced, by the app) goes back to that step, counted
+   * against the merge step's strikes; otherwise the run stops for the
+   * person. Inside a transaction.
+   */
+  ciRed({ a, step, run }, ci) {
+    const why = clip(`CI red: ${ci.reason}`, 500);
+    const output = { ci: { verdict: "red", reason: ci.reason, failing: ci.failing } };
+    this.sql("UPDATE attempts SET output = ? WHERE id = ?").run(JSON.stringify(output), a.id);
+    this.sql("UPDATE steps SET output = ?, reason = NULL WHERE id = ?").run(JSON.stringify(output), step.id);
+    this.event("ci", run.id, { step: step.name, verdict: "red", reason: ci.reason });
+    const fix = step.spec.fix ? this.stepNamed(run.id, step.spec.fix) : null;
+    const refused = fix?.spec.agent ? automationRefusal(fix.spec.agent, `step "${fix.name}"`, this.policyOf) : null;
+    if (!fix || refused || !ci.prompt) return this.failAttempt(a, why, { retry: false });
+    this.sql("UPDATE attempts SET status = 'failed', reason = ?, finished_at = ? WHERE id = ?").run(why, iso(this.now()), a.id);
+    this.event("attempt.failed", run.id, { attempt: a.id, reason: why });
+    if (this.strike(step, why)) return;
+    this.reopenForFix(run, step, { verdict: "red", reason: ci.reason, source: "ci", prompt: ci.prompt });
+  }
+
+  /**
    * The gate went red and names a step to fix it: that step works again
    * (continuing its conversation), and every step between it and the gate
    * waits to run again after it. Inside a transaction.
@@ -1373,10 +1403,10 @@ export class Orchestrator extends EventEmitter {
     const fix = byName.get(gate.spec.fix);
     for (const s of steps) {
       if (s.name === gate.name || (dependsOn(s.name, fix.name) && dependsOn(gate.name, s.name))) {
-        this.sql("UPDATE steps SET status = 'pending', reason = ?, updated_at = ? WHERE id = ?").run(`waiting for ${fix.name} to fix the tests`, iso(this.now()), s.id);
+        this.sql("UPDATE steps SET status = 'pending', reason = ?, updated_at = ? WHERE id = ?").run(`waiting for ${fix.name} to fix ${failure.source === "ci" ? "CI" : "the tests"}`, iso(this.now()), s.id);
       }
     }
-    this.event("step.fix", run.id, { step: fix.name, gate: gate.name, verdict: failure.verdict });
+    this.event("step.fix", run.id, { step: fix.name, gate: gate.name, verdict: failure.verdict, ...(failure.source ? { source: failure.source } : {}) });
     this.newAttempt(this.step(fix.id), "fix", { output: { failure } });
   }
 
@@ -1722,15 +1752,27 @@ const EFFECTS = {
       const wt = run.worktree;
       // A merge cut short by a restart may have landed already.
       if (await alreadyMerged(wt)) return { commit: await git(wt.repo, ["rev-parse", "--short", "HEAD"]), receipt: { already: true } };
+      if (this.ciGate) {
+        // A failed read is tried again with the outbox's back-off; only an answer decides.
+        const ci = await this.ciGate({ run, step, worktree: wt });
+        if (ci?.state === "wait") {
+          this.tx(() => this.sql("UPDATE steps SET reason = ?, updated_at = ? WHERE id = ?").run(clip(`waiting for CI: ${ci.reason}`, 300), iso(this.now()), step.id));
+          return { defer: Math.max(1_000, ci.retryMs ?? 30_000) };
+        }
+        if (ci?.state === "red") return { ci: { reason: ci.reason, failing: ci.failing ?? [], prompt: ci.prompt ?? null } };
+        if (ci?.state !== "pass") throw new PermanentError(ci?.reason ?? "the CI gate gave no answer");
+        if (step.reason) this.tx(() => this.sql("UPDATE steps SET reason = NULL WHERE id = ?").run(step.id));
+      }
       try {
         return { commit: await mergeWorktree(wt, { message: this.mergeMessage(run, step) }) };
       } catch (err) {
         throw new PermanentError(err.message);
       }
     },
-    apply({ attemptId }, { commit }) {
+    apply({ attemptId }, { commit, ci }) {
       const found = this.current(attemptId, ["running"]);
       if (!found) return;
+      if (ci) return this.ciRed(found, ci);
       this.event("merged", found.run.id, { step: found.step.name, sha: commit });
       this.succeed(found.a, { commit });
     },

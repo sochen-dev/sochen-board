@@ -67,7 +67,7 @@ dashes), optional `needs` (a list of step ids), and exactly one of these:
 | `person` | A **question for you**, shown in "needs you" until answered. Either the question as text, or `ask` plus `answer: approve` (the default: approve or reject) or `answer: text` (a written answer). Rejecting stops the run. |
 | `fanout` | **Parallel children**, each an agent step in a worktree of its own, branched from the work so far. `each` lists 2 to 16 items; `prompt` uses `{{item}}` for each. Takes `agent`, `permission`, `silence`, `require`: `all` (the default) or `any`, and `parallel`: how many children run at once (default all of them, or 1 when the agent is signed in with a personal plan). |
 | `join` | Brings a fan-out's work together: names the `fanout` step and merges each child that succeeded into the run's worktree. A conflict stops the run. |
-| `merge` | Merges the run's worktree onto the branch you have checked out, as one commit. Refuses while your checkout has uncommitted changes. Takes `message`. |
+| `merge` | Merges the run's worktree onto the branch you have checked out, as one commit. Refuses while your checkout has uncommitted changes. Takes `message`, and `fix`: with the CI gate on for the repo (Repos page; see `docs/guide/ci.md`), the merge first waits for CI to be green on the run's pushed branch, and a red CI goes back to this agent step with the failing job's log, fenced, as a gate's `fix` gets red tests. Each red counts against the merge step's strikes, and only agents that may run on their own are sent it. Without `fix`, red CI stops the run for you. |
 | `wait` | Waits `for` a duration, or `until` a time of day (`"02:30"`, your local time), on the `days` listed (default every day: `sun` to `sat`). |
 
 ### Placeholders

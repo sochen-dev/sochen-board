@@ -7,8 +7,9 @@
   every team key wrapped to a member and every message for one member
   uses ML-KEM-768 with X25519, and every signature inside a message is
   ML-DSA-65 with Ed25519, checked both ways. A joiner's post-quantum keys
-  reach the team through their inviter's vouch, signed both ways, never
-  through a hello alone, and fingerprints now cover all four public keys.
+  are taken only when their inviter's vouch and their own hello, each
+  signed both ways, agree on them, and fingerprints now cover all four
+  public keys.
   Content stays AES-256-GCM. See [the threat model](docs/teams.md#post-quantum-protection).
 - **Teams made with 0.1.0 upgrade themselves.** They keep working with
   members still on 0.1.0, and the Team page says how many need to update

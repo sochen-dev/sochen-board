@@ -316,11 +316,17 @@ Exactly what is checked the post-quantum way, and what is not:
   keys under keys derived from the code's secret.
 - **The joiner, to everyone else, in a post-quantum team: post-quantum.**
   As soon as the inviter has the joiner's hello, it vouches for the
-  joiner's keys in a message to the team signed both ways, before the
-  joiner can say anything to the team. Teammates fix the joiner's keys
-  from that vouch only. A hello claiming to be from someone nobody has
-  vouched for waits until a vouch comes, and is then checked against it;
-  a hello naming other keys than the ones fixed is ignored.
+  joiner's keys in a message to the team signed both ways. The joiner's
+  own hello to the team, signed both ways with the keys it names, names
+  who invited them. A teammate fixes the joiner's keys only when that
+  inviter's vouch and the joiner's own hello agree on all four keys, and
+  only while the relay lists the joiner; whichever comes first waits for
+  the other. If they disagree, nothing is fixed and the Team page says so.
+  A vouch from anyone but the inviter the joiner names is ignored. A
+  vouch is only ever a record: it never changes the keys of anyone
+  already a member, and never keeps anyone out. When a member is
+  removed, their vouches go with them. Once fixed, a hello naming other
+  keys is ignored.
 - **Everyone else, to the joiner: post-quantum.** The inviter's first key
   wrap to the joiner, which only the joiner can open and which is signed
   both ways, carries a SHA-256 hash of each member's four public keys as
@@ -329,6 +335,12 @@ Exactly what is checked the post-quantum way, and what is not:
 - **This rests on each inviter's own keys,** in a chain back to whoever
   made the team. Comparing fingerprints out loud (they now cover all four
   public keys, in 128 bits) checks the chain end to end.
+- **What is left to that comparison.** A member of the team who could
+  forge Ed25519 signatures at the time someone joins (that is, with a
+  quantum computer by then) could forge the joiner's hello naming
+  themselves as inviter, vouch for keys of their own, and get them fixed
+  on computers that see that pair before the real one. Comparing the
+  joiner's fingerprint with them catches it.
 - **A team made with 0.1.0: classical, until you compare.** Its members'
   post-quantum keys reach each other in hellos signed with Ed25519 under a
   team key that was wrapped with X25519, and the switch to post-quantum

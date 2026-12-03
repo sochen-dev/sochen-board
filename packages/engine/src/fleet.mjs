@@ -410,6 +410,7 @@ export class AgentSession extends EventEmitter {
     this.limitTimer = null;
     this.limitStreak = 0; // limits hit again right after a reset, in a row
     this.throttleStreak = 0; // turns cut short by a throttle, in a row
+    this.afterLimit = []; // { prompt, by }: what the person sent while the agent waited for a limit
     this.turnThrottle = null;
     this.limitResumed = false;
     this.name = name;
@@ -776,6 +777,15 @@ export class AgentSession extends EventEmitter {
       }
       return;
     }
+    // What the person chose to send while the agent waited for a limit (CI's failure, say) goes
+    // first once nothing holds the agent: it is theirs, so the test gate does not hold it.
+    if (this.afterLimit.length) {
+      const gate = this.gate();
+      if (!gate.limit) return void this.sendAfterLimit();
+      this.hold(gate);
+      this.changed();
+      return;
+    }
     if (this.queue.length) {
       const gate = this.gate();
       if (gate.open) {
@@ -788,6 +798,37 @@ export class AgentSession extends EventEmitter {
       this.hold(gate);
     }
     this.changed();
+  }
+
+  /**
+   * A prompt the person chose to send (CI's failure, say) while the agent
+   * waits for a usage limit or cap: it is not sent into the limit, it waits
+   * for the reset and goes first then. False when nothing holds the agent
+   * (send it as usual), or for an agent the person drives, which they send
+   * to themselves.
+   */
+  deferForLimit(text, { by = "person" } = {}) {
+    if (this.interactive || this.cancelled) return false;
+    const prompt = String(text ?? "").trim();
+    if (!prompt) throw new Error("a prompt is required");
+    const pause = this.limits?.pausedFor(this.agent) ?? null;
+    const heldForLimit = this.status === "done" && this.held?.limit && this.held.kind !== "cap" ? this.held : null;
+    if (!pause && !heldForLimit) return false;
+    this.afterLimit.push({ prompt, by });
+    this.emit("event", { type: "deferred", reason: (pause ?? heldForLimit).reason });
+    if ((this.status === "done" || this.status === "idle") && !this.held?.limit && pause) {
+      this.hold({ open: false, limit: true, kind: pause.kind, until: pause.until, reason: pause.reason });
+    }
+    this.changed();
+    return true;
+  }
+
+  /** Send the first prompt that waited for a limit, as its sender's. */
+  sendAfterLimit() {
+    const next = this.afterLimit.shift();
+    this.emit("event", { type: "limit-resumed", agentId: this.agent });
+    this.prompt(next.prompt, { by: next.by });
+    this.limitResumed = true;
   }
 
   /**
@@ -869,6 +910,10 @@ export class AgentSession extends EventEmitter {
       this.emit("event", { type: "limit-resumed", agentId: this.agent });
       this.prompt(throttled ? THROTTLE_RESUME_PROMPT : LIMIT_RESUME_PROMPT, { by: "queue" });
       this.limitResumed = true;
+      return true;
+    }
+    if (this.afterLimit.length) {
+      this.sendAfterLimit();
       return true;
     }
     if (!this.queue.length) {
@@ -1185,6 +1230,8 @@ export class AgentSession extends EventEmitter {
       validations: this.validations,
       verified: this.verified,
       queue: [...this.queue],
+      // Prompts the person sent while the agent waited for a limit: they go first after the reset.
+      waitingForLimit: this.afterLimit.map((x) => x.prompt),
       held: this.held,
       // Whether automation waits for this agent now (its limit, or the person's cap), and until when.
       limit: this.limits?.pausedFor(this.agent) ?? null,

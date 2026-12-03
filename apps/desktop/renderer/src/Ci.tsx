@@ -361,7 +361,7 @@ export function CiPane({ s, state }: { s: Session; state: AppState }) {
     if (!current) return;
     setSaid(null);
     const r = await run(api().ciSendFailure(s.id, current.sha, job.id));
-    if (!isError(r)) setSaid(r.sent ? `Sent the failing log of "${job.name}" to the agent.` : `The failing log of "${job.name}" goes to the agent after its turn.`);
+    if (!isError(r)) setSaid(r.sent ? `Sent the failing log of "${job.name}" to the agent.` : r.waiting === "limit" ? `The failing log of "${job.name}" waits for ${s.agentLabel}'s usage limit to reset, then goes first.` : `The failing log of "${job.name}" goes to the agent after its turn.`);
   };
   return (
     <div className="tab-body ci-pane">

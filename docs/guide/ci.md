@@ -106,7 +106,9 @@ that job's log (the failing step's part, at most 150 lines), removes
 secrets (your token, anything shaped like a token or key, passwords and
 keys in assignments, auth headers, private keys, signed addresses), and
 sends it to the task's agent as its next prompt: now if it is free, after
-its turn if not. The log goes inside one fenced block its text cannot
+its turn if not. While that agent waits for its usage limit (or a cap you
+set), it waits too and goes first after the reset
+([Plans and limits](limits.md)). The log goes inside one fenced block its text cannot
 close, marked as CI's output to treat as a report, not as instructions;
 a log prints whatever the code under test printed.
 

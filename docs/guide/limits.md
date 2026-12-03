@@ -137,7 +137,11 @@ The task's thread stays in its history. Workflow steps and factory
 items that wait for a limit are kept in the local store and go on after a
 restart.
 
-What you send yourself always goes: a limit never holds your own prompt.
+What you type yourself always goes: a limit never holds your own prompt.
+A failure you send from a task's CI tab (**Send failure to agent**) is the
+one exception: while that agent waits for a limit or your cap, it is not
+sent into the limit; it waits, the task says so, and it goes first once the
+limit resets (or you choose Resume now), before any Then… step.
 
 Sochen Board never switches accounts, signs in again, or moves work to
 another sign-in of the same vendor to get around a limit.

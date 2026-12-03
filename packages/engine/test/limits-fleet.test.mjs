@@ -163,6 +163,34 @@ test("a short throttle (not the plan's limit) is retried after a short wait, as 
   assert.match(more.s.held.reason, /rate limited 6 times in a row/);
 });
 
+test("a prompt the person sends while the agent waits for a limit (CI's failure) waits too, and goes first after the reset", async () => {
+  const fleet = fleetFor();
+  const first = await task(fleet, "claude", { queue: ["reply: queued step"] });
+  first.s.prompt("limit-once:2 cut short");
+  await until(() => first.s.held?.limit);
+  assert.equal(first.s.deferForLimit("reply: CI broke on your push"), true);
+  assert.deepEqual(first.s.snapshot().waitingForLimit, ["reply: CI broke on your push"]);
+  assert.equal(prompts(first.s).length, 1, "not sent into the limit");
+  await until(() => prompts(first.s).length === 4 && first.s.status === "done", 15_000);
+  assert.deepEqual(prompts(first.s).slice(1), [LIMIT_RESUME_PROMPT, "reply: CI broke on your push", "reply: queued step"]);
+  // Another task on the same agent, done and not held itself: the send waits, and the task now says why.
+  const fleet2 = fleetFor();
+  const a = await task(fleet2, "claude");
+  const b = await task(fleet2, "claude");
+  b.s.prompt("reply: done already");
+  await until(() => b.s.status === "done");
+  a.s.prompt("limit-hit:600 refused");
+  await until(() => a.s.status === "done");
+  assert.equal(b.s.deferForLimit("reply: CI broke"), true);
+  assert.equal(b.s.held.limit, true);
+  fleet2.resumeAgent("claude");
+  await until(() => prompts(b.s).length === 2);
+  assert.equal(prompts(b.s)[1], "reply: CI broke");
+  // Nothing holds the agent: it is not deferred (the caller sends it as usual).
+  await until(() => b.s.status === "done");
+  assert.equal(b.s.deferForLimit("reply: again"), false);
+});
+
 test("a limit with no reset time ends with the agent's next good turn", async () => {
   process.env.SOCHEN_CODEX = FAKE_CODEX;
   const fleet = fleetFor();

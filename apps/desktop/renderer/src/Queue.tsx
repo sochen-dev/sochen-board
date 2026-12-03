@@ -83,6 +83,11 @@ export function QueueEditor({ s, label = true }: { s: Session; label?: boolean }
     <div className="label" style={{ gap: 8 }}>
       {label && <span className="hint">Then… sent one at a time, only after the tests pass{s.held && !s.held.limit ? ` · held: ${s.held.reason}` : ""}</span>}
       {s.held?.limit && <LimitHold s={s} />}
+      {(s.waitingForLimit?.length ?? 0) > 0 && (
+        <span className="hint">
+          {s.waitingForLimit!.length === 1 ? "A message you sent" : `${s.waitingForLimit!.length} messages you sent`} (such as CI's failure) {s.waitingForLimit!.length === 1 ? "waits" : "wait"} for the limit to reset, then {s.waitingForLimit!.length === 1 ? "goes" : "go"} first.
+        </span>
+      )}
       {s.queue.length > 0 && (
         <ol className="queue-list" aria-label="Then… steps">
           {s.queue.map((q, i) =>

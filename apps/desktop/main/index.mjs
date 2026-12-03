@@ -1108,11 +1108,20 @@ function ownTask(id) {
   return s;
 }
 
-/** Send a prompt now when the agent is free, or line it up behind what it is doing. */
-function promptOrQueue(id, text, extra = {}) {
+/**
+ * Send a prompt now when the agent is free, or line it up behind what it is
+ * doing. `waitForLimit`: a prompt the app wrote for the person (CI's
+ * failure) waits for the agent's usage limit or cap to reset, and goes
+ * first then, rather than being sent into the limit.
+ */
+function promptOrQueue(id, text, extra = {}, { waitForLimit = false } = {}) {
   const s = session(id);
   const prompt = String(text ?? "").trim();
   if (!prompt) throw new Error("say what the agent should do");
+  if (waitForLimit && typeof s.deferForLimit === "function" && s.deferForLimit(prompt)) {
+    journal.add({ type: "prompted", id, prompt, waiting: "limit", ...extra });
+    return { queued: true, waiting: "limit" };
+  }
   if (s.status === "idle" || s.status === "done") {
     s.prompt(prompt);
     journal.add({ type: "prompted", id, prompt, ...extra });
@@ -2231,7 +2240,8 @@ if (process.argv.includes("--remove-claude-hooks")) {
       record: (event) => journal.add(event),
       pushesOf: (id) => store.events({ taskId: id }).filter((e) => e.kind === "pushed" || e.kind === "pushed-pr").map((e) => ({ ...e.payload, at: e.ts })),
       notify: (item) => notifier?.ci(item),
-      prompt: (id, text) => promptOrQueue(id, text),
+      // While the agent waits for a usage limit, a failure sent to it waits too, and goes first after the reset.
+      prompt: (id, text) => promptOrQueue(id, text, {}, { waitForLimit: true }),
       // Nothing is read while the window is away and no agent is working.
       idle: () => !onScreen(full) && !fleet.list().some((s) => ["starting", "working", "checking", "blocked"].includes(s.status)),
       changed: () => pushState(),

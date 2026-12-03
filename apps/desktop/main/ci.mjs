@@ -301,7 +301,7 @@ export function createCi({ settings, client, commitWork, pushBranch, remoteUrl, 
     const text = await failureFor(view, jobId);
     // Throws when the agent cannot take it now (one the person drives, mid-turn): then nothing is recorded.
     const result = prompt(task.id, text);
-    record({ type: "ci-sent", id: task.id, sha, jobId: Number(jobId), by: "person", how: result?.queued ? "queued" : "sent" });
+    record({ type: "ci-sent", id: task.id, sha, jobId: Number(jobId), by: "person", how: result?.waiting === "limit" ? "waiting-for-limit" : result?.queued ? "queued" : "sent" });
     return result;
   }
 

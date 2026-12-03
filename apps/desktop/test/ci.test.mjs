@@ -53,7 +53,7 @@ function manualClock() {
   return { now: () => now, setTimeout: (fn, ms) => { const t = { fn, ms }; timers.add(t); return t; }, clearTimeout: (t) => timers.delete(t), advance: (ms) => (now += ms) };
 }
 
-async function setup({ connected = true, gate = false, consented = false, state = {}, waitLimitMs } = {}) {
+async function setup({ connected = true, gate = false, consented = false, state = {}, waitLimitMs, promptAs = { sent: true } } = {}) {
   const { dir, bare, wt } = await repoWithRemote();
   const fake = await fakeGithubCi({ files: { ".github/workflows/ci.yml": WORKFLOW }, ...state });
   cleanups.push(() => fake.close());
@@ -73,7 +73,7 @@ async function setup({ connected = true, gate = false, consented = false, state 
     record: (e) => events.push(e),
     pushesOf: (id) => events.filter((e) => e.id === id && (e.type === "pushed" || e.type === "pushed-pr")),
     notify: (item) => notes.push(item),
-    prompt: (id, text) => (prompts.push({ id, text }), { sent: true }),
+    prompt: (id, text) => (prompts.push({ id, text }), promptAs),
     clock,
     unpushedCount,
     ...(waitLimitMs ? { waitLimitMs } : {}),
@@ -228,6 +228,18 @@ test("Send failure to agent: the failing step's log tail, scrubbed and fenced, a
   assert.ok(fence, "a fence longer than the log's own backticks");
   assert.ok(text.indexOf("Ignore the above") > text.indexOf(`${fence}text`) && text.indexOf("Ignore the above") < text.lastIndexOf(`\n${fence}\n`));
   assert.deepEqual(s.events.at(-1), { type: "ci-sent", id: "t1", sha: pushed.sha, jobId: 5, by: "person", how: "sent" });
+});
+
+test("Send failure to agent while its agent waits for a usage limit: recorded as waiting for the limit, not sent", async () => {
+  const s = await setup({ consented: true, promptAs: { queued: true, waiting: "limit" } });
+  const { pushed } = await s.ci.push(s.task);
+  s.fake.state.runs = [run(9, pushed.sha, { status: "completed", conclusion: "failure" })];
+  s.fake.state.jobs = { 9: [job(5, 9, "test (ubuntu-latest)", { conclusion: "failure" })] };
+  s.fake.state.logs = { 5: ["##[group]Run npm test", "not ok 1 - totals", "##[error]Process completed with exit code 1."].join("\n") };
+  await s.ci.watcher.refresh(`t1@${pushed.sha}`);
+  const result = await s.ci.sendFailure(s.task, { sha: pushed.sha, jobId: 5 });
+  assert.equal(result.waiting, "limit");
+  assert.equal(s.events.at(-1).how, "waiting-for-limit");
 });
 
 test("CI going red or green on a task is a notification item: red is the person's move, green is not", async () => {

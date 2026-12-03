@@ -163,8 +163,14 @@ and keeps the issue on the run for `to: source`.
   step whose agent is already at its limit, or over a cap you set for it
   in **Agents and settings**, does not start until then. A reset the
   agent did not name, or one already past, is tried again after 15
-  minutes, then 30, doubling up to 6 hours, never sooner. Time spent
-  waiting moves the run's time budget on with it.
+  minutes, then 30, doubling up to 6 hours, never sooner; after a day of
+  that, or of waiting on a limit with no reset time, the step stops and
+  says so, for you to retry the run. The run's time budget does not run
+  while it waits: when the wait ends, the run has the time it had left
+  when it began (steps waiting side by side count once). A short
+  throttle (a 429, a quota per minute) is not a plan's limit: the step
+  goes on after a minute, doubling, with no strike, and the sixth in a
+  row counts as a failed attempt.
 - **Power.** With the setting on, no run starts or resumes on battery. While
   runs are working, the app keeps the computer from suspending.
 

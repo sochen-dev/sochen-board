@@ -131,7 +131,7 @@ export type AgentHooks = {
   session(id: string): void;
   blocked(on: boolean, detail: { title: string | null } | null): void;
   /** `limit`: a usage limit the agent reported in this turn; the step then waits for its reset, with no strike. */
-  turn(result: { stopReason: string; reply: string | null; error: string | null; limit?: { window: string | null; resetsAt: string | null; source?: string } | null }): void;
+  turn(result: { stopReason: string; reply: string | null; error: string | null; limit?: { window: string | null; resetsAt: string | null; source?: string } | null; throttled?: boolean }): void;
   exit(message: string): void;
 };
 

@@ -60,11 +60,22 @@ export const LIMIT_PROMPT =
   "Check what is already done in this worktree (git status, git diff, the files you were changing) " +
   "before repeating anything, then carry on with the task.";
 
+/** What an agent is told when its step goes on after a short-lived rate limit. */
+export const THROTTLE_PROMPT =
+  "Your last turn stopped because requests were being rate limited for a moment. " +
+  "Check what is already done in this worktree (git status, git diff, the files you were changing) " +
+  "before repeating anything, then carry on with the task.";
+
 /** A limit whose reset is unknown or past is tried again after this, doubling, up to the cap. */
 const LIMIT_BACKOFF_MS = 15 * 60_000;
 const LIMIT_BACKOFF_CAP_MS = 6 * 3_600_000;
 /** How often a step waiting for an agent's limit looks again when no reset time is known. */
 const LIMIT_RECHECK_MS = 15 * 60_000;
+/** A wait for a limit with no reset time from the agent ends with the person after this long. */
+const LIMIT_GIVE_UP_MS = 24 * 3_600_000;
+/** A short throttle is retried after a minute, doubling, this many times in a row before it counts as a failure. */
+const THROTTLE_BACKOFF_MS = 60_000;
+const THROTTLE_TRIES = 5;
 
 const TERMINAL_STEP = new Set(["succeeded", "failed", "canceled"]);
 const ACTIVE_STEP = new Set(["running", "waiting"]);
@@ -974,7 +985,11 @@ export class Orchestrator extends EventEmitter {
         this.tx(() => this.failAttempt(a, `no word from the agent for ${span(now - live.lastEvent)}, even after a nudge`, { retry: true }));
       }
     }
-    const late = this.sql("SELECT id, wall_ms FROM runs WHERE status = 'running' AND deadline_at <= ?").all(iso(now));
+    // A run waiting for an agent's usage limit is not running out of time: its deadline moves when the wait ends.
+    const late = this.sql(
+      `SELECT id, wall_ms FROM runs WHERE status = 'running' AND deadline_at <= ? AND NOT EXISTS
+       (SELECT 1 FROM attempts a WHERE a.run_id = runs.id AND a.status = 'pending' AND json_extract(a.output, '$.waitSince') IS NOT NULL)`,
+    ).all(iso(now));
     for (const run of late) this.tx(() => this.finishRun(run.id, "failed", `ran out of time: its budget is ${span(run.wall_ms)}`));
   }
 
@@ -1083,11 +1098,13 @@ export class Orchestrator extends EventEmitter {
   }
 
   /** A turn ended. Done turns are checkpointed before the step counts as done. */
-  turnEnded(attemptId, generation, { stopReason, reply = null, error = null, limit = null }) {
+  turnEnded(attemptId, generation, { stopReason, reply = null, error = null, limit = null, throttled = false }) {
     const live = this.live.get(attemptId);
     this.fenced(attemptId, generation, ["running", "waiting_person"], (a) => {
       if (limit && stopReason !== "end_turn" && stopReason !== "cancelled") {
         this.limitReached(a, limit);
+      } else if (throttled && stopReason !== "end_turn" && stopReason !== "cancelled") {
+        this.throttled(a, error);
       } else if (stopReason === "end_turn") {
         if (live) live.turnEnded = true;
         this.sql("UPDATE attempts SET status = 'running', output = ? WHERE id = ?").run(JSON.stringify({ reply }), a.id);
@@ -1119,20 +1136,54 @@ export class Orchestrator extends EventEmitter {
     this.event("attempt.limited", a.runId, { attempt: a.id, window: limit.window ?? null, resetsAt: limit.resetsAt ?? null, source: limit.source ?? null });
     if (this.live.has(a.id)) this.enqueue("agent.stop", { attemptId: a.id }, `agent.stop:${a.id}`, a.runId);
     const tries = a.output?.limit ? (a.output.limitTries ?? 1) : 0;
+    const since = a.output?.limit ? (a.output.limitSince ?? iso(now)) : iso(now);
     const trusted = reset && reset > now + 60_000 && tries === 0;
+    // Without a reset it named, the step does not wait on forever: past a day, the person decides.
+    if (!trusted && now - Date.parse(since) >= LIMIT_GIVE_UP_MS) {
+      return this.stepFailed(this.step(a.stepId), `the agent kept reaching a usage limit for ${span(now - Date.parse(since))} without naming a time it resets; retry the run once it has`);
+    }
     const notBefore = trusted ? reset : Math.max(reset ?? 0, now + Math.min(LIMIT_BACKOFF_MS * 2 ** tries, LIMIT_BACKOFF_CAP_MS));
-    this.newAttempt(this.step(a.stepId), "resume", { output: { limit: { window: limit.window ?? null, resetsAt: limit.resetsAt ?? null }, limitTries: tries + 1, notBefore: iso(notBefore) }, budget: false });
+    this.newAttempt(this.step(a.stepId), "resume", { output: { limit: { window: limit.window ?? null, resetsAt: limit.resetsAt ?? null }, limitTries: tries + 1, limitSince: since, notBefore: iso(notBefore), ...(trusted ? {} : { retry: true }) }, budget: false });
+  }
+
+  /**
+   * A short-lived throttle (a 429, a quota per minute), not the plan's
+   * limit: the step goes on in the same conversation after a minute,
+   * doubling, with no strike; after THROTTLE_TRIES in a row it counts as
+   * a failed attempt like any other. Inside a transaction.
+   */
+  throttled(a, error) {
+    const tries = a.output?.throttle ? (a.output.throttleTries ?? 1) : 0;
+    if (tries >= THROTTLE_TRIES) return this.failAttempt(a, `rate limited ${tries + 1} times in a row: ${error ?? "a throttle"}`, { retry: true });
+    const now = this.now();
+    this.sql("UPDATE attempts SET status = 'failed', reason = ?, finished_at = ? WHERE id = ?").run(`rate limited for a moment (not the plan's limit)${error ? `: ${clip(String(error), 200)}` : ""}`, iso(now), a.id);
+    this.event("attempt.throttled", a.runId, { attempt: a.id, tries: tries + 1 });
+    if (this.live.has(a.id)) this.enqueue("agent.stop", { attemptId: a.id }, `agent.stop:${a.id}`, a.runId);
+    const notBefore = now + Math.min(THROTTLE_BACKOFF_MS * 2 ** tries, 30 * 60_000);
+    this.newAttempt(this.step(a.stepId), "resume", { output: { throttle: true, throttleTries: tries + 1, notBefore: iso(notBefore), retry: true }, budget: false });
   }
 
   /**
    * An agent step waits while its agent is paused (a limit it reported, or
-   * the person's cap), or until its own `notBefore`. The step says why;
-   * the run's deadline moves on with the wait, since that time is not the
-   * run's own. Returns the effect's `{ defer }`.
+   * the person's cap), or until its own `notBefore`. The step says why.
+   * The run's time budget does not run while it waits: the first look
+   * notes when the wait began and how much time the run had left, and
+   * when the step starts the run's deadline is set to at least that much
+   * from then. So a wait counts once, however often the step looks again,
+   * and fan-out children waiting side by side do not add up. A wait for
+   * a limit with no reset time ends with the person after a day.
    */
   waitForAgent({ a, step, run }, pause) {
     const now = this.now();
     const until = pause.until ? Date.parse(pause.until) : null;
+    const since = a.output?.waitSince ? Date.parse(a.output.waitSince) : now;
+    if (!until && now - since >= LIMIT_GIVE_UP_MS) {
+      this.tx(() => {
+        this.sql("UPDATE attempts SET status = 'failed', reason = ?, finished_at = ? WHERE id = ?").run(`paused: ${pause.reason}`, iso(now), a.id);
+        this.stepFailed(this.step(step.id), `waited ${span(now - since)} for the agent's usage limit, which did not say when it resets; retry the run once it has`);
+      });
+      return { skipped: true };
+    }
     // Until the reset (and a few seconds, so the vendor's clock has turned too); a day at most at a time.
     // Unknown: a look every quarter of an hour at what is known here, which asks the agent nothing.
     const wait = until ? Math.min(Math.max(until - now + 5_000, 1_000), 86_400_000) : LIMIT_RECHECK_MS;
@@ -1140,17 +1191,33 @@ export class Orchestrator extends EventEmitter {
     this.tx(() => {
       if (step.reason !== reason) {
         this.sql("UPDATE steps SET reason = ?, updated_at = ? WHERE id = ?").run(reason, iso(now), step.id);
-        this.event("step.paused", run.id, { step: step.name, agent: a.agent, kind: pause.kind, until: pause.until ?? null, reason: pause.reason });
+        this.event("step.paused", run.id, { step: step.name, agent: a.agent, kind: pause.kind, until: pause.until ?? null, retry: Boolean(a.output?.retry), reason: pause.reason });
       }
-      if (run.deadlineAt) this.sql("UPDATE runs SET deadline_at = ? WHERE id = ?").run(iso(Math.max(Date.parse(run.deadlineAt), now) + wait), run.id);
+      if (!a.output?.waitSince) {
+        const left = run.deadlineAt ? Math.max(0, Date.parse(run.deadlineAt) - now) : null;
+        this.sql("UPDATE attempts SET output = ? WHERE id = ?").run(JSON.stringify({ ...(a.output ?? {}), waitSince: iso(now), ...(left === null ? {} : { timeLeftMs: left }) }), a.id);
+      }
     });
     return { defer: wait };
+  }
+
+  /** The wait is over: the run gets back the time it had left when the wait began. Inside a transaction. */
+  endWait(a, run) {
+    if (!a.output?.waitSince) return;
+    const { waitSince, timeLeftMs, ...rest } = a.output;
+    if (typeof timeLeftMs === "number" && run.deadlineAt) {
+      const back = this.now() + timeLeftMs;
+      if (back > Date.parse(run.deadlineAt)) this.sql("UPDATE runs SET deadline_at = ? WHERE id = ?").run(iso(back), run.id);
+    }
+    this.sql("UPDATE attempts SET output = ? WHERE id = ?").run(JSON.stringify(rest), a.id);
+    a.output = rest;
   }
 
   /**
    * The agents' limits changed (a reset, the person's Resume now, a new
    * cap): steps waiting for one look again now rather than at their next
    * planned look. A step whose own `notBefore` is still ahead waits on.
+   * Looking again moves no deadline.
    */
   limitsChanged() {
     if (this.stopped) return;
@@ -1163,8 +1230,10 @@ export class Orchestrator extends EventEmitter {
   /** Why an agent step may not start now for its agent's limits, or null. */
   agentPause(a) {
     if (a.output?.notBefore && Date.parse(a.output.notBefore) > this.now()) {
+      const at = whenText(a.output.notBefore, this.now());
+      if (a.output.throttle) return { kind: "throttle", until: a.output.notBefore, reason: `the agent was rate limited for a moment; retrying at ${at}` };
       const limit = a.output.limit ?? {};
-      return { kind: "limit", until: a.output.notBefore, reason: `the agent reached a usage limit; trying again at ${whenText(a.output.notBefore, this.now())}${limit.resetsAt ? "" : " (it did not say when it resets)"}` };
+      return { kind: "limit", until: a.output.notBefore, reason: a.output.retry ? `the agent reached a usage limit; retrying at ${at}${limit.resetsAt ? " (it hit the limit again after its reset)" : " (no reset time from the agent)"}` : `the agent reached a usage limit; it resets at ${at}` };
     }
     return this.planLimits?.pausedFor?.(a.agent) ?? null;
   }
@@ -1184,6 +1253,7 @@ export class Orchestrator extends EventEmitter {
   promptFor(run, step, a) {
     const task = this.render(run, step.spec.prompt, { item: step.spec.item });
     if (a.cause === "resume" && a.output?.limit) return `${LIMIT_PROMPT}\n\nThe task:\n${task}`;
+    if (a.cause === "resume" && a.output?.throttle) return `${THROTTLE_PROMPT}\n\nThe task:\n${task}`;
     if (a.cause === "resume") return `${RESUME_PROMPT}\n\nThe task:\n${task}`;
     if (a.cause === "retry") {
       const before = attemptOf(this.sql("SELECT * FROM attempts WHERE step_id = ? AND generation = ?").get(step.id, a.generation - 1));
@@ -1639,8 +1709,11 @@ const EFFECTS = {
       // From here the attempt is running. A crash after this line leaves it
       // "unknown" on the next boot, never quietly started twice.
       if (!this.begin(a, { limited: true })) return this.current(attemptId) ? { defer: 2_000 } : { skipped: true };
-      if (String(step.reason ?? "").startsWith("paused: ")) {
+      const paused = String(step.reason ?? "").startsWith("paused: ");
+      if (paused || a.output?.waitSince) {
         this.tx(() => {
+          this.endWait(a, this.run(run.id));
+          if (!paused) return;
           this.sql("UPDATE steps SET reason = NULL, updated_at = ? WHERE id = ?").run(iso(this.now()), step.id);
           this.event("step.resumed", run.id, { step: step.name, agent: a.agent });
         });

@@ -77,7 +77,8 @@ One item at a time can go to one teammate on purpose:
   tasks it is for, if any. What comes back about it is only what became
   of it: delivered, dropped, refused (with the reason) or failed.
 
-Each of these is sealed to that one teammate's own key (X25519), not
+Each of these is sealed to that one teammate's own keys (X25519 and
+ML-KEM-768, see [Post-quantum protection](#post-quantum-protection)), not
 under the team key, and names them inside the signature: other members
 cannot read it, even one who runs the relay, and a relay that hands it
 to someone else gets it refused. Requests from versions before this was
@@ -141,8 +142,9 @@ remote only matches on this computer.
 Plainly, what each party can and cannot do.
 
 **The relay (and whoever runs or breaks into it) can see:** the random team
-id; each member's two public keys (Ed25519 to sign, X25519 to receive team
-keys); who is the owner; when each member joined; when each message was
+id; each member's Ed25519 and X25519 public keys (it gets them with each
+request and each join; their ML-KEM and ML-DSA keys travel only sealed,
+inside hellos and invites); who is the owner; when each member joined; when each message was
 sent, by whom, to whom (everyone, or one member), and how big it is; when
 members read; the addresses requests come from. From sizes and timing it
 can guess when someone is busy.
@@ -152,7 +154,7 @@ test results, prompts, diffs, reviews, patches, handoffs (their summary,
 base commit or diff) or inbox messages. Messages for everyone are
 AES-256-GCM under a team key that is made on members' computers and never
 sent to it; messages for one member (requests, handoffs, inbox messages,
-answers, results) are sealed to that member's X25519 key, so a member
+answers, results) are sealed to that member's own keys, so a member
 who also runs the relay reads none that were not for them. It can see
 that one member sent another something, and how big it was: a handoff
 with a diff is larger than a message.
@@ -161,10 +163,11 @@ that travels only in the code you pass on; the relay keeps a hash of a
 separate half of that secret, which cannot open the invite.
 
 **It cannot forge:** every message is signed inside the ciphertext by its
-sender's Ed25519 key, so it cannot pass one member's message off as
-another's or write one of its own. Every request to it is signed over the
-method, path, body hash, time and a nonce, so a captured request cannot be
-replayed (five-minute window, nonces remembered).
+sender (in a post-quantum team, with both their Ed25519 and their
+ML-DSA-65 key, and both must hold), so it cannot pass one member's message
+off as another's or write one of its own. Every request to it is signed
+over the method, path, body hash, time and a nonce, so a captured request
+cannot be replayed (five-minute window, nonces remembered).
 
 **It cannot add a teammate:** a key the relay lists becomes a teammate only
 once this computer has opened a message that key signed under the newest
@@ -184,7 +187,7 @@ an old member list (which can only make you trust fewer people), and keep
 ciphertext longer than it says.
 
 **Removing someone** deletes their messages and invites on the relay and
-makes a new team key, wrapped to each remaining teammate's X25519 key and
+makes a new team key, wrapped to each remaining teammate's own keys and
 signed by whoever made it. Their old key still opens anything they already
 downloaded; it opens nothing sent afterwards. Open invites keep working:
 they carry no team key, and a joiner is handed the newest one.
@@ -265,3 +268,103 @@ shared; traffic analysis by someone watching the network (use TLS to the
 relay to hide at least the request details). A repo's tag is the same for
 everyone in the team, so a teammate can tell whether you share a repo
 whose remote they know.
+
+## Post-quantum protection
+
+From Sochen Board 0.1.1, team encryption is hybrid post-quantum, following
+NIST's standards next to the classical algorithms it had: ML-KEM-768
+(FIPS 203) with X25519, and ML-DSA-65 (FIPS 204) with Ed25519. Breaking
+one algorithm of each pair is not enough; an attacker has to break both.
+The worry it answers is "harvest now, decrypt later": someone who records
+a team's traffic today (whoever runs the relay, or the network in between)
+and opens it with a quantum computer years from now.
+
+**What is post-quantum now, in a post-quantum team:**
+
+- **Keys to receive.** Each computer has an ML-KEM-768 key pair next to
+  its X25519 one, kept in the same vault. Every team key wrapped to a
+  member, and every message for one member (reviews, runs, handoffs,
+  inbox messages, answers, results), uses both: an ephemeral X25519 key
+  agreement with their X25519 key gives one secret, ML-KEM-768
+  encapsulation to their ML-KEM key gives another, and the key that seals
+  it is HKDF-SHA256 over both secrets, salted with a hash of the
+  ephemeral X25519 key, the ML-KEM ciphertext and both of the member's
+  public keys. Either secret alone leaves the key unknown.
+- **Signatures.** Each computer has an ML-DSA-65 key pair next to its
+  Ed25519 one. Every message, key wrap and direct message is signed by
+  both over the same bytes (under a label that names version 2), and a
+  member takes it only if both hold.
+- **Content.** Messages stay AES-256-GCM under 256-bit keys. A quantum
+  computer's known speed-up on symmetric keys (Grover's) halves their
+  strength to about 128 bits, which is still out of reach.
+- **Invites.** A code carries a 32-byte secret; everything it opens is
+  derived from it with HKDF-SHA256 and sealed with AES-256-GCM, so there
+  is nothing in it for a quantum computer to break. A post-quantum team's
+  invite also carries its inviter's ML-KEM and ML-DSA public keys, and the
+  joiner's first hello, under the invite's one-time key, carries theirs.
+  Each member's post-quantum keys are then fixed to them: a hello that
+  names other ones is ignored.
+
+**What is not, and why:**
+
+- **The relay's request signatures** stay Ed25519. They only tell the
+  relay which member is asking; it reads nothing either way, and every
+  message inside is signed again, both ways. Forging one needs a quantum
+  computer at the time of the forgery (each request is good for five
+  minutes), and would get what the relay's operator already has: post
+  ciphertext that members refuse, read ciphertext, delete a member's
+  mailbox. Recorded traffic is a risk to confidentiality, which the
+  hybrid key exchange covers. This also lets a relay from 0.1.0 serve
+  0.1.1 unchanged.
+- **The fingerprint** you compare with a teammate is still a hash of
+  their Ed25519 key. Their ML-DSA and ML-KEM keys are tied to it by the
+  invite's secret and by their signed hello under the team key.
+- **Passkeys** use whatever algorithm the authenticator does (Windows
+  Hello, a security key).
+- **HTTPS** to the relay and the update check is the TLS of Chromium and
+  Node.js, with whatever they and the server agree on.
+- **Windows code signing** is the certificate authority's algorithm.
+- **The vault** on your computer is the operating system's protection for
+  app secrets (see "Your computer" above), not this app's.
+- **A team made with 0.1.0** stays classical until it upgrades (below),
+  and what was sent before the upgrade stays as strong as it was then:
+  X25519 and Ed25519.
+
+**Teams made with 0.1.0, and the upgrade.** A team made with 0.1.0 is a
+version 1 team. Members on 0.1.1 still talk to members on 0.1.0 the old
+way, and the Team page says how many need to update. Between two members
+who have both updated, direct messages are post-quantum already; the team
+key and broadcasts are not, because a 0.1.0 member must be able to read
+them. Once every trusted member has published post-quantum keys (that is,
+runs 0.1.1), the member with the smallest key makes a new team key and
+wraps it to each member the post-quantum way only. From then on the team
+is post-quantum, on every member's computer, for good: a key wrap, a
+message or a direct message the old way is refused, whoever sends it, and
+so is a message under a team key from before the upgrade. There is no
+setting to go back.
+
+**What 0.1.0 does with this.** A team made with 0.1.1 is post-quantum
+from its first key, and its codes start `sochen-team-2.`: 0.1.0 says
+"that is not a Sochen Board team code" and the code stays unused, so the
+joiner can update and use it. 0.1.1 never sends 0.1.0 anything it cannot
+read: a member without post-quantum keys gets the old way, and only in a
+version 1 team. If a 0.1.0 app is handed post-quantum data anyway (it
+went back to 0.1.0 after its team upgraded), it skips each message,
+noting only "a message was skipped (not a sealed message)" in its log;
+nothing new from the team shows up, and nothing it sends is taken. Update
+it again. A 0.1.0 app that joins with a code made before the upgrade gets
+no team key, and the inviter's Team page says that someone used their
+code with an older Sochen Board.
+
+**On the wire** (base64url; sizes for a short body):
+
+| | version 1 (0.1.0) | version 2 (post-quantum) |
+| --- | --- | --- |
+| Message to the team | `m1.<key id>.<nonce>.<ciphertext>`, Ed25519 signature inside; about 0.2 KB | `m2.…`, the same shape, Ed25519 and ML-DSA-65 signatures inside (64 + 3,309 bytes); about 6 KB |
+| Team key for one member | `w1.<X25519 ephemeral>.<nonce>.<ciphertext>`; about 0.4 KB | `w2.<X25519 ephemeral>.<ML-KEM-768 ciphertext, 1,088 bytes>.<nonce>.<ciphertext>`, both signatures inside; about 7.6 KB |
+| Message for one member | `d1.…`, like `w1`; about 0.25 KB plus the body | `d2.…`, like `w2`; about 7.4 KB plus the body |
+| A member's hello | their X25519 key | also their ML-KEM-768 (1,184 bytes) and ML-DSA-65 (1,952 bytes) public keys; about 12 KB |
+| Invite | code `sochen-team-1.`, `i1.<nonce>.<ciphertext>`; about 0.4 KB | code `sochen-team-2.`, `i2.…` with the inviter's post-quantum keys; about 6 KB (at most 6.5 KB, under the 8 KiB a 0.1.0 relay takes) |
+
+A handoff still has to fit in 290 KB once sealed; the larger envelope is
+counted. The relay from 0.1.1 takes invites up to 16 KiB.

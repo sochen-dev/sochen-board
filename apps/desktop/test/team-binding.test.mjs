@@ -17,7 +17,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startSync } from "@sochen/sync";
-import { PQ_RECHECK, Team, UPGRADE_SPLIT } from "../main/team.mjs";
+import { KEYS_DISAGREE, PQ_RECHECK, Team, UPGRADE_SPLIT } from "../main/team.mjs";
 import { DOWNGRADE, PQ_KEYS_MISSING, currentKey, deviceKeys, memberId, newDevice, newTeamKey, seal, sealTo, wrapFor } from "../main/team-crypto.mjs";
 import { Team as OldTeam } from "./v0.1.0/team.mjs";
 
@@ -54,8 +54,8 @@ const relayOf = async () => {
 };
 
 /** What a teammate holding the team key and a broken Ed25519 key could send: a hello "from" someone, with keys of its own. */
-function forgedHello(teamKey, teamId, victim, mallory) {
-  const body = { kind: "hello", name: "Bob", box: mallory.box, kem: mallory.kem, dsa: mallory.dsa };
+function forgedHello(teamKey, teamId, victim, mallory, inviter = undefined) {
+  const body = { kind: "hello", name: "Bob", box: mallory.box, kem: mallory.kem, dsa: mallory.dsa, inviter };
   return seal(teamKey, { team: teamId, from: victim.me, body, signPrivate: victim.keys.signPrivate, dsaPrivate: mallory.dsaPrivate, v: 2, withKey: true, at: Date.now() + 60_000 });
 }
 
@@ -88,9 +88,10 @@ test("a joiner's post-quantum keys are pinned from the inviter's vouch, never fr
     assert.ok([undefined, carol.keys.kem].includes(bob.data.team.roster[carol.me].kem));
     assert.notEqual(bob.data.team.roster[carol.me].kem, mallory.kem);
 
-    // Carol, before alice's vouch for bob reaches her, is handed a forged hello "from bob": held, not taken.
-    const forged = forgedHello(currentKey(carol.data.team.keys), teamId, bob, mallory);
-    await assert.rejects(carol.receive({ seq: 1e9, from: bob.me, to: null, blob: forged }), new RegExp(PQ_KEYS_MISSING));
+    // Carol, before alice's vouch for bob reaches her, is handed a forged hello "from bob" naming alice
+    // as his inviter, with mallory's keys: held, not taken.
+    const forged = forgedHello(currentKey(carol.data.team.keys), teamId, bob, mallory, alice.me);
+    await carol.receive({ seq: 1e9, from: bob.me, to: null, blob: forged });
     assert.equal(carol.data.team.roster[bob.me], undefined);
     assert.equal(carol.unopened.length, 1);
     // It is kept across a restart.
@@ -113,7 +114,8 @@ test("a joiner's post-quantum keys are pinned from the inviter's vouch, never fr
     const r = carol.data.team.roster[bob.me];
     assert.deepEqual([r.kem, r.dsa, r.box, r.vouchedBy], [bob.keys.kem, bob.keys.dsa, bob.keys.box, alice.me]);
     assert.ok(r.seenAt, "bob's own hello was taken");
-    assert.equal(carol.unopened.length, 0, "the forged hello was tried again and dropped");
+    assert.equal(carol.unopened.filter((x) => x.from === bob.me).length, 0, "the forged hello was tried again and dropped");
+    assert.equal(carol.view().notice, KEYS_DISAGREE, "its keys differed from alice's vouch: said so, pinned nothing from it");
     await assert.rejects(carol.receive({ seq: 1e9 + 1, from: bob.me, to: null, blob: forged }), /signature does not hold/);
     // Carol said hello back to bob on seeing his first one: bob pins her real keys from it, as they hash to alice's word.
     await until("bob to pin carol's real keys", () => bob.data.team.roster[carol.me]?.kem === carol.keys.kem);

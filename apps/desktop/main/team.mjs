@@ -31,12 +31,16 @@
  * ML-DSA-65, and nothing of v1 is taken.
  *
  * Whose post-quantum keys are whose, in a v2 team, never rests on a hello
- * alone: the inviter gets the joiner's keys under the invite's one-time
- * key (symmetric, from the code), vouches for them to the team in a
- * broadcast signed both ways before the joiner can say hello, and vouches
- * to the joiner for everyone it knows inside the joiner's first key wrap.
- * Keys are pinned from those, and a hello naming others is ignored; one
- * from someone nobody has vouched for waits until a vouch comes.
+ * alone, nor on a vouch alone: the inviter gets the joiner's keys under
+ * the invite's one-time key (symmetric, from the code), vouches for them
+ * to the team in a broadcast signed both ways, and vouches to the joiner
+ * for everyone it knows inside the joiner's first key wrap. A teammate
+ * pins a joiner's keys only when the vouch from the inviter the joiner's
+ * own hello names agrees with that hello on all four keys, and the relay
+ * lists the joiner; either one waits for the other. A vouch is a record
+ * only (t.vouches): it never touches an entry in the roster, never bars a
+ * key, and goes with its voucher. Once pinned, a hello naming other keys
+ * is ignored.
  *
  * A team from v0.1.0 stays v1 while anyone listed has no post-quantum keys
  * here (v0.1.1 still talks v1 to them; two updated members seal direct
@@ -91,6 +95,13 @@ export const UPGRADE_SPLIT = "A teammate switched this team to post-quantum for 
 // Not-yet-opened messages kept across a restart: small ones only (key wraps, hellos), at most this many.
 const KEEP_UNOPENED = 50;
 const KEEP_UNOPENED_BYTES = 16 * 1024;
+// Held messages, per queue: at most `all` in it, and `each` from one sender.
+const HOLD = { w: { all: 50, each: 10 }, d: { all: 50, each: 10 }, m: { all: 200, each: 50 }, u: { all: 100, each: 4 } };
+// Vouches kept for members not pinned yet: this many members, this many vouchers each.
+const MAX_VOUCHED = 50;
+const MAX_VOUCHERS = 4;
+// Shown when a member's own hello and their inviter's vouch name different keys: nothing was pinned.
+export const KEYS_DISAGREE = "A new member's keys and the keys their inviter vouched for do not match, so this computer did not take them. Compare fingerprints with them and with their inviter, and remove anyone you do not recognise.";
 
 /** Whether a roster entry has both post-quantum public keys. */
 const pqOf = (r) => Boolean(r && isKemKey(r.kem) && isDsaKey(r.dsa));
@@ -184,7 +195,12 @@ export class Team extends EventEmitter {
     clearTimeout(this.saveTimer);
     // The cursor is saved past these, so they are saved too (the small ones), or a restart would lose them.
     const t = this.data.team;
-    if (t) t.unopened = this.unopened.filter((m) => String(m.blob).length <= KEEP_UNOPENED_BYTES).slice(-KEEP_UNOPENED);
+    if (t) {
+      // Key wraps first: losing one can cost this computer the team.
+      const small = this.unopened.filter((m) => String(m.blob).length <= KEEP_UNOPENED_BYTES);
+      const wraps = small.filter((m) => m.hold === "w").slice(-KEEP_UNOPENED);
+      t.unopened = [...wraps, ...small.filter((m) => m.hold !== "w").slice(-(KEEP_UNOPENED - wraps.length) || small.length)].slice(0, KEEP_UNOPENED);
+    }
     return this.vault.save(this.data).catch((err) => this.log(`team vault: ${err.message}`));
   }
 
@@ -405,6 +421,8 @@ export class Team extends EventEmitter {
       server: url,
       name: short(sealed.name, 60) || "Team",
       owner: sealed.from,
+      // Named in this device's hellos, so teammates match them with that member's vouch.
+      invitedBy: sealed.from,
       version: v,
       // No team key yet: the inviter wraps it to this device after the hello under the one-time key.
       keys: [],
@@ -468,6 +486,13 @@ export class Team extends EventEmitter {
     delete t.tasks[key];
     if (t.heard) delete t.heard[key];
     t.removed = [...new Set([...(t.removed ?? []), key])].slice(-200);
+    // Their word goes with them: vouches they made, and members known only from their word
+    // and not heard from yet (they are looked at afresh when they say hello).
+    for (const [j, by] of Object.entries(t.vouches ?? {})) {
+      delete by[key];
+      if (!Object.keys(by).length) delete t.vouches[j];
+    }
+    for (const [j, r] of Object.entries(t.roster)) if (r.vouchedBy === key && !r.seenAt) delete t.roster[j];
     const theirs = t.keys.filter((k) => k.by === key);
     if (theirs.length) {
       // An inviter's generation nobody else has confirmed is no floor: it may be inflated.
@@ -570,7 +595,7 @@ export class Team extends EventEmitter {
     if (!t) return;
     if (!force && this.now() - this.lastAnnounce < 10_000) return;
     this.lastAnnounce = this.now();
-    const me = { name: this.data.name ?? "Teammate", box: this.keys.box, kem: this.keys.kem, dsa: this.keys.dsa };
+    const me = { name: this.data.name ?? "Teammate", box: this.keys.box, kem: this.keys.kem, dsa: this.keys.dsa, ...(t.invitedBy ? { inviter: t.invitedBy } : {}) };
     if (t.joining) {
       // Still joining: only the inviter holds the one-time key this hello is sealed with.
       // Signed both ways when the inviter has post-quantum keys (always, in a post-quantum team).
@@ -792,11 +817,16 @@ export class Team extends EventEmitter {
     // A used invite's one-time key stays until the joiner's hello arrives, or a while after it expired.
     t.pending = (t.pending ?? []).filter((p) => p.expiresAt + PENDING_GRACE_MS > this.now());
     const gone = Object.keys(t.roster).filter((key) => key !== this.me && !listed.has(key) && !this.leaving.has(key));
-    for (const key of gone) this.drop(key);
+    // Someone only vouched for, never heard from, is forgotten, not barred: another's word
+    // alone never keeps a key out of the team.
+    const unheard = gone.filter((key) => t.roster[key].vouchedBy && !t.roster[key].seenAt);
+    for (const key of unheard) delete t.roster[key];
+    const left = gone.filter((key) => !unheard.includes(key));
+    for (const key of left) this.drop(key);
     // One teammate makes a new key: the remaining one with the smallest key,
     // after a moment, in case someone else already did.
     const stay = Object.keys(t.roster).filter((key) => listed.has(key)).sort();
-    if (gone.length && stay[0] === this.me) this.rotateDue = { n: keyBase(t.keys, t.keyFloor), at: this.now() + this.rotateDelayMs };
+    if (left.length && stay[0] === this.me) this.rotateDue = { n: keyBase(t.keys, t.keyFloor), at: this.now() + this.rotateDelayMs };
     // The upgrade: a v1 team where everyone listed has post-quantum keys here rotates
     // to a v2 key (rotateNow makes it v2 when it sees the same). The member with the
     // smallest key goes first; if it does not (it is offline), the next one tries
@@ -814,16 +844,18 @@ export class Team extends EventEmitter {
       this.rotateDue = null;
     }
     this.persist();
+    // A hello held because its sender was not listed yet: try it now they are.
+    if (this.unopened.some((x) => x.hold === "u" && listed.has(x.from))) await this.retryUnopened();
   }
 
   /** Whether `at` is no older than the last `kind` message from `from`; records it when it is. */
-  fresher(from, kind, at) {
+  fresher(from, kind, at, record = true) {
     const t = this.data.team;
     if (!Number.isFinite(at)) return false;
     t.heard ??= {};
     const last = t.heard[from]?.[kind] ?? 0;
     if (at < last) return false;
-    t.heard[from] = { ...t.heard[from], [kind]: at };
+    if (record) t.heard[from] = { ...t.heard[from], [kind]: at };
     return true;
   }
 
@@ -844,6 +876,23 @@ export class Team extends EventEmitter {
     this.emit("change");
   }
 
+  /**
+   * Keep a message to try again later, in its own bounded queue: key wraps
+   * ("w"), direct messages ("d"), team messages from a teammate ("m"), and
+   * from someone not pinned yet ("u"), each with a cap per sender too, so a
+   * flood of one kind (unvouched hellos, say) never pushes out another (a
+   * key wrap still on its way).
+   */
+  hold(m, bucket) {
+    const cap = HOLD[bucket];
+    let list = [...this.unopened, { ...m, hold: bucket }];
+    const theirs = list.filter((x) => x.hold === bucket && x.from === m.from);
+    if (theirs.length > cap.each) list = list.filter((x) => x !== theirs[0]);
+    const all = list.filter((x) => x.hold === bucket);
+    if (all.length > cap.all) list = list.filter((x) => x !== all[0]);
+    this.unopened = list;
+  }
+
   /** Messages under a key that was not here yet, once one arrives. */
   async retryUnopened() {
     const later = this.unopened;
@@ -861,7 +910,7 @@ export class Team extends EventEmitter {
     const key = this.teamKey();
     if (!key) {
       // Between a removal and its rotation: try again once the new key is here.
-      this.unopened = [...this.unopened, m].slice(-50);
+      this.hold(m, "u");
       return;
     }
     // Revoked here, or seen too long after it expired: the code is dead.
@@ -919,7 +968,7 @@ export class Team extends EventEmitter {
     // After the upgrade nothing v1 is taken, from anyone: no downgrade.
     if (this.pq && ver?.v === 1) throw new Error(DOWNGRADE);
     const min = this.pq ? 2 : 1;
-    const sender = t.roster[m.from];
+    let sender = t.roster[m.from];
     // Nor, in any team, a key wrap or direct message the v1 way from someone whose post-quantum
     // keys are pinned here. (If they sent it so, they lack this device's keys: say hello again.)
     if (ver?.v === 1 && (ver.kind === "w" || ver.kind === "d") && pqOf(sender)) {
@@ -943,7 +992,7 @@ export class Team extends EventEmitter {
       // A switch to post-quantum counts here only if it was made for the members this
       // device counts, with the keys it has for them; otherwise nobody is cut off.
       if (kv === 2 && !this.pq && !joined && !(await this.agreesWith(payload.roster))) {
-        this.unopened = [...this.unopened, m].slice(-200);
+        this.hold(m, "w");
         if (this.data.notice !== UPGRADE_SPLIT) {
           this.data.notice = UPGRADE_SPLIT;
           this.log("team: a switch to post-quantum named other members than this computer counts; it stays as it is");
@@ -1001,26 +1050,34 @@ export class Team extends EventEmitter {
       return this.receiveDirect(m.from, opened);
     }
     let opened;
+    // In a post-quantum team, someone not pinned here may only be adopted through their own
+    // hello: it carries its ML-DSA key, which is tried, then checked against their inviter's vouch.
+    const unknown = !sender && this.pq;
     try {
       // The ML-DSA key a teammate signs with is the one pinned here for them (from the
-      // invite, or their inviter's vouch). Only for a member vouched for by the hash of
-      // their keys is the key their hello carries tried, and the hello is then checked
-      // against that hash before anything in it counts.
-      const dsa = sender?.dsa ?? (sender?.vouchedId ? (k) => k : null);
+      // invite, a vouch matched by their own hello, or a joiner's inviter's hash of their
+      // keys). Otherwise the key a hello carries is tried, and the hello checked before it counts.
+      const dsa = sender?.dsa ?? (sender?.vouchedId || unknown ? (k) => k : null);
       opened = open(t.keys, m.blob, { team: t.id, from: m.from, dsa, min });
     } catch (err) {
       // From a teammate, under a key whose wrap is still on its way; or, while
       // joining, anything before the team key arrived (teammates' hellos among it);
-      // or, from someone who holds the team key but whose inviter's vouch has not
-      // arrived yet. A bad signature or a changed byte never opens later.
+      // or, from someone not pinned yet. A bad signature or a changed byte never opens later.
       const wait = (err.message === KEY_MISSING && (sender || t.joining)) || (err.message === PQ_KEYS_MISSING);
-      if (wait) this.unopened = [...this.unopened, m].slice(-200);
+      if (wait) this.hold(m, sender || t.joining ? "m" : "u");
       throw err;
     }
-    if (!sender) {
+    if (unknown) {
+      // Anything but a hello from them waits until their hello has been matched.
+      if (opened.body?.kind !== "hello") {
+        this.hold(m, "u");
+        return;
+      }
+      if (!this.adopt(m, opened)) return;
+      sender = t.roster[m.from];
+    } else if (!sender) {
       // In a team from 0.1.0, a new teammate proves themselves with a hello under the newest key
-      // (classical: their keys are compared again after the switch). A post-quantum team never
-      // gets here: it needs an inviter's vouch first.
+      // (classical: their keys are compared again after the switch).
       if (opened.n !== this.teamKey()?.n || opened.body?.kind !== "hello") return;
     }
     // Signed with a key the message brought: nothing but a hello, checked below, counts.
@@ -1029,7 +1086,8 @@ export class Team extends EventEmitter {
     const body = opened.body ?? {};
     // State a teammate announces (who they are, what they share) only moves forward:
     // an older copy the relay sends again is ignored.
-    if (["hello", "tasks"].includes(body.kind) && !this.fresher(m.from, body.kind, opened.at)) return;
+    // Recorded only once it is taken, so a message turned down (a forged hello) cannot move it on.
+    if (["hello", "tasks"].includes(body.kind) && !this.fresher(m.from, body.kind, opened.at, false)) return;
     let gained = false;
     switch (body.kind) {
       case "hello": {
@@ -1061,15 +1119,20 @@ export class Team extends EventEmitter {
         break;
       }
       case "member": {
-        // A teammate vouches for someone they let in: the keys they got from them under
-        // the invite's one-time key. The first word on a member's post-quantum keys stands.
+        // A teammate vouches for someone they let in: the keys they got from them under the
+        // invite's one-time key. It is only a record: it never touches anyone's entry here,
+        // and counts only once that member's own hello names this voucher and the same keys.
         const key = body.key;
-        if (!isBoxKey(key) || key === this.me || (t.removed ?? []).includes(key)) return;
+        if (!pqOf(sender) || !isBoxKey(key) || key === this.me || (t.removed ?? []).includes(key)) return;
         const pq = pqKeys(body.kem, body.dsa);
-        if (!pq.kem || !isBoxKey(body.box) || pqOf(t.roster[key])) return;
-        const was = t.roster[key]?.vouchedId;
-        if (was && memberId({ key, box: body.box, ...pq }) !== was) return;
-        t.roster[key] = { ...t.roster[key], name: short(body.name, 60) || t.roster[key]?.name || "Teammate", box: body.box, ...pq, vouchedId: undefined, seenAt: t.roster[key]?.seenAt ?? null, vouchedBy: m.from };
+        if (!pq.kem || !isBoxKey(body.box)) return;
+        t.vouches ??= {};
+        const theirs = (t.vouches[key] ??= {});
+        if (theirs[m.from] || Object.keys(theirs).length >= MAX_VOUCHERS) return;
+        theirs[m.from] = { name: short(body.name, 60) || "Teammate", box: body.box, ...pq, at: this.now() };
+        // Bounded: the oldest vouches for members never heard from go first.
+        const keys = Object.keys(t.vouches);
+        if (keys.length > MAX_VOUCHED) delete t.vouches[keys[0]];
         gained = true;
         this.membersAt = 0;
         break;
@@ -1083,22 +1146,61 @@ export class Team extends EventEmitter {
       default:
         return;
     }
+    if (["hello", "tasks"].includes(body.kind)) this.fresher(m.from, body.kind, opened.at);
     this.persist();
     // What was signed both ways before these keys were here can be opened now.
     if (gained) await this.retryUnopened();
   }
 
-  /** The members (and keys) an inviter vouched for in a joiner's first key wrap; pinned ones stay as they are. */
+  /**
+   * Someone this device has no entry for, in a post-quantum team: their own
+   * hello (signed both ways, with the ML-DSA key it carries) names the
+   * member who invited them. They are pinned only if that member, a
+   * teammate pinned here, vouched for exactly these four keys, and only
+   * while the relay lists them. Until then the hello waits; if the inviter
+   * it names vouched for other keys, nothing is pinned and the page says
+   * so. A vouch from anyone else is never used.
+   */
+  adopt(m, opened) {
+    const t = this.data.team;
+    const body = opened.body ?? {};
+    const pq = pqKeys(body.kem, body.dsa);
+    if (!pq.kem || !isBoxKey(body.box) || opened.dsa !== pq.dsa || opened.n !== this.teamKey()?.n) return false;
+    const listed = new Set((t.members ?? []).map((x) => x.key));
+    const inviter = typeof body.inviter === "string" ? body.inviter : null;
+    const vouch = inviter && pqOf(t.roster[inviter]) ? t.vouches?.[m.from]?.[inviter] : null;
+    if (!listed.has(m.from) || !vouch) {
+      // Not listed yet, or no word from the inviter it names yet: wait for both.
+      this.hold(m, "u");
+      return false;
+    }
+    for (const by of Object.keys(t.vouches[m.from]).filter((by) => by !== inviter)) {
+      this.log(`team: a vouch from ${by.slice(0, 8)} for ${m.from.slice(0, 8)} was ignored: they name ${inviter.slice(0, 8)} as their inviter`);
+    }
+    if (vouch.box !== body.box || vouch.kem !== pq.kem || vouch.dsa !== pq.dsa) {
+      this.log(`team: ${m.from.slice(0, 8)}'s keys and their inviter's vouch differ; nothing was pinned`);
+      if (this.data.notice !== KEYS_DISAGREE) {
+        this.data.notice = KEYS_DISAGREE;
+        this.persist();
+      }
+      return false;
+    }
+    t.roster[m.from] = { name: short(body.name, 60) || vouch.name, box: body.box, ...pq, seenAt: null, vouchedBy: inviter };
+    delete t.vouches[m.from];
+    return true;
+  }
+
+  /** The members (and keys) an inviter vouched for in a joiner's first key wrap: only ones listed, never over an entry here. */
   takeVouched(members, by) {
     const t = this.data.team;
     if (!members || typeof members !== "object" || Array.isArray(members)) return;
+    const listed = new Set((t.members ?? []).map((x) => x.key));
     for (const [key, e] of Object.entries(members).slice(0, 60)) {
-      if (!isBoxKey(key) || key === this.me || (t.removed ?? []).includes(key) || !isBoxKey(e?.box) || pqOf(t.roster[key])) continue;
+      if (!isBoxKey(key) || key === this.me || t.roster[key] || !listed.has(key) || (t.removed ?? []).includes(key) || !isBoxKey(e?.box)) continue;
       const vouchedId = typeof e.id === "string" && /^[A-Za-z0-9_-]{43}$/.test(e.id) ? e.id : undefined;
-      t.roster[key] = { ...t.roster[key], name: short(e.name, 60) || t.roster[key]?.name || "Teammate", box: e.box, vouchedId, seenAt: t.roster[key]?.seenAt ?? null, vouchedBy: by };
+      t.roster[key] = { name: short(e.name, 60) || "Teammate", box: e.box, vouchedId, seenAt: null, vouchedBy: by };
     }
   }
-
   /** Whether a switch to post-quantum names exactly the members (and keys) this device counts; looks at the relay's list once more if not. */
   async agreesWith(roster) {
     const t = this.data.team;
@@ -1113,7 +1215,7 @@ export class Team extends EventEmitter {
 
   /** A message signed by a teammate whose ML-DSA key is not here yet: kept until their hello brings it. */
   waitForKeys(m) {
-    this.unopened = [...this.unopened, m].slice(-200);
+    this.hold(m, blobVersion(m.blob)?.kind === "d" ? "d" : "w");
     throw new Error(PQ_KEYS_MISSING);
   }
 

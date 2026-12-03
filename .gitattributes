@@ -8,3 +8,5 @@
 *.ico binary
 *.icns binary
 *.woff2 binary
+*.webp binary
+*.mp4 binary

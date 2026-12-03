@@ -446,6 +446,33 @@ h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .dialog .who { padding: 2px 8px; border-radius: 6px; background: var(--raised); font-size: 12px; color: var(--ink-2); }
 .dialog .btn { height: 36px; }
 
+/* The tour: the video and what it shows, beside it on a wide window, under it on a narrow one. */
+.dialog.tour { width: min(1180px, calc(100vw - 48px)); max-height: calc(100vh - 48px); overflow-y: auto; gap: 14px; padding: 18px 20px 20px; }
+.dialog.tour .btn { height: 28px; }
+.tour-head { display: flex; align-items: flex-start; gap: 12px; }
+.tour-body { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 16px; align-items: start; }
+.tour-screen { aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #000; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; }
+.tour-screen video { width: 100%; height: 100%; display: block; }
+.tour-screen video:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 8px; }
+.tour-screen .error { padding: 16px; }
+/* As tall as the video beside it (only the video sets the row's height), its list scrolling on its own. */
+.tour-side { position: relative; align-self: stretch; min-width: 0; }
+.tour-chapters { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tour-chapters ol { list-style: none; margin: 0; padding: 0 4px 0 0; display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.tour-chapter { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.tour-chapter:hover:not(:disabled) { background: var(--hover); }
+.tour-chapter[aria-current="true"] { background: var(--raised); border-color: var(--line); }
+.tour-chapter .mono { flex: 0 0 auto; min-width: 30px; }
+.tour-chapter-text { display: flex; flex-direction: column; min-width: 0; }
+.tour-guard { position: fixed; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+/* .quiet alone is a page section's column; the tour's quiet buttons keep their mark beside their words. */
+.btn.quiet.tour-open, .tour-head .btn.quiet { flex-direction: row; gap: 6px; }
+@media (max-width: 900px) {
+  .tour-body { grid-template-columns: minmax(0, 1fr); }
+  .tour-chapters { position: static; }
+}
+@media (prefers-reduced-motion: reduce) { .tour-scrim { animation: none; } }
+
 .switcher { width: min(1040px, calc(100vw - 80px)); height: min(610px, calc(100vh - 120px)); border-radius: 12px; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; align-self: flex-start; margin-top: 56px; }
 .switch-search { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 18px; border-bottom: 1px solid var(--line); }
 .switch-search input { flex: 1 1 auto; border: 0; background: transparent; font-size: 15px; outline: none; }

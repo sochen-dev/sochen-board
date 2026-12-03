@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { api, isError, type AgentInfo, type AppState } from "./api";
 import { Check, Folder, Mark } from "./icons";
 import type { Navigate } from "./Shell";
+import { TourButton } from "./Tour";
 import { AgentChip, AgentUseNote, CopyLine, GitMissing, InstallHelp, useAction } from "./ui";
 
 const BASE_STEPS = ["Your agents", "A repo", "Your name", "A first task"] as const;
@@ -37,6 +38,9 @@ function Agents() {
     <>
       <h2 id="setup-step">Agents on this computer</h2>
       <p className="setup-lead">Sochen Board runs the coding agents you already have, each with your own sign-in. Nothing goes anywhere else.</p>
+      <div>
+        <TourButton className="btn quiet small" label="Watch the 90-second tour" />
+      </div>
       <div className="setup-list" aria-busy={checking}>
         {!agents && !failed && (
           <>

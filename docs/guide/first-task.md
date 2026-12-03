@@ -1,5 +1,9 @@
 # Your first task
 
+To see it all first, open the tour: **Watch the 90-second tour** on the
+first setup step, or **Watch the tour** in Settings, next to Version. It
+plays from the app's own files, on demo data, with no sound.
+
 1. **Add a repo.** Open **Repos** (`Ctrl 5`), click **Add a folder…** and
    pick a Git repository.
 2. **Start a task.** Press `Ctrl N`. Pick the **Repo**, describe the change

@@ -22,6 +22,12 @@
   0.1.0 refuses them before they are used.
 - **The relay** takes invites up to 16 KiB. A 0.1.0 relay keeps working:
   invites from 0.1.1 stay under its 8 KiB.
+- **A tour in the app.** The 88-second video of Sochen Board on demo
+  data opens from the first setup step (**Watch the 90-second tour**) and
+  from Settings, next to Version. It ships with the app (3.7 MB), is read
+  only when the player opens, never plays on its own, and lists what it
+  shows beside it, each part a place to jump to. The pages' server now
+  answers byte ranges, so the video can seek.
 
 ## 0.1.0
 

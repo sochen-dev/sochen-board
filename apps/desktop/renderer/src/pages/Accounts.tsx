@@ -11,6 +11,7 @@ import { AgentChip, AgentUseNote, CopyLine, InstallHelp, ONLY_YOU, useAction } f
 import { TeamSharing } from "./TeamSharing";
 import { PlansAndLimits } from "./Limits";
 import { UpdatesRow } from "../Updates";
+import { TourButton } from "../Tour";
 import { useAddPasskey } from "../Confirm";
 
 /** What the app read about how Antigravity is signed in. */
@@ -354,6 +355,9 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
                   <button className="btn" disabled={busy} onClick={() => run(api().openReleases())}>Releases</button>
                   <button className="btn" disabled={busy} onClick={() => run(api().openLicences())}>Open source licences</button>
                 </span>
+              </Row>
+              <Row label="Tour" hint="88 seconds of Sochen Board on demo data, no sound. It plays from the app's own files.">
+                <TourButton label="Watch the tour" />
               </Row>
               <UpdatesRow updates={state.updates} />
               <Row label="Hold workflow runs on battery" hint="No run starts or resumes until the computer is plugged in."><Toggle label="Hold workflow runs on battery" checked={s.pauseRunsOnBattery} onChange={(v) => set({ pauseRunsOnBattery: v })} /></Row>

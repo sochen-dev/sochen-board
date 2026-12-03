@@ -414,7 +414,7 @@ test("a used code and its invite, leaked later, give neither the team key nor a 
     // Later, the code leaks too. The relay lists eve as a member and she says hello under the invite's key.
     const once = openInvite(secret, kept, { team: teamId, invite, v: 2 }).once;
     relay.sync.db.prepare("INSERT INTO members (team, key, box, joined_at) VALUES (?, ?, ?, ?)").run(teamId, eve.me, eve.keys.box, Date.now());
-    const hello = seal({ ...once, n: 0 }, { team: teamId, from: eve.me, body: { kind: "join", name: "Eve", box: eve.keys.box, kem: eve.keys.kem, dsa: eve.keys.dsa }, ...signer(eve) });
+    const hello = seal({ ...once, n: 0 }, { team: teamId, from: eve.me, body: { kind: "join", name: "Eve", box: eve.keys.box, kem: eve.keys.kem, dsa: eve.keys.dsa }, ...signer(eve), withKey: true });
     const { seq } = await eve.relay(relay.url).call("POST", `/v1/teams/${teamId}/messages`, { to: alice.me, blob: hello });
     await until("alice to read past eve's hello", () => alice.data.team.cursor >= seq);
     await new Promise((done) => setTimeout(done, 200));
@@ -451,7 +451,7 @@ test("an invite revoked here, or past its expiry, gets no team key even through 
       const who = member();
       others.push(who);
       relay.sync.db.prepare("INSERT INTO members (team, key, box, joined_at) VALUES (?, ?, ?, ?)").run(teamId, who.me, who.keys.box, Date.now());
-      const blob = seal({ ...once, n: 0 }, { team: teamId, from: who.me, body: { kind: "join", name: "Joiner", box: who.keys.box, kem: who.keys.kem, dsa: who.keys.dsa }, ...signer(who), at });
+      const blob = seal({ ...once, n: 0 }, { team: teamId, from: who.me, body: { kind: "join", name: "Joiner", box: who.keys.box, kem: who.keys.kem, dsa: who.keys.dsa }, ...signer(who), withKey: true, at });
       return { who, m: { seq: ++seq, from: who.me, to: alice.me, blob } };
     };
     const wrappedTo = (who) => relay.sync.db.prepare("SELECT count(*) AS n FROM messages WHERE recipient = ?").get(who.me).n;

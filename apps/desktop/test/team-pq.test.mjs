@@ -12,7 +12,7 @@ import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createP
 import { b64u, unb64u } from "@sochen/sync/protocol.mjs";
 import {
   DOWNGRADE, MAX_INVITE_BLOB, PQ_KEYS_MISSING, SIZES, blobVersion, combineHybrid, decodeInvite, deviceKeys, encodeInvite, hasPq, hybridDecapsulate, hybridEncapsulate, hybridSign, hybridVerify,
-  inviteKeys, isDsaKey, isKemKey, newDevice, newInvite, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, withPq, wrapFor,
+  fingerprint, inviteKeys, isBoxKey, isDsaKey, isKemKey, memberId, newDevice, newInvite, newTeamKey, open, openFrom, openInvite, pqFingerprint, randomId, seal, sealInvite, sealTo, unwrap, withPq, wrapFor,
 } from "../main/team-crypto.mjs";
 
 const alice = deviceKeys(newDevice());
@@ -223,16 +223,42 @@ test("a v2 direct message opens only for the member named in it; every input of 
   assert.throws(() => openFrom(misnamed, forBob));
 });
 
-test("a hello may bring its own ML-DSA key (through the dsa function), and only a hello", () => {
+test("a v2 signature names the ML-DSA key it was made with; only an envelope sealed withKey carries that key, and only a caller that asks for it uses it", () => {
   const key = newTeamKey(0, null, 2);
-  const hello = seal(key, { team, from: carol.key, body: { kind: "hello", name: "Carol", box: carol.box, kem: carol.kem, dsa: carol.dsa }, ...v2(carol) });
-  const fromHello = (b) => (b?.kind === "hello" ? b.dsa : null);
-  assert.equal(open([key], hello, { team, from: carol.key, dsa: fromHello, min: 2 }).body.name, "Carol");
-  // A hello claiming carol's ML-DSA key but signed with another's is refused.
-  const fake = seal(key, { team, from: carol.key, body: { kind: "hello", name: "Carol", box: carol.box, kem: carol.kem, dsa: carol.dsa }, signPrivate: carol.signPrivate, dsaPrivate: bob.dsaPrivate, v: 2 });
-  assert.throws(() => open([key], fake, { team, from: carol.key, dsa: fromHello }), /signature/);
-  const tasks = seal(key, { team, from: carol.key, body: { kind: "tasks", dsa: carol.dsa }, ...v2(carol) });
-  assert.throws(() => open([key], tasks, { team, from: carol.key, dsa: fromHello }), new RegExp(PQ_KEYS_MISSING));
+  const body = { kind: "join", name: "Carol", box: carol.box, kem: carol.kem, dsa: carol.dsa };
+  const hello = seal(key, { team, from: carol.key, body, ...v2(carol), withKey: true });
+  const opened = open([key], hello, { team, from: carol.key, dsa: (k) => k, min: 2 });
+  assert.deepEqual([opened.body.name, opened.dsa], ["Carol", carol.dsa], "it says which key verified it");
+  // Without withKey there is nothing to take: the caller's own key for the sender is the only one.
+  const plain = seal(key, { team, from: carol.key, body, ...v2(carol) });
+  assert.throws(() => open([key], plain, { team, from: carol.key, dsa: (k) => k }), new RegExp(PQ_KEYS_MISSING));
+  // A body naming carol's key, signed with bob's ML-DSA key (which it carries): verifies, but as bob's key, which the caller sees.
+  const fake = seal(key, { team, from: carol.key, body, signPrivate: carol.signPrivate, dsaPrivate: bob.dsaPrivate, v: 2, withKey: true });
+  assert.equal(open([key], fake, { team, from: carol.key, dsa: (k) => k }).dsa, bob.dsa);
+  assert.throws(() => open([key], fake, { team, from: carol.key, dsa: carol.dsa }), /signature/, "against the key pinned for carol");
+  // The signed bytes name the key: the same signatures, checked as if made with another key, fail.
+  assert.throws(() => open([key], plain, { team, from: carol.key, dsa: bob.dsa }), /signature/);
+});
+
+test("the v2 fingerprint covers all four public keys, in 128 bits; base64url is canonical only", () => {
+  const d = newDevice();
+  const m = { key: d.sign.public, box: d.box.public, kem: d.kem.public, dsa: d.dsa.public };
+  const fp = pqFingerprint(m);
+  assert.match(fp, /^([0-9A-F]{4} ){7}[0-9A-F]{4}$/);
+  const other = deviceKeys(newDevice());
+  for (const [part, value] of [["key", other.key], ["box", other.box], ["kem", other.kem], ["dsa", other.dsa]]) {
+    assert.notEqual(pqFingerprint({ ...m, [part]: value }), fp, part);
+    assert.notEqual(memberId({ ...m, [part]: value }), memberId(m), part);
+  }
+  assert.notEqual(fp.replace(/ /g, "").slice(0, 16), fingerprint(m.key).replace(/ /g, ""));
+  // A 32-byte key's last base64url character carries two spare bits; set, they decode to the same bytes.
+  const last = m.box.at(-1);
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const odd = m.box.slice(0, -1) + alphabet[alphabet.indexOf(last) + 1];
+  assert.deepEqual(unb64u(odd), unb64u(m.box));
+  assert.equal(isBoxKey(odd), false);
+  assert.throws(() => hybridEncapsulate({ box: odd, kem: m.kem }, "x"), /malformed X25519 key/);
+  assert.equal(isBoxKey(m.box), true);
 });
 
 test("a v2 invite carries the inviter's post-quantum keys, fits a v0.1.0 relay, and its code names its version", () => {

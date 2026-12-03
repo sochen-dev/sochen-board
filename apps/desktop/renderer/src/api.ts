@@ -414,7 +414,10 @@ export interface Teammate {
 export interface TeamMember {
   key: string;
   name: string;
+  /** Over all four public keys once their post-quantum keys are known; over the Ed25519 key otherwise. */
   fingerprint: string;
+  /** In a team from 0.1.0: the fingerprint a teammate still on 0.1.0 sees for them. */
+  classicFingerprint: string | null;
   you: boolean;
   owner: boolean;
   trusted: boolean;
@@ -530,6 +533,7 @@ export interface TeamView {
     plainHttp: boolean;
     you: string;
     fingerprint: string;
+    classicFingerprint: string | null;
     owner: boolean;
     members: TeamMember[];
     invites: { id: string; expiresAt: string }[];

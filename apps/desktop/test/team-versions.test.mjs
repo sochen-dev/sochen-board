@@ -14,8 +14,8 @@ import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startSync } from "@sochen/sync";
-import { OLD_JOINER, Team } from "../main/team.mjs";
-import { DOWNGRADE, currentKey, newTeamKey, seal, sealTo, wrapFor } from "../main/team-crypto.mjs";
+import { OLD_JOINER, PQ_RECHECK, Team } from "../main/team.mjs";
+import { DOWNGRADE, currentKey, fingerprint, newTeamKey, seal, sealTo, wrapFor } from "../main/team-crypto.mjs";
 import { shareTask } from "../main/team-share.mjs";
 import { Team as OldTeam } from "./v0.1.0/team.mjs";
 import { secretSession } from "./team-fixtures.mjs";
@@ -151,6 +151,10 @@ test("when the last v0.1.0 member updates, the team turns post-quantum, and from
     const upgraded = bob.teamKey();
     assert.equal(upgraded.n, before.n + 1, "one rotation, one generation");
     assert.deepEqual([alice.view().team.version, alice.view().team.needUpdate], [2, 0]);
+    // Their post-quantum keys were exchanged classically before the switch: both are asked to compare the new fingerprints.
+    await until("both to be asked to compare fingerprints", () => alice.view().notice === PQ_RECHECK && bob.view().notice === PQ_RECHECK);
+    assert.equal(bob.view().team.members.find((m) => m.key === alice.me).fingerprint, alice.view().team.fingerprint);
+    assert.notEqual(alice.view().team.fingerprint, fingerprint(alice.me), "the new one covers the post-quantum keys");
     const teamId = bob.view().team.id;
     // The upgrade key went only the v2 way.
     const wraps = relay.sync.db.prepare("SELECT blob FROM messages WHERE blob LIKE 'w%' ORDER BY seq DESC LIMIT 1").all();

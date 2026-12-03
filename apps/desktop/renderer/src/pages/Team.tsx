@@ -44,19 +44,24 @@ function RelaySees() {
 
 /** In a team from 0.1.0: who still has to update before the team turns post-quantum. */
 function pqLine(t: NonNullable<TeamView["team"]>): string {
-  if (t.version === 2) return "Post-quantum: team keys and messages use ML-KEM-768 with X25519, and ML-DSA-65 with Ed25519.";
-  if (t.needUpdate > 0) return `${t.needUpdate} member${t.needUpdate === 1 ? " needs" : "s need"} to update for post-quantum protection.`;
+  const n = `${t.needUpdate} member${t.needUpdate === 1 ? "" : "s"}`;
+  if (t.version === 2) {
+    if (t.needUpdate > 0) return `Post-quantum, but ${n} here ${t.needUpdate === 1 ? "has" : "have"} no post-quantum keys and cannot read the team until they update.`;
+    return "Post-quantum: team keys and messages use ML-KEM-768 with X25519, and ML-DSA-65 with Ed25519.";
+  }
+  if (t.needUpdate > 0) return `${n} ${t.needUpdate === 1 ? "needs" : "need"} to update for post-quantum protection.`;
   return "Everyone has updated: switching to post-quantum protection.";
 }
 
 function PqNotice({ view }: { view: TeamView }) {
   const t = view.team!;
-  if (t.version === 2) return null;
+  if (t.version === 2 && t.needUpdate === 0) return null;
   return (
     <div className="box" role="status" style={{ marginBottom: 12 }}>
       <span>
         {pqLine(t)}{" "}
-        {t.needUpdate > 0 && "They need Sochen Board 0.1.1 or later. Until then this team's keys and broadcasts stay classical (X25519, Ed25519); messages between members who have updated are post-quantum already."}
+        {t.version === 1 && t.needUpdate > 0 && "They need Sochen Board 0.1.1 or later. Until then this team's keys and broadcasts stay classical (X25519, Ed25519); messages between members who have updated are post-quantum already."}
+        {t.version === 2 && "They need Sochen Board 0.1.1 or later; the team's owner can also remove them."}
       </span>
     </div>
   );
@@ -167,9 +172,10 @@ function Members({ view, go }: { view: TeamView; go: Navigate }) {
               </span>
               <span className="mono muted" title="Compare this with them to be sure it is really their key">
                 {m.fingerprint}
+                {m.pq && m.classicFingerprint ? ` · on 0.1.0: ${m.classicFingerprint}` : ""}
                 {m.joinedAt ? ` · joined ${ago(m.joinedAt)} ago` : ""}
                 {!m.trusted ? " · not heard from yet, gets no team key until then" : ""}
-                {t.version === 1 && m.trusted && m.pq === false ? " · needs to update for post-quantum protection" : ""}
+                {m.trusted && m.pq === false ? " · needs to update for post-quantum protection" : ""}
               </span>
             </span>
           </span>
@@ -372,6 +378,7 @@ function InTeam({ state, view, go }: { state: AppState; view: TeamView; go: Navi
             {view.available.weak && <span className="hint">Team keys on this computer are kept with a fixed key, not a keyring.</span>}
             {t.plainHttp && <span className="hint">This relay is reached without TLS. Contents stay encrypted, but anyone on the network can see who talks to it and when.</span>}
             <span className="hint">Your key <span className="mono">{t.fingerprint}</span> · team key {t.generation}</span>
+            {t.classicFingerprint && <span className="hint">Teammates still on 0.1.0 see your key as <span className="mono">{t.classicFingerprint}</span></span>}
             <span className="hint">{pqLine(t)}</span>
             <form className="row" onSubmit={(e) => { e.preventDefault(); run(api().teamName(name)); }}>
               <input className="field grow" aria-label="Your name" value={name} onChange={(e) => setName(e.target.value)} />

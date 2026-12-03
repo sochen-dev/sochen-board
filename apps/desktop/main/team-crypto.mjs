@@ -42,6 +42,17 @@
  *
  * binding both ciphertexts and both public keys. A v1 thing is never
  * taken where v2 is required (`min`); team.mjs decides when that is.
+ *
+ * A v2 signature covers a hash of the signer's ML-DSA public key, and is
+ * checked against the key the receiver has pinned for them, never one
+ * the message brings (except a joiner's first hello, under the invite's
+ * one-time key, where the caller asks for it). Which keys a member has is
+ * team.mjs's business: they are pinned from the invite and from an
+ * inviter's vouch. `pqFingerprint` covers all four public keys, for
+ * people to compare out loud.
+ *
+ * Derived keys and shared secrets are wiped once used, on every path;
+ * team keys themselves are JavaScript strings, which cannot be.
  */
 import {
   createCipheriv, createDecipheriv, createHash, createPublicKey, decapsulate, diffieHellman, encapsulate, generateKeyPairSync, hkdfSync, randomBytes, sign, verify,
@@ -69,9 +80,10 @@ const ED_SIG = exact(SIZES.edSignature);
 const X_KEY = exact(SIZES.x25519);
 const NONCE = exact(12);
 
-export const isKemKey = (s) => typeof s === "string" && KEM_KEY.test(s);
-export const isDsaKey = (s) => typeof s === "string" && DSA_KEY.test(s);
-export const isBoxKey = (s) => typeof s === "string" && X_KEY.test(s);
+const canonical = (s) => b64u(unb64u(s)) === s;
+export const isKemKey = (s) => typeof s === "string" && KEM_KEY.test(s) && canonical(s);
+export const isDsaKey = (s) => typeof s === "string" && DSA_KEY.test(s) && canonical(s);
+export const isBoxKey = (s) => typeof s === "string" && X_KEY.test(s) && canonical(s);
 
 /** What `open` and friends throw. team.mjs waits out the two "missing" ones. */
 export const KEY_MISSING = "sealed with a key this device does not hold";
@@ -83,7 +95,10 @@ const json = (value) => Buffer.from(JSON.stringify(value), "utf8");
 /** Decode base64url that must match `pattern` exactly (length and alphabet), or throw. */
 function strict(text, pattern, what) {
   if (typeof text !== "string" || !pattern.test(text)) throw new Error(`malformed ${what}`);
-  return unb64u(text);
+  const bytes = unb64u(text);
+  // Canonical only: a spelling with stray trailing bits decodes the same, so it would let one key look like two.
+  if (b64u(bytes) !== text) throw new Error(`malformed ${what}`);
+  return bytes;
 }
 
 /** A blob's parts, checked for its prefix, count and overall size before anything is decoded. */
@@ -228,6 +243,15 @@ function gcmOpen(key, nonce, sealed, aad) {
   return Buffer.concat([decipher.update(sealed.subarray(0, sealed.length - 16)), decipher.final()]);
 }
 
+/** AES-256-GCM under a key derived for this one message, wiped whatever happens. */
+function sealWith(key, plain, aad) {
+  try {
+    return gcmSeal(key, plain, aad);
+  } finally {
+    key.fill(0);
+  }
+}
+
 const signed = (label, items) => Buffer.from([label, ...items].join("\n"), "utf8");
 
 /** A short, fixed-size name for a public key, for signatures to bind it without carrying it. */
@@ -269,7 +293,13 @@ export function hybridDecapsulate({ eph, ct }, { box, boxPrivate, kem, kemPrivat
   if (!kemPrivate || !isKemKey(kem)) throw new Error("this device has no post-quantum keys");
   const ss1 = diffieHellman({ privateKey: boxPrivate, publicKey: boxKey(eph) });
   // ML-KEM rejects implicitly: a changed ciphertext gives an unrelated secret, so the AEAD fails.
-  const ss2 = decapsulate(kemPrivate, ctBytes);
+  let ss2;
+  try {
+    ss2 = decapsulate(kemPrivate, ctBytes);
+  } catch (err) {
+    ss1.fill(0);
+    throw err;
+  }
   return combineHybrid(ss1, ss2, { eph: ephBytes, ct: ctBytes, box: unb64u(box), kem: unb64u(kem) }, info);
 }
 
@@ -296,39 +326,60 @@ export function hybridVerify(bytes, { s, q }, { from, dsa }) {
   return ed && pq;
 }
 
-/** The signed envelope inside every ciphertext: the body as text, the time, the signature(s). */
-function envelope(v, label, items, body, at, keys) {
-  const text = JSON.stringify(body);
-  const bytes = signed(label, [...items, at, text]);
-  if (v === 1) return json({ b: text, t: at, s: b64u(sign(null, bytes, keys.signPrivate)) });
-  return json({ b: text, t: at, ...hybridSign(bytes, keys) });
+const publicDsa = new WeakMap();
+/** The ML-DSA public key that goes with a private one, as raw base64url (derived once per KeyObject). */
+function dsaPublicOf(dsaPrivate) {
+  let raw = publicDsa.get(dsaPrivate);
+  if (!raw) {
+    raw = rawPq(createPublicKey(dsaPrivate), DSA_SPKI);
+    publicDsa.set(dsaPrivate, raw);
+  }
+  return raw;
 }
 
 /**
- * Check an envelope's signature(s) and return its body. `dsa` is the
- * sender's ML-DSA key, or a function of the (not yet trusted) body that
- * returns it: team.mjs uses that for a hello that brings its own key.
+ * The signed envelope inside every ciphertext: the body as text, the
+ * time, the signature(s). v2 signs a hash of the signer's ML-DSA public
+ * key too, so each signature names the key pair it was made with; with
+ * `withKey`, that public key also travels in the envelope (`k`), for a
+ * receiver who has none for the signer yet (a joiner's first hello, under
+ * the invite's one-time key).
+ */
+function envelope(v, label, items, body, at, keys, { withKey = false } = {}) {
+  const text = JSON.stringify(body);
+  if (v === 1) return json({ b: text, t: at, s: b64u(sign(null, signed(label, [...items, at, text]), keys.signPrivate)) });
+  if (!keys.dsaPrivate) throw new Error("this device has no post-quantum keys");
+  const dsa = dsaPublicOf(keys.dsaPrivate);
+  const bytes = signed(label, [...items, keyId(dsa), at, text]);
+  return json({ b: text, t: at, ...hybridSign(bytes, keys), ...(withKey ? { k: dsa } : {}) });
+}
+
+/**
+ * Check an envelope's signature(s), then parse its body. `dsa` is the
+ * sender's ML-DSA key, or a function of the key the envelope carries
+ * (`k`, not yet verified) that says which key to use. Returns the key
+ * that verified it, so a caller can check the body names the same.
  */
 function unseal(v, label, items, plain, { from, dsa }) {
   const env = JSON.parse(plain.toString("utf8"));
   const { b, t } = env ?? {};
   if (typeof b !== "string" || !Number.isFinite(t)) throw new Error("not a signed envelope");
-  const bytes = signed(label, [...items, t, b]);
-  const body = JSON.parse(b);
   let good;
+  let key = null;
   if (v === 1) {
     try {
-      good = verify(null, bytes, signingKey(from), strict(env.s, ED_SIG, "signature"));
+      good = verify(null, signed(label, [...items, t, b]), signingKey(from), strict(env.s, ED_SIG, "signature"));
     } catch {
       good = false;
     }
   } else {
-    const key = typeof dsa === "function" ? dsa(body) : dsa;
+    key = typeof dsa === "function" ? dsa(typeof env.k === "string" ? env.k : null) : dsa;
     if (!isDsaKey(key)) throw new Error(PQ_KEYS_MISSING);
-    good = hybridVerify(bytes, env, { from, dsa: key });
+    good = hybridVerify(signed(label, [...items, keyId(key), t, b]), env, { from, dsa: key });
   }
   if (!good) throw new Error("the sender's signature does not hold");
-  return { body, at: t };
+  // Only what verified is parsed.
+  return { body: JSON.parse(b), at: t, dsa: key };
 }
 
 const atLeast = (v, min) => {
@@ -342,11 +393,16 @@ const atLeast = (v, min) => {
  * `m2.…` with both signatures. The body is any JSON value; `from` is the
  * sender's Ed25519 key.
  */
-export function seal(teamKey, { team, from, body, signPrivate, dsaPrivate = null, v = 1, at = Date.now() }) {
+export function seal(teamKey, { team, from, body, signPrivate, dsaPrivate = null, v = 1, at = Date.now(), withKey = false }) {
   const label = v === 2 ? "sochen-team-msg-sig-v2" : "sochen-team-msg-sig-v1";
-  const plain = envelope(v, label, [team, teamKey.id, from], body, at, { signPrivate, dsaPrivate });
-  const { nonce, body: c } = gcmSeal(unb64u(teamKey.key), plain, `sochen-team-msg-v${v}|${team}|${teamKey.id}|${from}`);
-  return `m${v}.${teamKey.id}.${b64u(nonce)}.${b64u(c)}`;
+  const plain = envelope(v, label, [team, teamKey.id, from], body, at, { signPrivate, dsaPrivate }, { withKey });
+  const key = unb64u(teamKey.key);
+  try {
+    const { nonce, body: c } = gcmSeal(key, plain, `sochen-team-msg-v${v}|${team}|${teamKey.id}|${from}`);
+    return `m${v}.${teamKey.id}.${b64u(nonce)}.${b64u(c)}`;
+  } finally {
+    key.fill(0);
+  }
 }
 
 /**
@@ -365,10 +421,16 @@ export function open(keys, blob, { team, from, dsa = null, min = 1 }) {
   const teamKey = keys.find((k) => k.id === id);
   if (!teamKey) throw new Error(KEY_MISSING);
   atLeast(teamKey.v ?? 1, min);
-  const plain = gcmOpen(unb64u(teamKey.key), strict(nonce, NONCE, "nonce"), unb64u(c), `sochen-team-msg-v${ver.v}|${team}|${id}|${from}`);
+  const key = unb64u(teamKey.key);
+  let plain;
+  try {
+    plain = gcmOpen(key, strict(nonce, NONCE, "nonce"), unb64u(c), `sochen-team-msg-v${ver.v}|${team}|${id}|${from}`);
+  } finally {
+    key.fill(0);
+  }
   const label = ver.v === 2 ? "sochen-team-msg-sig-v2" : "sochen-team-msg-sig-v1";
-  const { body, at } = unseal(ver.v, label, [team, id, from], plain, { from, dsa });
-  return { body, at, keyId: id, n: teamKey.n, v: ver.v };
+  const { body, at, dsa: signer } = unseal(ver.v, label, [team, id, from], plain, { from, dsa });
+  return { body, at, keyId: id, n: teamKey.n, v: ver.v, dsa: signer };
 }
 
 // ── Team keys, wrapped to one member ─────────────────────────────────
@@ -384,20 +446,19 @@ const wrapKey = (shared, eph, to) => Buffer.from(hkdfSync("sha256", shared, Buff
 export function wrapFor(to, payload, { team, from, signPrivate, dsaPrivate = null, at = Date.now() }) {
   const toBox = typeof to === "string" ? to : to.box;
   if (typeof to === "object" && to.kem) {
-    const { eph, ct, key } = hybridEncapsulate({ box: toBox, kem: to.kem }, "sochen-team-wrap-v2");
+    // Signed first, so nothing can throw while a derived key is in memory but the AEAD.
     const plain = envelope(2, "sochen-team-wrap-sig-v2", [team, from, toBox, keyId(to.kem)], payload, at, { signPrivate, dsaPrivate });
-    const { nonce, body } = gcmSeal(key, plain, `sochen-team-wrap-v2|${team}|${from}|${toBox}`);
-    key.fill(0);
+    const { eph, ct, key } = hybridEncapsulate({ box: toBox, kem: to.kem }, "sochen-team-wrap-v2");
+    const { nonce, body } = sealWith(key, plain, `sochen-team-wrap-v2|${team}|${from}|${toBox}`);
     return `w2.${eph}.${ct}.${b64u(nonce)}.${b64u(body)}`;
   }
+  const plain = envelope(1, "sochen-team-wrap-sig-v1", [team, from, toBox], payload, at, { signPrivate });
   const eph = generateKeyPairSync("x25519");
   const ephRaw = rawPublic(eph.publicKey);
   const shared = diffieHellman({ privateKey: eph.privateKey, publicKey: boxKey(toBox) });
   const key = wrapKey(shared, ephRaw, toBox);
   shared.fill(0);
-  const plain = envelope(1, "sochen-team-wrap-sig-v1", [team, from, toBox], payload, at, { signPrivate });
-  const { nonce, body } = gcmSeal(key, plain, `sochen-team-wrap-v1|${team}|${from}|${toBox}`);
-  key.fill(0);
+  const { nonce, body } = sealWith(key, plain, `sochen-team-wrap-v1|${team}|${from}|${toBox}`);
   return `w1.${ephRaw}.${b64u(nonce)}.${b64u(body)}`;
 }
 
@@ -449,20 +510,18 @@ const directAad = (v, team, from, to, toBox) => `sochen-team-direct-v${v}|${team
  */
 export function sealTo({ to, toBox, toKem = null }, body, { team, from, signPrivate, dsaPrivate = null, at = Date.now() }) {
   if (toKem) {
-    const { eph, ct, key } = hybridEncapsulate({ box: toBox, kem: toKem }, "sochen-team-direct-v2");
     const plain = envelope(2, "sochen-team-direct-sig-v2", [team, from, to, toBox, keyId(toKem)], body, at, { signPrivate, dsaPrivate });
-    const { nonce, body: c } = gcmSeal(key, plain, directAad(2, team, from, to, toBox));
-    key.fill(0);
+    const { eph, ct, key } = hybridEncapsulate({ box: toBox, kem: toKem }, "sochen-team-direct-v2");
+    const { nonce, body: c } = sealWith(key, plain, directAad(2, team, from, to, toBox));
     return `d2.${eph}.${ct}.${b64u(nonce)}.${b64u(c)}`;
   }
+  const plain = envelope(1, "sochen-team-direct-sig-v1", [team, from, to, toBox], body, at, { signPrivate });
   const eph = generateKeyPairSync("x25519");
   const ephRaw = rawPublic(eph.publicKey);
   const shared = diffieHellman({ privateKey: eph.privateKey, publicKey: boxKey(toBox) });
   const key = directKey(shared, ephRaw, toBox);
   shared.fill(0);
-  const plain = envelope(1, "sochen-team-direct-sig-v1", [team, from, to, toBox], body, at, { signPrivate });
-  const { nonce, body: c } = gcmSeal(key, plain, directAad(1, team, from, to, toBox));
-  key.fill(0);
+  const { nonce, body: c } = sealWith(key, plain, directAad(1, team, from, to, toBox));
   return `d1.${ephRaw}.${b64u(nonce)}.${b64u(c)}`;
 }
 
@@ -576,8 +635,32 @@ export function decodeInvite(code) {
 /** A new invite: its id and secret. */
 export const newInvite = () => ({ invite: randomId(), secret: b64u(randomBytes(32)) });
 
-/** A short fingerprint of a signing key, for people to compare out loud. */
+/** A short fingerprint of a signing key, for people to compare out loud: a member without post-quantum keys. */
 export function fingerprint(key) {
   const hex = createHash("sha256").update(unb64u(key)).digest("hex").slice(0, 16).toUpperCase();
   return hex.match(/.{4}/g).join(" ");
 }
+
+/** SHA-256 over all four of a member's public keys, each of fixed length, after a label. */
+function memberHash({ key, box, kem, dsa }) {
+  return createHash("sha256")
+    .update("sochen-member-keys-v2\n")
+    .update(strict(key, X_KEY, "Ed25519 key"))
+    .update(strict(box, X_KEY, "X25519 key"))
+    .update(strict(kem, KEM_KEY, "ML-KEM key"))
+    .update(strict(dsa, DSA_KEY, "ML-DSA key"))
+    .digest();
+}
+
+/**
+ * The fingerprint of a member with post-quantum keys: 128 bits over their
+ * Ed25519, X25519, ML-KEM-768 and ML-DSA-65 public keys, so comparing it
+ * out loud checks all four (and 128 bits leave a quantum search for a
+ * second preimage at 2^64).
+ */
+export function pqFingerprint(member) {
+  return memberHash(member).subarray(0, 16).toString("hex").toUpperCase().match(/.{4}/g).join(" ");
+}
+
+/** The same hash, whole, as an id: what a rotation names for each member it was made for. */
+export const memberId = (member) => b64u(memberHash(member));

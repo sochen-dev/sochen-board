@@ -26,15 +26,29 @@
  * outlives it.
  *
  * Post-quantum (v2, from v0.1.1): every device also has ML-KEM-768 and
- * ML-DSA-65 keys, announced in its hello next to its X25519 key. A new
- * team is v2 from the start: every key wrap and direct message uses the
- * hybrid KEM, every signature is Ed25519 and ML-DSA-65, and nothing of
- * v1 is taken. A team from v0.1.0 stays v1 while any trusted member has
- * no post-quantum keys (v0.1.1 still talks v1 to them; two updated
- * members already seal direct messages to each other the v2 way). Once
- * every one has them, the member with the smallest key rotates to a key
- * wrapped only the v2 way, and from then on the team takes nothing v1:
- * no downgrade, whoever asks.
+ * ML-DSA-65 keys. A new team is v2 from the start: every key wrap and
+ * direct message uses the hybrid KEM, every signature is Ed25519 and
+ * ML-DSA-65, and nothing of v1 is taken.
+ *
+ * Whose post-quantum keys are whose, in a v2 team, never rests on a hello
+ * alone: the inviter gets the joiner's keys under the invite's one-time
+ * key (symmetric, from the code), vouches for them to the team in a
+ * broadcast signed both ways before the joiner can say hello, and vouches
+ * to the joiner for everyone it knows inside the joiner's first key wrap.
+ * Keys are pinned from those, and a hello naming others is ignored; one
+ * from someone nobody has vouched for waits until a vouch comes.
+ *
+ * A team from v0.1.0 stays v1 while anyone listed has no post-quantum keys
+ * here (v0.1.1 still talks v1 to them; two updated members seal direct
+ * messages to each other the v2 way, and refuse v1 from each other). Its
+ * members' keys arrive in classical hellos: that binding is only
+ * classical, so after the switch the person is asked to compare the new
+ * fingerprints. The switch: once every listed member has post-quantum keys
+ * here, the member with the smallest key rotates to a key wrapped only the
+ * v2 way (if it does not, the next one does, a little later), naming every
+ * member and their keys; a teammate takes it only if that matches who and
+ * what it counts, so a 0.1.0 member is never silently cut off. From then
+ * on the team takes nothing v1: no downgrade, whoever asks.
  *
  * Nothing here runs an agent. A teammate's request or handoff waits
  * until the person answers it; index.mjs starts the agent on this
@@ -48,7 +62,7 @@ import { cleanShared, fitTasks } from "./team-share.mjs";
 import { RelayError, plainHttp, relayClient, relayUrl } from "./team-client.mjs";
 import {
   DOWNGRADE, KEY_MISSING, MAX_INVITE_BLOB, PQ_KEYS_MISSING, acceptableKey, blobVersion, currentKey, decodeInvite, deviceKeys, encodeInvite, fingerprint, hasPq, inviteKeys, isBoxKey, isDsaKey,
-  isKemKey, newDevice, newInvite, keyBase, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, withPq, wrapFor,
+  isKemKey, memberId, newDevice, newInvite, pqFingerprint, keyBase, newTeamKey, open, openFrom, openInvite, randomId, seal, sealInvite, sealTo, unwrap, withPq, wrapFor,
 } from "./team-crypto.mjs";
 
 const MAX_PATCH = 200_000;
@@ -70,6 +84,14 @@ export const MISSED_KEY = "You missed a key change; ask a teammate for a new inv
 // Shown to an inviter when one of their codes was used by an app that cannot join a post-quantum team.
 export const OLD_JOINER = "Someone used one of your invite codes with an older Sochen Board. This team is post-quantum now, so they need version 0.1.1 or later and a new code.";
 
+// Shown once a team from 0.1.0 turns post-quantum: the keys it switched to were exchanged the classical way.
+export const PQ_RECHECK = "This team is post-quantum now. Compare each teammate's fingerprint on the Team page with them once more: their post-quantum keys reached this computer the classical way, before the switch.";
+// Shown when a teammate's switch to post-quantum left out someone this computer counts as a member.
+export const UPGRADE_SPLIT = "A teammate switched this team to post-quantum for a member list that does not match the one here. This computer stays as it is, so nobody is cut off; check that everyone has updated, and remove anyone you do not recognise.";
+// Not-yet-opened messages kept across a restart: small ones only (key wraps, hellos), at most this many.
+const KEEP_UNOPENED = 50;
+const KEEP_UNOPENED_BYTES = 16 * 1024;
+
 /** Whether a roster entry has both post-quantum public keys. */
 const pqOf = (r) => Boolean(r && isKemKey(r.kem) && isDsaKey(r.dsa));
 /** A teammate's post-quantum keys, from a hello or an invite, when both are well-formed. */
@@ -88,7 +110,7 @@ export class Team extends EventEmitter {
    * @param {ReturnType<import("./team-vault.mjs").createVault>} o.vault
    * @param {(o: { server: string, keys: object }) => { call: Function }} [o.client]
    */
-  constructor({ vault, client = relayClient, now = () => Date.now(), log = () => {}, pollWait = 25, membersMs = 30_000, heartbeatMs = 4 * 60_000, publishDelayMs = 1_500, rotateDelayMs = 3_000 }) {
+  constructor({ vault, client = relayClient, now = () => Date.now(), log = () => {}, pollWait = 25, membersMs = 30_000, heartbeatMs = 4 * 60_000, publishDelayMs = 1_500, rotateDelayMs = 3_000, upgradeFallbackMs = 60_000 }) {
     super();
     this.vault = vault;
     this.makeClient = client;
@@ -99,6 +121,9 @@ export class Team extends EventEmitter {
     this.heartbeatMs = heartbeatMs;
     this.publishDelayMs = publishDelayMs;
     this.rotateDelayMs = rotateDelayMs;
+    // If the member elected to upgrade the team does not, the next one tries this much later, and so on.
+    this.upgradeFallbackMs = upgradeFallbackMs;
+    this.upgradeSince = null;
     this.data = { device: null, name: null, team: null, notice: null };
     this.running = false;
     this.abort = null;
@@ -127,6 +152,8 @@ export class Team extends EventEmitter {
     if (t) {
       t.version ??= 1;
       t.roster[this.me] = { ...t.roster[this.me], box: this.keys.box, kem: this.keys.kem, dsa: this.keys.dsa };
+      // What was waiting for a key or a teammate's post-quantum keys when the app closed.
+      this.unopened = Array.isArray(t.unopened) ? t.unopened.slice(-KEEP_UNOPENED) : [];
     }
     if (upgraded) await this.flush();
     if (this.data.team) this.start();
@@ -155,6 +182,9 @@ export class Team extends EventEmitter {
 
   flush() {
     clearTimeout(this.saveTimer);
+    // The cursor is saved past these, so they are saved too (the small ones), or a restart would lose them.
+    const t = this.data.team;
+    if (t) t.unopened = this.unopened.filter((m) => String(m.blob).length <= KEEP_UNOPENED_BYTES).slice(-KEEP_UNOPENED);
     return this.vault.save(this.data).catch((err) => this.log(`team vault: ${err.message}`));
   }
 
@@ -204,12 +234,15 @@ export class Team extends EventEmitter {
       return {
         key,
         name: key === this.me ? (this.data.name ?? "You") : (r?.name ?? "Not heard from yet"),
-        fingerprint: fingerprint(key),
+        // Over all four public keys for a member with post-quantum keys, so comparing it checks them too.
+        fingerprint: this.fingerprintOf(key, r),
+        // In a team from 0.1.0, what a teammate still on 0.1.0 sees for them.
+        classicFingerprint: t.version === 2 ? null : fingerprint(key),
         you: key === this.me,
         owner: Boolean(m?.owner),
         trusted: Boolean(r),
         // Whether they have post-quantum keys (v0.1.1 or later); null for someone not heard from.
-        pq: key === this.me ? true : r ? pqOf(r) : null,
+        pq: key === this.me ? true : r ? pqOf(r) || Boolean(r.vouchedId) : null,
         joinedAt: m?.joinedAt ? new Date(m.joinedAt).toISOString() : null,
         seenAt: r?.seenAt ? new Date(r.seenAt).toISOString() : null,
       };
@@ -226,20 +259,45 @@ export class Team extends EventEmitter {
         server: t.server,
         plainHttp: plainHttp(t.server),
         you: this.me,
-        fingerprint: fingerprint(this.me),
+        fingerprint: this.fingerprintOf(this.me, t.roster[this.me]),
+        classicFingerprint: t.version === 2 ? null : fingerprint(this.me),
         owner: members.find((m) => m.you)?.owner ?? t.owner === this.me,
         members,
         invites: (t.invites ?? []).filter((i) => i.expiresAt > this.now()).map((i) => ({ id: i.id, expiresAt: new Date(i.expiresAt).toISOString() })),
         generation: keyBase(t.keys, t.keyFloor),
-        // 2: hybrid post-quantum. 1: `needUpdate` teammates still have no post-quantum keys.
+        // 2: hybrid post-quantum. `needUpdate`: teammates in it with no post-quantum keys, whatever
+        // the version (in a post-quantum team they read nothing until they update).
         version: t.version ?? 1,
-        needUpdate: t.version === 2 ? 0 : members.filter((m) => m.trusted && !m.pq && (!listed.size || listed.has(m.key))).length,
+        needUpdate: members.filter((m) => m.trusted && !m.pq && (!listed.size || listed.has(m.key))).length,
       },
       teammates,
       requests: t.requests.map((r) => ({ ...r, peerName: t.roster[r.peer]?.name ?? r.peerName ?? "a former teammate" })),
       connection: this.connection,
       notice: this.data.notice,
     };
+  }
+
+  /** The fingerprint to compare for a member: over all four keys once their post-quantum keys are known. */
+  fingerprintOf(key, r) {
+    if (!pqOf(r)) return fingerprint(key);
+    try {
+      return pqFingerprint({ key, box: r.box, kem: r.kem, dsa: r.dsa });
+    } catch {
+      return fingerprint(key);
+    }
+  }
+
+  /**
+   * Who a post-quantum switch is for: each listed member's Ed25519 key and
+   * the id of all four of their public keys, sorted. Null while anyone
+   * listed (a teammate not heard from yet included) has no post-quantum
+   * keys here: then the team is not ready to switch.
+   */
+  upgradeRoster(listed = new Set((this.data.team?.members ?? []).map((m) => m.key))) {
+    const t = this.data.team;
+    const keys = [...new Set([...listed, this.me])];
+    if (!keys.every((key) => pqOf(t.roster[key]))) return null;
+    return keys.map((key) => `${key}.${memberId({ key, ...t.roster[key] })}`).sort();
   }
 
   /** A teammate's display name, or null for someone this device does not trust. */
@@ -398,6 +456,8 @@ export class Team extends EventEmitter {
     this.data.team = null;
     this.data.notice = notice;
     this.lastSent = { tasks: null, at: 0 };
+    this.unopened = [];
+    this.upgradeSince = null;
     this.persist();
   }
 
@@ -433,19 +493,19 @@ export class Team extends EventEmitter {
     t.members = members;
     const listed = new Set(members.map((m) => m.key));
     const others = Object.entries(t.roster).filter(([key]) => key !== this.me && listed.has(key));
-    // Once every teammate has post-quantum keys the new key is v2, wrapped only
+    // Once everyone listed has post-quantum keys here the new key is v2, wrapped only
     // the v2 way: in a v1 team this rotation is the upgrade, and there is no way back.
-    const v = this.pq || others.every(([, r]) => pqOf(r)) ? 2 : 1;
+    // It names the members it was made for (each one's four public keys, by id), signed
+    // both ways inside the wrap, so a teammate who counts someone else does not switch.
+    const roster = this.upgradeRoster(listed);
+    const v = this.pq || roster ? 2 : 1;
     const next = newTeamKey(keyBase(t.keys, t.keyFloor), this.me, v);
     for (const [key, r] of others) {
-      const blob = this.wrapTo(r, { kind: "key", key: next });
+      const blob = this.wrapTo(r, { kind: "key", key: next, ...(v === 2 && roster ? { roster } : {}) });
       await this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to: key, blob });
     }
     t.keys = [...t.keys, next].slice(-8);
-    if (v === 2 && !this.pq) {
-      t.version = 2;
-      this.log("team: everyone has post-quantum keys; the team is post-quantum now");
-    }
+    if (v === 2 && !this.pq) this.becamePq("everyone has post-quantum keys");
     // Invites carry no team key, so open ones keep working: a joiner gets the newest key.
     this.persist();
     await this.announce(true);
@@ -458,7 +518,7 @@ export class Team extends EventEmitter {
    * Send to the whole team (under the team key), or to one teammate:
    * sealed to their own X25519 key, so no other member can open it.
    */
-  async send(body, { to = null } = {}) {
+  async send(body, { to = null, withKey = false } = {}) {
     const t = this.mustHaveTeam();
     const from = this.me;
     const signPrivate = this.keys.signPrivate;
@@ -478,8 +538,21 @@ export class Team extends EventEmitter {
     // Every key here was discarded (its maker was removed): wait for the next one.
     if (!key) throw new Error("waiting for the team's new key");
     // A v1 team's broadcasts stay v1, so its v0.1.0 members can read them.
-    const blob = seal(key, { team: t.id, from, body, signPrivate, dsaPrivate: this.keys.dsaPrivate, v: this.pq ? 2 : 1, at: this.now() });
+    const blob = seal(key, { team: t.id, from, body, signPrivate, dsaPrivate: this.keys.dsaPrivate, v: this.pq ? 2 : 1, withKey: withKey && this.pq, at: this.now() });
     return this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to: null, blob });
+  }
+
+  /**
+   * A team from 0.1.0 is post-quantum from now on, here. Its members'
+   * post-quantum keys were exchanged under classical protection, so the
+   * person is asked to compare fingerprints again.
+   */
+  becamePq(why) {
+    const t = this.data.team;
+    t.version = 2;
+    this.upgradeSince = null;
+    this.data.notice = PQ_RECHECK;
+    this.log(`team: ${why}; the team is post-quantum now`);
   }
 
   /** Wrap a payload to one teammate: hybrid when they have post-quantum keys; v1 only to a v0.1.0 member of a v1 team. */
@@ -502,12 +575,14 @@ export class Team extends EventEmitter {
       // Still joining: only the inviter holds the one-time key this hello is sealed with.
       // Signed both ways when the inviter has post-quantum keys (always, in a post-quantum team).
       const v = this.pq || pqOf(t.roster[t.joining.inviter]) ? 2 : 1;
-      const blob = seal(t.joining.once, { team: t.id, from: this.me, body: { kind: "join", ...me }, signPrivate: this.keys.signPrivate, dsaPrivate: this.keys.dsaPrivate, v, at: this.now() });
+      // The inviter has no ML-DSA key for this device yet: it travels with the hello, under the one-time key.
+      const blob = seal(t.joining.once, { team: t.id, from: this.me, body: { kind: "join", ...me }, signPrivate: this.keys.signPrivate, dsaPrivate: this.keys.dsaPrivate, v, withKey: v === 2, at: this.now() });
       await this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to: t.joining.inviter, blob });
       return;
     }
     if (!this.teamKey()) return;
-    await this.send({ kind: "hello", ...me });
+    // It carries its ML-DSA key, for a joiner who has only the hash of this device's keys from its inviter.
+    await this.send({ kind: "hello", ...me }, { withKey: true });
     if (this.outgoing) await this.sendTasks(true);
   }
 
@@ -722,10 +797,17 @@ export class Team extends EventEmitter {
     // after a moment, in case someone else already did.
     const stay = Object.keys(t.roster).filter((key) => listed.has(key)).sort();
     if (gone.length && stay[0] === this.me) this.rotateDue = { n: keyBase(t.keys, t.keyFloor), at: this.now() + this.rotateDelayMs };
-    // The upgrade: a v1 team whose trusted members all have post-quantum keys
-    // rotates to a v2 key (rotateNow makes it v2 when it sees the same).
-    if (!this.pq && !t.joining && this.teamKey() && !this.rotateDue && stay[0] === this.me && stay.every((key) => pqOf(t.roster[key]))) {
-      this.rotateDue = { n: keyBase(t.keys, t.keyFloor), at: this.now() + this.rotateDelayMs };
+    // The upgrade: a v1 team where everyone listed has post-quantum keys here rotates
+    // to a v2 key (rotateNow makes it v2 when it sees the same). The member with the
+    // smallest key goes first; if it does not (it is offline), the next one tries
+    // upgradeFallbackMs later, and so on. Two that rotate at once land on the same
+    // generation, and every member picks the same of the two (currentKey).
+    const ready = !this.pq && !t.joining && this.teamKey() && this.upgradeRoster(listed);
+    if (!ready) this.upgradeSince = null;
+    else if (!this.rotateDue) {
+      this.upgradeSince ??= this.now();
+      const rank = [...listed].sort().indexOf(this.me);
+      this.rotateDue = { n: keyBase(t.keys, t.keyFloor), at: this.upgradeSince + this.rotateDelayMs + Math.max(0, rank) * this.upgradeFallbackMs };
     }
     if (this.rotateDue && this.now() >= this.rotateDue.at) {
       if (keyBase(t.keys, t.keyFloor) === this.rotateDue.n) await this.rotate();
@@ -796,19 +878,31 @@ export class Team extends EventEmitter {
       }
       return;
     }
-    // The joiner's ML-DSA key comes in their hello, under the one-time key only the code opens.
-    // That key is symmetric, from the code's secret, so it counts as v2 whichever code carried it.
-    const opened = open([{ ...pending, v: 2 }], m.blob, { team: t.id, from: m.from, dsa: (b) => (b?.kind === "join" ? b.dsa : null), min: this.pq ? 2 : 1 });
+    // The joiner's ML-DSA key travels in their hello's envelope, under the one-time key only
+    // the code opens: symmetric, from the code's secret, so it counts as v2 whichever code
+    // carried it, and this exchange is post-quantum end to end.
+    const opened = open([{ ...pending, v: 2 }], m.blob, { team: t.id, from: m.from, dsa: (k) => k, min: this.pq ? 2 : 1 });
     const body = opened.body ?? {};
     if (body.kind !== "join" || !isBoxKey(body.box)) return;
     const pq = pqKeys(body.kem, body.dsa);
     if (this.pq && !pq.kem) return;
+    // Signed with the key it names, and no other.
+    if (opened.v === 2 && pq.dsa !== opened.dsa) return;
     // The joiner signs when they said hello; a hello made after the invite expired is not a join.
     if (!Number.isFinite(opened.at) || opened.at > pending.expiresAt + CLOCK_SKEW_MS) return;
     t.pending = t.pending.filter((p) => p !== pending);
-    t.roster[m.from] = { name: short(body.name, 60) || "Teammate", box: body.box, ...pq, seenAt: this.now() };
+    const name = short(body.name, 60) || "Teammate";
+    t.roster[m.from] = { name, box: body.box, ...pq, seenAt: this.now() };
     this.persist();
-    const blob = this.wrapTo(t.roster[m.from], { kind: "key", key: { id: key.id, n: key.n, key: key.key, v: key.v ?? 1 } });
+    // Vouch for the joiner's keys to the team, signed both ways (in a post-quantum team), before
+    // the joiner has the key to say hello: teammates pin them from this, never from a hello alone.
+    if (pq.kem) await this.send({ kind: "member", key: m.from, name, box: body.box, ...pq });
+    // And vouch to the joiner for everyone here, inside the wrap only they open: each member's
+    // name, X25519 key and the hash of all four of their keys (the keys themselves come with
+    // their hellos, checked against it), so a team of 50 still fits in one message.
+    const members = Object.fromEntries(Object.entries(t.roster).filter(([k]) => k !== m.from).slice(0, 60)
+      .map(([k, r]) => [k, { name: r.name, box: r.box, ...(pqOf(r) ? { id: memberId({ key: k, ...r }) } : {}) }]));
+    const blob = this.wrapTo(t.roster[m.from], { kind: "key", key: { id: key.id, n: key.n, key: key.key, v: key.v ?? 1 }, members });
     await this.relay().call("POST", `/v1/teams/${t.id}/messages`, { to: m.from, blob });
     this.membersAt = 0;
     await this.announce(true);
@@ -826,11 +920,17 @@ export class Team extends EventEmitter {
     if (this.pq && ver?.v === 1) throw new Error(DOWNGRADE);
     const min = this.pq ? 2 : 1;
     const sender = t.roster[m.from];
+    // Nor, in any team, a key wrap or direct message the v1 way from someone whose post-quantum
+    // keys are pinned here. (If they sent it so, they lack this device's keys: say hello again.)
+    if (ver?.v === 1 && (ver.kind === "w" || ver.kind === "d") && pqOf(sender)) {
+      this.announce().catch(() => {});
+      throw new Error(DOWNGRADE);
+    }
     if (ver?.kind === "w") {
       if (m.to !== this.me) return;
       // A new team key, accepted only from a teammate this device already trusts.
       if (!sender) return;
-      // Signed both ways by someone whose ML-DSA key is not here yet (their hello is on its way).
+      // Signed both ways by someone whose ML-DSA key is not here yet (their inviter's word is on its way).
       if (ver.v === 2 && !isDsaKey(sender.dsa)) return this.waitForKeys(m);
       const { payload, v } = unwrap(m.blob, { team: t.id, from: m.from, ...this.mine, dsa: sender.dsa, min });
       const k = payload?.key;
@@ -839,6 +939,18 @@ export class Team extends EventEmitter {
       // A key is v2 only when it was made for v2 and came the v2 way.
       const kv = v === 2 && k.v === 2 ? 2 : 1;
       if (this.pq && kv !== 2) return;
+      const joined = Boolean(t.joining);
+      // A switch to post-quantum counts here only if it was made for the members this
+      // device counts, with the keys it has for them; otherwise nobody is cut off.
+      if (kv === 2 && !this.pq && !joined && !(await this.agreesWith(payload.roster))) {
+        this.unopened = [...this.unopened, m].slice(-200);
+        if (this.data.notice !== UPGRADE_SPLIT) {
+          this.data.notice = UPGRADE_SPLIT;
+          this.log("team: a switch to post-quantum named other members than this computer counts; it stays as it is");
+        }
+        this.persist();
+        return;
+      }
       const base = keyBase(t.keys, t.keyFloor);
       if (t.joining) {
         // The first team key comes from the inviter, whatever its generation.
@@ -847,6 +959,8 @@ export class Team extends EventEmitter {
         if (m.from !== t.joining.inviter) return;
         delete t.joining;
         t.provisional = m.from;
+        // With it, the inviter vouches for everyone it knows, keys and all.
+        this.takeVouched(payload.members, m.from);
       } else if (t.provisional && m.from !== t.provisional) {
         // The first rotation from another teammate sets the generation: it
         // may be below what the inviter claimed, never more than one ahead.
@@ -864,9 +978,9 @@ export class Team extends EventEmitter {
       // Who wrapped it is recorded here, never taken from the payload.
       t.keys = [...t.keys, { id: k.id, n: k.n, key: k.key, by: m.from, v: kv }].sort((a, b) => a.n - b.n).slice(-8);
       if (kv === 2 && !this.pq) {
-        // A teammate upgraded the team: from now on it is post-quantum here too.
-        t.version = 2;
-        this.log("team: the team is post-quantum now");
+        // A joiner had every key vouched for by its inviter under the invite's secret: nothing to compare again.
+        if (joined) t.version = 2;
+        else this.becamePq("a teammate switched it, for the same members");
       }
       if (this.data.notice === MISSED_KEY) this.data.notice = null;
       this.persist();
@@ -888,21 +1002,29 @@ export class Team extends EventEmitter {
     }
     let opened;
     try {
-      // A teammate's ML-DSA key is the one this device has for them; only a hello
-      // may bring its own (one they had none for yet), and it is pinned from then on.
-      const dsa = (b) => sender?.dsa ?? (b?.kind === "hello" ? b.dsa : null);
+      // The ML-DSA key a teammate signs with is the one pinned here for them (from the
+      // invite, or their inviter's vouch). Only for a member vouched for by the hash of
+      // their keys is the key their hello carries tried, and the hello is then checked
+      // against that hash before anything in it counts.
+      const dsa = sender?.dsa ?? (sender?.vouchedId ? (k) => k : null);
       opened = open(t.keys, m.blob, { team: t.id, from: m.from, dsa, min });
     } catch (err) {
       // From a teammate, under a key whose wrap is still on its way; or, while
-      // joining, anything before the team key arrived (teammates' hellos among it).
-      // Only a missing key is worth waiting out; a bad signature or a changed byte never opens later.
-      if ([KEY_MISSING, PQ_KEYS_MISSING].includes(err.message) && (sender || t.joining)) this.unopened = [...this.unopened, m].slice(-200);
+      // joining, anything before the team key arrived (teammates' hellos among it);
+      // or, from someone who holds the team key but whose inviter's vouch has not
+      // arrived yet. A bad signature or a changed byte never opens later.
+      const wait = (err.message === KEY_MISSING && (sender || t.joining)) || (err.message === PQ_KEYS_MISSING);
+      if (wait) this.unopened = [...this.unopened, m].slice(-200);
       throw err;
     }
     if (!sender) {
-      // A new teammate proves themselves with a message under the newest key.
+      // In a team from 0.1.0, a new teammate proves themselves with a hello under the newest key
+      // (classical: their keys are compared again after the switch). A post-quantum team never
+      // gets here: it needs an inviter's vouch first.
       if (opened.n !== this.teamKey()?.n || opened.body?.kind !== "hello") return;
     }
+    // Signed with a key the message brought: nothing but a hello, checked below, counts.
+    if (opened.v === 2 && !sender?.dsa && opened.body?.kind !== "hello") return;
     // Under the team key every member can read it: only what is meant for everyone counts.
     const body = opened.body ?? {};
     // State a teammate announces (who they are, what they share) only moves forward:
@@ -913,16 +1035,22 @@ export class Team extends EventEmitter {
       case "hello": {
         if (!isBoxKey(body.box)) return;
         const pq = pqKeys(body.kem, body.dsa);
-        // Post-quantum keys, once known, are pinned: a hello with others (or none) is not theirs.
-        if (pqOf(sender) && (pq.kem !== sender.kem || pq.dsa !== sender.dsa)) return;
+        // Post-quantum keys, once known, are pinned, and the X25519 key with them:
+        // a hello naming others (or none) is not theirs.
+        if (pqOf(sender) && (pq.kem !== sender.kem || pq.dsa !== sender.dsa || body.box !== sender.box)) return;
         if (this.pq && !pq.kem) return;
-        const isNew = !sender;
+        // Vouched for by the hash of their keys: these must be the keys, and the hello signed with them.
+        if (!pqOf(sender) && sender?.vouchedId && (!pq.kem || opened.dsa !== pq.dsa || memberId({ key: m.from, box: body.box, ...pq }) !== sender.vouchedId)) return;
+        // New here, or vouched for and heard from for the first time.
+        const isNew = !sender || !sender.seenAt;
         gained = Boolean(pq.kem) && !pqOf(sender);
-        t.roster[m.from] = { name: short(body.name, 60) || "Teammate", box: body.box, ...pq, seenAt: this.now() };
+        const { vouchedId: _id, ...rest } = sender ?? {};
+        t.roster[m.from] = { ...rest, name: short(body.name, 60) || "Teammate", box: body.box, ...pq, seenAt: this.now() };
         if (isNew) {
-          // Someone joined: look at the members (and the codes still open) on the next round.
+          // Someone joined: look at the members (and the codes still open) on the next round,
+          // and say hello back now, so they have this device's keys without waiting.
           this.membersAt = 0;
-          await this.announce();
+          await this.announce(true);
         }
         if (gained && !isNew) {
           // A teammate updated: tell them this device's post-quantum keys too, and look
@@ -930,6 +1058,20 @@ export class Team extends EventEmitter {
           this.membersAt = 0;
           await this.announce(true);
         }
+        break;
+      }
+      case "member": {
+        // A teammate vouches for someone they let in: the keys they got from them under
+        // the invite's one-time key. The first word on a member's post-quantum keys stands.
+        const key = body.key;
+        if (!isBoxKey(key) || key === this.me || (t.removed ?? []).includes(key)) return;
+        const pq = pqKeys(body.kem, body.dsa);
+        if (!pq.kem || !isBoxKey(body.box) || pqOf(t.roster[key])) return;
+        const was = t.roster[key]?.vouchedId;
+        if (was && memberId({ key, box: body.box, ...pq }) !== was) return;
+        t.roster[key] = { ...t.roster[key], name: short(body.name, 60) || t.roster[key]?.name || "Teammate", box: body.box, ...pq, vouchedId: undefined, seenAt: t.roster[key]?.seenAt ?? null, vouchedBy: m.from };
+        gained = true;
+        this.membersAt = 0;
         break;
       }
       case "tasks": {
@@ -942,8 +1084,31 @@ export class Team extends EventEmitter {
         return;
     }
     this.persist();
-    // What they sent signed both ways before this hello arrived can be opened now.
+    // What was signed both ways before these keys were here can be opened now.
     if (gained) await this.retryUnopened();
+  }
+
+  /** The members (and keys) an inviter vouched for in a joiner's first key wrap; pinned ones stay as they are. */
+  takeVouched(members, by) {
+    const t = this.data.team;
+    if (!members || typeof members !== "object" || Array.isArray(members)) return;
+    for (const [key, e] of Object.entries(members).slice(0, 60)) {
+      if (!isBoxKey(key) || key === this.me || (t.removed ?? []).includes(key) || !isBoxKey(e?.box) || pqOf(t.roster[key])) continue;
+      const vouchedId = typeof e.id === "string" && /^[A-Za-z0-9_-]{43}$/.test(e.id) ? e.id : undefined;
+      t.roster[key] = { ...t.roster[key], name: short(e.name, 60) || t.roster[key]?.name || "Teammate", box: e.box, vouchedId, seenAt: t.roster[key]?.seenAt ?? null, vouchedBy: by };
+    }
+  }
+
+  /** Whether a switch to post-quantum names exactly the members (and keys) this device counts; looks at the relay's list once more if not. */
+  async agreesWith(roster) {
+    const t = this.data.team;
+    if (!Array.isArray(roster) || roster.length > 200 || !roster.every((s) => typeof s === "string" && s.length <= 100)) return false;
+    const theirs = [...roster].sort().join(",");
+    if (this.upgradeRoster()?.join(",") === theirs) return true;
+    const { members } = await this.relay().call("GET", `/v1/teams/${t.id}/members`);
+    if (this.data.team !== t) return false;
+    t.members = members;
+    return this.upgradeRoster()?.join(",") === theirs;
   }
 
   /** A message signed by a teammate whose ML-DSA key is not here yet: kept until their hello brings it. */

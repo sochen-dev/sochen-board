@@ -9,12 +9,13 @@ sealed on members' own computers with a team key the relay never sees.
 - **No accounts.** A team is a random id; a member is an Ed25519 public key.
   Every request is signed (method, path, a hash of the body, the time and a
   nonce); a request more than five minutes off the relay's clock, or one it
-  has seen before, is refused.
+  has seen before, is refused. These signatures stay Ed25519 while what
+  members seal is hybrid post-quantum; `src/protocol.mjs` says why.
 - **A mailbox per team.** Messages wait until every member has read past
   them (each member's cursor), or 30 days, then are deleted. Apps wait for
   new messages with a long poll of up to 30 seconds.
 - **Limits.** 320 KiB per request, 300 KiB per message, 64 MiB waiting per
-  team, 50 members, 20 open invites, and a rate limit per key and per
+  team, 16 KiB per invite, 50 members, 20 open invites, and a rate limit per key and per
   address.
 - **Leaving deletes.** A member who leaves, or is removed by the team's
   owner, takes their messages, the messages addressed to them and their

@@ -6,6 +6,14 @@
  * scenario:
  *
  *   "slow"   the run takes a while before its test run (for stop tests)
+ *   "limit-hit:<s>"  the request is refused at the usage limit, in Codex's
+ *            words: an `error` event, then `turn.failed`, both saying
+ *            "You’ve hit your usage limit. … try again at <h:mm AM>."
+ *            (<s> seconds from now); exit 1
+ *   "limit-later"    the same, but Codex does not say when ("try again later.")
+ *
+ * `turn.completed` carries the thread's token total, as Codex's does: a
+ * new thread's first run 120 in / 9 out, a resumed one's 240 / 18.
  *
  * The reply says which thread it ran in and whether it was resumed:
  * "thread-fake-1 (resumed): <prompt>".
@@ -47,12 +55,22 @@ process.stdin.on("end", async () => {
   text = text.trim();
   send({ type: "thread.started", thread_id: thread });
   send({ type: "turn.started" });
+  const limit = /limit-hit:(\d+)/.exec(text);
+  if (limit || text.includes("limit-later")) {
+    const at = new Date(Date.now() + Number(limit?.[1] ?? 0) * 1000);
+    const clock = `${at.getHours() % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")} ${at.getHours() < 12 ? "AM" : "PM"}`;
+    const message = `You’ve hit your usage limit. Upgrade to Pro (https://example.invalid/pro), visit https://example.invalid/usage to purchase more credits or try again ${limit ? `at ${clock}` : "later"}.`;
+    send({ type: "error", message });
+    send({ type: "turn.failed", error: { message } });
+    process.exitCode = 1;
+    return;
+  }
   send({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: "On it." } });
   await sleep(text.includes("slow") ? 1500 : 30);
   send({ type: "item.started", item: { id: "item_1", type: "command_execution", command: "pnpm test", status: "in_progress" } });
   send({ type: "item.completed", item: { id: "item_1", type: "command_execution", command: "pnpm test", aggregated_output: "      Tests  11 passed (11)", exit_code: 0, status: "completed" } });
   send({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: `${thread}${resumed ? " (resumed)" : ""}: ${text}` } });
-  send({ type: "turn.completed", usage: { output_tokens: 9 } });
+  send({ type: "turn.completed", usage: resumed ? { input_tokens: 240, cached_input_tokens: 0, output_tokens: 18 } : { input_tokens: 120, cached_input_tokens: 0, output_tokens: 9 } });
 });
 
 process.on("SIGTERM", () => process.exit(143));

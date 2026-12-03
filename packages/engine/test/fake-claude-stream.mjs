@@ -16,6 +16,20 @@
  *   "reply:"       the reply is "Done: <the prompt>", to tell turns apart
  *   "crash-now"    the process exits with code 3 mid-turn
  *
+ * Plan usage and limits, in the shapes Claude Code 2.1 sends them on a
+ * subscription login (a `rate_limit_event` after the request; a refused
+ * one is an assistant message with `error: "rate_limit"`, the 2.1
+ * `api_error: "usage_limit_reached"` and its `rate_limit_info`, and a
+ * result with `is_error`):
+ *   "usage:<n>"        the 5-hour window is at <n>% (the weekly at half that),
+ *                      resetting in an hour; the turn goes on as usual
+ *   "limit-hit:<s>"    the request is refused: the 5-hour limit, resetting
+ *                      in <s> seconds; the turn ends at once
+ *   "limit-text"       a refusal an older build words only in text:
+ *                      "You've hit your session limit · resets <h:mm>pm"
+ *   "limit-once:<s>"   like limit-hit, but only the first time this process
+ *                      sees it; asked again, the turn goes on as usual
+ *
  * And for an interrupt, by the stopped turn's prompt (as Claude Code 2.1
  * does unless it says otherwise: `cancel_queued` cancels the messages not
  * taken yet, and the answer lists them under `cancelled`):
@@ -74,6 +88,7 @@ async function turn(first) {
   const text = textOf(first);
   current = text;
   if (text.includes("crash-now")) process.exit(3);
+  if (limitScenario(text)) return endTurn();
   const heard = [];
   // "late": messages written during this turn arrive too late for it.
   const take = () => (text.includes("late") ? [] : takeInbox());
@@ -115,6 +130,58 @@ async function turn(first) {
   send({ type: "assistant", session_id: SID, message: { role: "assistant", content: [{ type: "text", text: reply }], usage: { output_tokens: 8 } } });
   send({ type: "result", subtype: "success", is_error: false, session_id: SID, num_turns: 1, total_cost_usd: 0.0042, usage: { output_tokens: 20 } });
   endTurn();
+}
+
+let limitedOnce = false;
+const clock = (ms) => {
+  const d = new Date(ms);
+  const h = d.getHours() % 12 || 12;
+  return `${h}:${String(d.getMinutes()).padStart(2, "0")}${d.getHours() < 12 ? "am" : "pm"}`;
+};
+
+/** The usage and limit scenarios; true when the turn was refused and is over. */
+function limitScenario(text) {
+  const usage = /usage:(\d+)/.exec(text);
+  const now = Math.floor(Date.now() / 1000);
+  if (usage) {
+    const used = Number(usage[1]) / 100;
+    const resetsAt = now + 3600;
+    send({
+      type: "rate_limit_event",
+      session_id: SID,
+      rate_limit_info: {
+        status: used >= 0.8 ? "allowed_warning" : "allowed",
+        resetsAt,
+        rateLimitType: "five_hour",
+        utilization: used,
+        unifiedWindows: {
+          five_hour: { utilization: used, resetsAt, status: used >= 0.8 ? "allowed_warning" : "allowed" },
+          seven_day: { utilization: used / 2, resetsAt: now + 4 * 86400, status: "allowed" },
+        },
+      },
+    });
+    return false;
+  }
+  const hit = /limit-(hit|once):(\d+)/.exec(text);
+  const worded = text.includes("limit-text");
+  if (!hit && !worded) return false;
+  if (hit?.[1] === "once" && limitedOnce) return false;
+  limitedOnce = true;
+  const resetsAt = now + Number(hit?.[2] ?? 3600);
+  const line = `You've hit your session limit · resets ${clock(resetsAt * 1000)}`;
+  const info = { status: "rejected", resetsAt, rateLimitType: "five_hour", utilization: 1, isUsingOverage: false };
+  if (hit) {
+    send({ type: "rate_limit_event", session_id: SID, rate_limit_info: { ...info, unifiedWindows: { five_hour: { utilization: 1, resetsAt, status: "rejected" }, seven_day: { utilization: 0.6, resetsAt: now + 4 * 86400, status: "allowed" } } } });
+  }
+  send({
+    type: "assistant",
+    session_id: SID,
+    error: "rate_limit",
+    ...(hit ? { is_api_error_message: true, api_error: "usage_limit_reached", api_error_params: { rate_limit_info: info, plan_limit_line: line } } : {}),
+    message: { role: "assistant", content: [{ type: "text", text: line }] },
+  });
+  send({ type: "result", subtype: "success", is_error: true, result: line, session_id: SID, num_turns: 1, usage: { input_tokens: 0, output_tokens: 0 } });
+  return true;
 }
 
 /** A message that came in too late for the turn starts the next one. */

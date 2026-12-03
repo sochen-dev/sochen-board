@@ -55,6 +55,7 @@ import { verifyRepo } from "./verify.mjs";
 import { createWorktree, git, mergeWorktree, removeWorktree, repoRoot, worktreeChanges } from "./worktree.mjs";
 import { DevRun } from "./dev-run.mjs";
 import { PortBlocks, portEnv } from "./ports.mjs";
+import { PlanLimits, limitFromText, readLimitFrame } from "./plan-limits.mjs";
 import { createAcpDriver } from "./drivers/acp.mjs";
 import { claudeSpec, createClaudeDriver } from "./drivers/claude.mjs";
 import { codexSpec, createCodexExecDriver } from "./drivers/codex-exec.mjs";
@@ -354,6 +355,11 @@ function launchOf(agent, driver) {
   return resolveAgent(FLEET_AGENTS[agent]?.acp ?? agent);
 }
 
+/** What a task's agent is told when its turn was cut short by a usage limit that has since reset. */
+export const LIMIT_RESUME_PROMPT =
+  "Your last turn stopped because a usage limit was reached. The limit has reset now. " +
+  "Check what is already done (git status, the files you were changing) and carry on with the task from where you stopped.";
+
 export class AgentSession extends EventEmitter {
   constructor({
     id,
@@ -377,10 +383,23 @@ export class AgentSession extends EventEmitter {
     step = null,
     policy = policyFor(agent),
     inbox = null,
+    limits = null,
+    // A reset nearer than `floorMs` is not waited on by itself (the person
+    // resumes); the queue looks again `slackMs` after a reset. Tests shorten them.
+    limitTiming = { floorMs: 60_000, slackMs: 5_000 },
     log = () => {},
   }) {
     super();
     this.id = id;
+    // The fleet's plan limits (plan-limits.mjs): what this agent reports
+    // feeds them, and a limit holds this task's queued steps.
+    this.limits = limits;
+    this.limitTiming = limitTiming;
+    this.turnLimit = null; // a limit hit the agent reported in the turn under way or just ended
+    this.turnTokens = null; // { input, output } as the agent reported them for that turn
+    this.tokenTotal = null; // Codex reports its thread's total: the last one seen
+    this.resumed = Boolean(resume);
+    this.limitTimer = null;
     this.name = name;
     // The person typed this name (New task). Only such a name is shared with a team.
     this.named = Boolean(named);
@@ -581,7 +600,43 @@ export class AgentSession extends EventEmitter {
     this.evidence = report.evidence;
     this.validations = report.validations;
     this.lastActivityAt = now();
+    for (const obs of readLimitFrame(this.driverKind, dir, msg)) this.sawLimit(obs);
     this.changed();
+  }
+
+  /** Something the agent reported about its plan, its limits or its tokens. */
+  sawLimit(obs) {
+    if (obs.type === "tokens") {
+      let { input, output } = obs;
+      if (obs.total) {
+        // Codex's thread total: this turn's is what it grew by. The first
+        // total of a thread resumed from before is not this app's to count.
+        const before = this.tokenTotal;
+        this.tokenTotal = { input, output };
+        if (!before && this.resumed) return;
+        if (before && input >= before.input && output >= before.output) {
+          input -= before.input;
+          output -= before.output;
+        }
+      }
+      this.turnTokens = { input: (this.turnTokens?.input ?? 0) + input, output: (this.turnTokens?.output ?? 0) + output };
+      return;
+    }
+    if (obs.type === "limit") {
+      // A second report of the same hit keeps the reset time the first one had.
+      // The fleet's limits keep it (and the journal hears it from them); the turn's event carries it too.
+      this.turnLimit = { ...obs, resetsAt: obs.resetsAt ?? this.turnLimit?.resetsAt ?? null };
+    }
+    this.limits?.observe(this.agent, obs);
+  }
+
+  /** A turn that failed: an agent whose only word is its error (an ACP agent's) may say there that it hit a limit. */
+  errorLimit(text) {
+    if (this.turnLimit || !text) return;
+    const hit = limitFromText(text);
+    if (!hit) return;
+    const source = this.driverKind === "claude" ? "claude-error" : this.driverKind === "codex-exec" ? "codex-error" : "agent-error";
+    this.sawLimit({ type: "limit", source, ...hit });
   }
 
   onPermission(p) {
@@ -618,12 +673,16 @@ export class AgentSession extends EventEmitter {
     this.verified = null;
     this.evidence = freshEvidence();
     this.validations = [];
+    this.turnLimit = null;
+    this.turnTokens = null;
+    this.clearLimitTimer();
     if (steer) this.onFrame("c2a", { type: "steer", how: steer });
     this.driver
       .prompt(text)
       .then((r) => {
         this.stopReason = r?.stopReason ?? "end_turn";
         if (r?.error) this.error = r.error;
+        if (this.stopReason === "error") this.errorLimit(r?.error);
         if (this.status === "working" || this.status === "blocked") {
           this.pendingPermission = null;
           return this.afterTurn();
@@ -635,6 +694,7 @@ export class AgentSession extends EventEmitter {
           this.stopReason = "error";
           this.evidence.errors++;
           this.log(`turn failed: ${err.message}`);
+          this.errorLimit(err.message);
           return this.afterTurn();
         }
         this.changed();
@@ -672,6 +732,10 @@ export class AgentSession extends EventEmitter {
       verdict: this.verified?.verdict ?? null,
       stopReason: this.stopReason,
       ms: this.turnStartedAt ? Date.now() - Date.parse(this.turnStartedAt) : 0,
+      // Which agent, and what it reported for this turn: its tokens, and a limit it hit.
+      agentId: this.agent,
+      ...(this.turnTokens ? { tokens: this.turnTokens } : {}),
+      ...(this.turnLimit && this.stopReason !== "end_turn" ? { limit: { window: this.turnLimit.window ?? null, resetsAt: this.turnLimit.resetsAt ?? null, source: this.turnLimit.source } } : {}),
       ...(after ? { steered: true } : {}),
     });
     if (after) {
@@ -693,15 +757,98 @@ export class AgentSession extends EventEmitter {
         this.prompt(next, { by: "queue" });
         return;
       }
-      this.held = { reason: gate.reason };
-      this.emit("event", { type: "held", reason: gate.reason });
+      this.hold(gate);
     }
     this.changed();
   }
 
-  /** May the next queued prompt go out on its own? */
-  gate() {
+  /**
+   * Hold the queue. A hold for a limit waits for its reset: the timer
+   * looks again a few seconds after it. A reset that is unknown, already
+   * past or under a minute away is never waited on by itself (the person
+   * resumes), so a limit can never turn into a quick loop of retries.
+   */
+  hold(gate) {
+    if (!gate.limit) {
+      this.clearLimitTimer();
+      this.held = { reason: gate.reason };
+      this.emit("event", { type: "held", reason: gate.reason });
+      return;
+    }
+    const until = gate.until && Date.parse(gate.until) > Date.now() + this.limitTiming.floorMs ? gate.until : null;
+    this.held = { reason: gate.reason, limit: true, until, kind: gate.kind ?? "limit" };
+    this.emit("event", { type: "held", reason: gate.reason, limit: true, until });
+    this.clearLimitTimer();
+    if (until) {
+      this.limitTimer = setTimeout(() => {
+        this.limitTimer = null;
+        this.resumeAfterLimit();
+      }, Math.min(Date.parse(until) - Date.now() + this.limitTiming.slackMs, 2_147_000_000));
+      this.limitTimer.unref?.();
+    }
+  }
+
+  clearLimitTimer() {
+    if (this.limitTimer) clearTimeout(this.limitTimer);
+    this.limitTimer = null;
+  }
+
+  /**
+   * After a limit's reset (or the person's Resume now, `force`), carry on:
+   * a turn the limit cut short continues first, then the queue goes on as
+   * after any turn. Nothing happens while the agent is still paused, for
+   * an agent the person drives, or with nothing queued. True when a prompt
+   * went out.
+   */
+  resumeAfterLimit({ force = false } = {}) {
+    if (!this.held?.limit || this.status !== "done" || this.interactive || this.cancelled) return false;
+    if (!force) {
+      if (!this.held.until || Date.parse(this.held.until) > Date.now()) return false;
+      const still = this.limits?.pausedFor(this.agent);
+      if (still) {
+        // Another window is still at its limit or cap: wait for that one.
+        this.hold({ reason: still.reason, limit: true, until: still.until, kind: still.kind });
+        this.changed();
+        return false;
+      }
+    }
+    const cut = this.turnLimit && this.stopReason !== "end_turn";
+    if (cut) {
+      this.log("limit reset: continuing the turn it cut short");
+      this.emit("event", { type: "limit-resumed", agentId: this.agent });
+      this.prompt(LIMIT_RESUME_PROMPT, { by: "queue" });
+      return true;
+    }
+    if (!this.queue.length) {
+      this.held = null;
+      this.changed();
+      return false;
+    }
+    const gate = this.gate({ limits: false });
+    if (!gate.open) {
+      this.hold(gate);
+      this.changed();
+      return false;
+    }
+    this.emit("event", { type: "limit-resumed", agentId: this.agent });
+    this.emit("event", { type: "queue-sent", reason: gate.reason });
+    this.prompt(this.queue.shift(), { by: "queue" });
+    return true;
+  }
+
+  /** May the next queued prompt go out on its own? `limits`: false leaves the agent's plan limits out. */
+  gate({ limits = true } = {}) {
     if (this.interactive) return { open: false, reason: "you drive this agent, so nothing is sent on its own" };
+    if (limits) {
+      // A limit the turn hit, or one the agent (or the person's cap) says still holds: wait for its reset.
+      const paused = this.limits?.pausedFor(this.agent) ?? null;
+      if (this.turnLimit && this.stopReason !== "end_turn") {
+        const until = paused?.until ?? this.turnLimit.resetsAt ?? null;
+        const reason = paused?.reason ?? `${this.label} reached a usage limit${until ? "" : " and did not say when it resets"}`;
+        return { open: false, limit: true, kind: "limit", until, reason };
+      }
+      if (paused) return { open: false, limit: true, kind: paused.kind, until: paused.until, reason: paused.reason };
+    }
     if (this.stopReason === "error") return { open: false, reason: "the turn ended with an error" };
     if (this.stopReason === "cancelled") return { open: false, reason: "the turn was stopped" };
     if (this.assistant) return { open: false, reason: "waiting for you to read the reply" };
@@ -950,6 +1097,7 @@ export class AgentSession extends EventEmitter {
 
   close() {
     this.devRun?.stop();
+    this.clearLimitTimer();
     if (this.status !== "exited" && this.status !== "error") {
       this.status = "exited";
       this.endedAt = now();
@@ -979,6 +1127,8 @@ export class AgentSession extends EventEmitter {
       verified: this.verified,
       queue: [...this.queue],
       held: this.held,
+      // Whether automation waits for this agent now (its limit, or the person's cap), and until when.
+      limit: this.limits?.pausedFor(this.agent) ?? null,
       steer: this.steering,
       stopping: Boolean(this.stopping && this.afterStop),
       assistant: this.assistant,
@@ -1033,10 +1183,17 @@ export class AgentSession extends EventEmitter {
 }
 
 export class Fleet extends EventEmitter {
-  constructor({ record = true, recordDir, log = () => {}, defaults = {}, policy = policyFor } = {}) {
+  constructor({ record = true, recordDir, log = () => {}, defaults = {}, policy = policyFor, limits = null, limitTiming = undefined } = {}) {
     super();
+    this.limitTiming = limitTiming;
     // Which agents may run on their own; a parameter only so tests can name one.
     this.policy = policy;
+    // Every agent's plan usage and limits, from what the agents report (plan-limits.mjs).
+    this.limits = limits ?? new PlanLimits({ label: (a) => FLEET_AGENTS[a]?.label ?? labelOf(a) });
+    // A pause that ended (a reset, the person's Resume now): queues held for it go on.
+    this.limits.on("reset", (agent) => {
+      for (const s of this.sessions.values()) if (s.agent === agent) s.resumeAfterLimit();
+    });
     this.record = record;
     this.recordDir = recordDir;
     this.log = log;
@@ -1113,6 +1270,8 @@ export class Fleet extends EventEmitter {
       step,
       policy: this.policy(agent),
       inbox,
+      limits: this.limits,
+      ...(this.limitTiming ? { limitTiming: this.limitTiming } : {}),
       log: this.log,
     });
     if (parked) {
@@ -1167,6 +1326,22 @@ export class Fleet extends EventEmitter {
       await removeWorktree(wt);
       throw err;
     }
+  }
+
+  /**
+   * The person says `agent` may go again (Resume now): its limit hit is set
+   * aside, and its tasks held for a limit carry on. A cap of the person's
+   * still holds until they change it.
+   */
+  resumeAgent(agent) {
+    this.limits.clear(agent);
+    let sent = 0;
+    for (const s of this.sessions.values()) {
+      if (s.agent !== agent || !s.held?.limit) continue;
+      if (this.limits.pausedFor(agent)) continue;
+      if (s.resumeAfterLimit({ force: true })) sent++;
+    }
+    return sent;
   }
 
   get(id) {

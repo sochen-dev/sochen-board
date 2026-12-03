@@ -16,6 +16,11 @@
  *               a key
  *       "keys"  the reply names the known vendor key variables that reached
  *               it, never their values
+ *       "usage" it reports its context and cost with ACP's standard
+ *               usage_update (used 53000 of 200000, cost 0.05 USD)
+ *       "limit-error"  the prompt fails with a JSON-RPC error whose text
+ *               says a usage limit was hit and resets in 2 hours (ACP has
+ *               no standard field for that: the text is all there is)
  *   session/cancel  → the in-flight prompt ends with "cancelled"
  *
  * Sign-in and modes, set by the test through the environment:
@@ -61,6 +66,13 @@ async function runTurn(req) {
   const sessionId = req.params?.sessionId;
   const text = (req.params?.prompt ?? []).map((b) => b.text ?? "").join(" ");
   inflight = { id: req.id, cancelled: false };
+
+  if (text.includes("limit-error")) {
+    send({ jsonrpc: "2.0", id: req.id, error: { code: -32603, message: "Usage limit reached for your plan. Try again in 2 hours." } });
+    inflight = null;
+    return;
+  }
+  if (text.includes("usage")) update(sessionId, { sessionUpdate: "usage_update", used: 53000, size: 200000, cost: { amount: 0.05, currency: "USD" } });
 
   if (text.includes("drift") && modes && process.env.FAKE_ACP_DRIFT) {
     modes.currentModeId = process.env.FAKE_ACP_DRIFT;

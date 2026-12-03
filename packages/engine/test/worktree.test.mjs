@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileDiffText, gitCapped, taskDiff, parseDiff } from "../src/diff.mjs";
-import { GIT_INSTALL_URL, GIT_MISSING, NO_COMMITS, applyPatch, checkBranchName, commitIn, createWorktree, git, gitVersion, hasCommits, mergeWorktree, removeWorktree, repoRoot, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
+import { GIT_INSTALL_URL, GIT_MISSING, NO_COMMITS, applyPatch, checkBranchName, commitIn, commitTaskWork, createWorktree, git, gitVersion, hasCommits, mergeWorktree, pushBranch, remoteUrl, removeWorktree, repoRoot, sweepWorktrees, worktreeChanges, worktreePatch } from "../src/worktree.mjs";
 
 async function repo() {
   const dir = await mkdtemp(join(tmpdir(), "sochen-repo-"));
@@ -26,6 +26,37 @@ async function repo() {
   const root = await mkdtemp(join(tmpdir(), "sochen-wt-"));
   return { dir, root };
 }
+
+test("a task's branch is pushed with the person's git, its work committed first, and never forced", async () => {
+  const { dir, root } = await repo();
+  const remote = await mkdtemp(join(tmpdir(), "sochen-remote-"));
+  await git(remote, ["init", "-q", "--bare", "-b", "main"]);
+  await git(dir, ["remote", "add", "origin", remote]);
+  assert.equal(await remoteUrl(dir), remote);
+  assert.equal(await remoteUrl(dir, "upstream"), null);
+  const wt = await createWorktree({ cwd: dir, id: "p1", root });
+  await writeFile(join(wt.path, "b.txt"), "two\n");
+  const head = await commitTaskWork(wt, "work in progress");
+  assert.match(head, /^[0-9a-f]{40}$/);
+  assert.equal(await git(wt.path, ["status", "--porcelain", "--untracked-files=no"]), "");
+  assert.ok(!(await git(wt.path, ["show", "--name-only", "--format=", "HEAD"])).includes("node_modules"), "the linked dependencies are not committed");
+  const pushed = await pushBranch(wt);
+  assert.deepEqual(pushed, { sha: head, remote: "origin", branch: "sochen/p1" });
+  assert.equal(await git(remote, ["rev-parse", "refs/heads/sochen/p1"]), head);
+
+  // Someone else moves the remote branch: the next push is refused, and the remote keeps their commit.
+  const other = await mkdtemp(join(tmpdir(), "sochen-other-"));
+  await git(other, ["clone", "-q", "-b", "sochen/p1", remote, "."]);
+  await git(other, ["-c", "user.name=O", "-c", "user.email=o@example.invalid", "commit", "-q", "--allow-empty", "-m", "theirs"]);
+  await git(other, ["push", "-q", "origin", "sochen/p1"]);
+  const theirs = await git(other, ["rev-parse", "HEAD"]);
+  await writeFile(join(wt.path, "b.txt"), "three\n");
+  await commitTaskWork(wt, "more");
+  await assert.rejects(pushBranch(wt), /never force-pushes, so nothing was pushed/);
+  assert.equal(await git(remote, ["rev-parse", "refs/heads/sochen/p1"]), theirs);
+  await assert.rejects(pushBranch(wt, { remote: "--force" }), /not a remote name/);
+  await removeWorktree(wt);
+});
 
 test("a task's worktree is a separate checkout with dependencies linked in", async () => {
   const { dir, root } = await repo();

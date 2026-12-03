@@ -222,6 +222,52 @@ async function snapshot(wt, message) {
   return true;
 }
 
+/**
+ * Commit what the agent left in the worktree onto the task's branch (as a
+ * merge would), and give the branch's head: the commit a push sends.
+ */
+export async function commitTaskWork(wt, message) {
+  await snapshot(wt, message);
+  return git(wt.path, ["rev-parse", "HEAD"]);
+}
+
+/** The address `remote` fetches from, or null when there is no such remote. */
+export function remoteUrl(repo, remote = "origin") {
+  return git(repo, ["remote", "get-url", remote]).then((u) => u || null, () => null);
+}
+
+/** Git asks nobody for a password: a push with no stored credentials fails instead of hanging. */
+const NO_PROMPT = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+
+/**
+ * Push the task's branch to `remote`, with the person's own git and their
+ * own credentials (a credential helper, an SSH key). Never forced: no
+ * --force and no "+" in the refspec, so a remote branch with commits the
+ * task does not have is refused, never overwritten. Returns the commit
+ * pushed.
+ */
+export async function pushBranch(wt, { remote = "origin", timeout = 120_000 } = {}) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(remote)) throw new Error(`"${remote}" is not a remote name`);
+  const sha = await git(wt.path, ["rev-parse", "HEAD"]);
+  const ref = `refs/heads/${wt.branch}`;
+  try {
+    // Without git's advice, the line that says why is among the last ones git() keeps.
+    const quiet = ["advice.pushUpdateRejected", "advice.pushNonFFCurrent", "advice.pushNonFFMatching", "advice.pushFetchFirst", "advice.pushNeedsForce"].flatMap((k) => ["-c", `${k}=false`]);
+    await git(wt.path, [...quiet, "push", remote, `${ref}:${ref}`], { timeout, env: NO_PROMPT });
+  } catch (err) {
+    const why = String(err.message);
+    if (/remote rejected/i.test(why)) throw new Error(`${remote} refused the push: ${why}`);
+    if (/\[rejected\]|non-fast-forward|fetch first|stale info/i.test(why)) {
+      throw new Error(`${remote} already has commits on ${wt.branch} that this task does not; Sochen Board never force-pushes, so nothing was pushed`);
+    }
+    if (/terminal prompts disabled|could not read (Username|Password)|Authentication failed|Permission denied|403/i.test(why)) {
+      throw new Error(`git could not sign in to ${remote}. Pushing uses your own git credentials (a credential helper or an SSH key); push once from a terminal to set them up. (${why})`);
+    }
+    throw new Error(`the push to ${remote} failed: ${why}`);
+  }
+  return { sha, remote, branch: wt.branch };
+}
+
 const MAX_PATHS = 200;
 
 /**

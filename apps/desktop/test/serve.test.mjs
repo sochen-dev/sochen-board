@@ -8,7 +8,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TOKEN_HEADER, fileFor, onOrigin, servePages } from "../main/serve.mjs";
+import { TOKEN_HEADER, byteRange, fileFor, onOrigin, servePages } from "../main/serve.mjs";
 
 const get = (port, path, headers = {}) =>
   new Promise((resolve, reject) => {
@@ -66,4 +66,85 @@ test("a URL is on the pages' origin only when its parsed origin is exactly that"
   assert.equal(onOrigin("https://localhost:4000/", own), false);
   assert.equal(onOrigin("not a url", own), false);
   assert.equal(onOrigin("http://localhost:4000/", ""), false);
+});
+
+/** A request that keeps the body's bytes and every header. */
+const fetchRaw = (port, path, headers = {}, method = "GET") =>
+  new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, path, headers, method }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+
+test("media is served with its type and byte ranges, so the tour's video can seek", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-serve-media-"));
+  const root = join(dir, "renderer");
+  await mkdir(join(root, "tour"), { recursive: true });
+  const bytes = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
+  await writeFile(join(root, "tour", "tour.mp4"), bytes);
+  await writeFile(join(root, "tour", "poster.webp"), Buffer.from("RIFF\0\0\0\0WEBPVP8 "));
+  await writeFile(join(dir, "secret.mp4"), "not for pages");
+  const server = await servePages({ root, token: "t0k3n", csp: "default-src 'self'" });
+  t.after(async () => {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const ok = { [TOKEN_HEADER]: "t0k3n" };
+
+  const whole = await fetchRaw(server.port, "/tour/tour.mp4", ok);
+  assert.equal(whole.status, 200);
+  assert.equal(whole.headers["content-type"], "video/mp4");
+  assert.equal(whole.headers["accept-ranges"], "bytes");
+  assert.equal(whole.headers["content-length"], "1000");
+  assert.deepEqual(whole.body, bytes);
+  assert.equal((await fetchRaw(server.port, "/tour/poster.webp", ok)).headers["content-type"], "image/webp");
+
+  const part = await fetchRaw(server.port, "/tour/tour.mp4", { ...ok, range: "bytes=100-199" });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers["content-type"], "video/mp4");
+  assert.equal(part.headers["content-range"], "bytes 100-199/1000");
+  assert.equal(part.headers["content-length"], "100");
+  assert.equal(part.headers["x-content-type-options"], "nosniff");
+  assert.equal(part.headers["content-security-policy"], "default-src 'self'");
+  assert.deepEqual(part.body, bytes.subarray(100, 200));
+
+  const rest = await fetchRaw(server.port, "/tour/tour.mp4", { ...ok, range: "bytes=900-" });
+  assert.equal(rest.headers["content-range"], "bytes 900-999/1000");
+  assert.deepEqual(rest.body, bytes.subarray(900));
+  const tail = await fetchRaw(server.port, "/tour/tour.mp4", { ...ok, range: "bytes=-10" });
+  assert.equal(tail.headers["content-range"], "bytes 990-999/1000");
+  assert.deepEqual(tail.body, bytes.subarray(990));
+
+  const past = await fetchRaw(server.port, "/tour/tour.mp4", { ...ok, range: "bytes=1000-" });
+  assert.equal(past.status, 416);
+  assert.equal(past.headers["content-range"], "bytes */1000");
+  assert.equal(past.body.length, 0);
+
+  const head = await fetchRaw(server.port, "/tour/tour.mp4", { ...ok, range: "bytes=0-1" }, "HEAD");
+  assert.equal(head.status, 206);
+  assert.equal(head.headers["content-range"], "bytes 0-1/1000");
+  assert.equal(head.body.length, 0);
+
+  // The token and the folder come first: a range changes neither.
+  assert.equal((await fetchRaw(server.port, "/tour/tour.mp4", { range: "bytes=0-1" })).status, 403);
+  assert.equal((await fetchRaw(server.port, "/../secret.mp4", { ...ok, range: "bytes=0-1" })).status, 404);
+});
+
+test("byteRange reads one range of bytes; anything else is the whole file", () => {
+  assert.deepEqual(byteRange("bytes=0-0", 10), { start: 0, end: 0 });
+  assert.deepEqual(byteRange("bytes=2-", 10), { start: 2, end: 9 });
+  assert.deepEqual(byteRange("bytes=5-500", 10), { start: 5, end: 9 }, "an end past the file stops at its last byte");
+  assert.deepEqual(byteRange("bytes=-3", 10), { start: 7, end: 9 });
+  assert.deepEqual(byteRange("bytes=-30", 10), { start: 0, end: 9 });
+  assert.equal(byteRange("bytes=10-", 10), "unsatisfiable");
+  assert.equal(byteRange("bytes=-0", 10), "unsatisfiable");
+  assert.equal(byteRange(undefined, 10), null);
+  assert.equal(byteRange("bytes=5-2", 10), null, "an end before the start is ignored");
+  assert.equal(byteRange("bytes=0-1,4-5", 10), null, "several ranges get the whole file");
+  assert.equal(byteRange("items=0-1", 10), null);
+  assert.equal(byteRange("bytes=-", 10), null);
 });

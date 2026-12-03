@@ -24,7 +24,39 @@ const TYPES = {
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".json": "application/json",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
 };
+
+/**
+ * The bytes a single-range `Range` header asks for in a file of `size`
+ * bytes: `{ start, end }` (inclusive), `"unsatisfiable"`, or null to send
+ * the whole file (no header, a unit other than bytes, or several ranges,
+ * which a server may answer in full). The <video> element seeks with
+ * these, so the tour can jump to any point.
+ */
+export function byteRange(header, size) {
+  if (!header) return null;
+  const m = /^bytes=\s*(\d*)\s*-\s*(\d*)\s*$/.exec(String(header));
+  if (!m) return null;
+  const [, from, to] = m;
+  if (!from && !to) return null;
+  let start;
+  let end;
+  if (!from) {
+    // The last `to` bytes.
+    const n = Number(to);
+    if (n === 0) return "unsatisfiable";
+    start = Math.max(0, size - n);
+    end = size - 1;
+  } else {
+    start = Number(from);
+    end = to ? Math.min(Number(to), size - 1) : size - 1;
+    if (to && Number(to) < start) return null;
+  }
+  if (start >= size) return "unsatisfiable";
+  return { start, end };
+}
 
 /**
  * The Vite dev server the pages come from when running from source
@@ -82,13 +114,26 @@ export function servePages({ root, token, csp = null }) {
     } catch {
       return fail(404);
     }
-    res.writeHead(200, {
+    const headers = {
       "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
+      "accept-ranges": "bytes",
       ...(csp ? { "content-security-policy": csp } : {}),
-    });
+    };
+    const range = byteRange(req.headers.range, body.length);
+    if (range === "unsatisfiable") {
+      res.writeHead(416, { ...headers, "content-type": "text/plain", "content-range": `bytes */${body.length}` });
+      return res.end();
+    }
+    if (range) {
+      const size = body.length;
+      body = body.subarray(range.start, range.end + 1);
+      res.writeHead(206, { ...headers, "content-length": body.length, "content-range": `bytes ${range.start}-${range.end}/${size}` });
+    } else {
+      res.writeHead(200, { ...headers, "content-length": body.length });
+    }
     res.end(req.method === "HEAD" ? undefined : body);
   });
   return new Promise((resolvePromise, reject) => {

@@ -73,7 +73,7 @@ function isoFromUnix(seconds, now) {
   return new Date(Math.round(ms)).toISOString();
 }
 
-const pct = (fraction) => (typeof fraction === "number" && Number.isFinite(fraction) && fraction >= 0 ? Math.round(fraction * 1000) / 10 : null);
+const pct = (fraction) => (typeof fraction === "number" && Number.isFinite(fraction) && fraction >= 0 && fraction <= 10 ? Math.round(fraction * 1000) / 10 : null);
 const status = (s) => (STATUSES.has(s) ? s : null);
 
 /** The windows in a Claude Code `rate_limit_info`, as `{ id, label, usedPct, resetsAt, status }`. */
@@ -104,17 +104,36 @@ export function claudeWindows(info, now = Date.now()) {
 
 // ── Reading a limit from text ─────────────────────────────────────────
 
-/** Phrases that say a usage limit was hit, and what they say about which one. */
+/**
+ * Where an agent's own error message starts: an optional "Error:" or
+ * "API Error 429:" before its words. Every phrase below must come right
+ * after it, so text an error merely quotes (a file, a tool's output)
+ * further on never counts.
+ */
+const LEAD = String.raw`^\s*(?:(?:api\s+)?error(?:\s*\(?\d{3}\)?)?\s*[:·-]\s*)?`;
+const lead = (body) => new RegExp(LEAD + body, "i");
+
+/** Phrases that say a plan's usage limit was hit, and what they say about which one. */
 const HIT = [
   // Claude Code: "You've hit your session limit", "… weekly limit", "… Opus limit",
   // "… monthly spend limit"; Codex: "You've hit your usage limit", "… usage limit for <model>".
-  /\byou(?:'|’)?ve hit your ((?:[\w'’-]+ ){0,3})limit\b/i,
-  /\byou hit your ((?:[\w'’-]+ ){0,3})(?:limit|cap)\b/i,
-  /\b(usage|plan|quota) limit (?:reached|exceeded|hit)\b/i,
-  /\b(?:reached|exceeded|hit) (?:your|the) ((?:[\w'’-]+ ){0,2}(?:usage|plan|quota|weekly|daily|monthly) )limit\b/i,
-  /\b(quota) (?:exceeded|exhausted)\b/i,
-  /\bout of (credits)\b/i,
+  lead(String.raw`you(?:'|’)?ve hit your ((?:[\w'’-]+ ){0,3})limit\b`),
+  // Codex's spend caps: "You hit your spend cap set in your workspace."
+  lead(String.raw`you hit your ((?:[\w'’-]+ ){0,3})(?:limit|cap)\b`),
+  lead(String.raw`(usage|plan) limit (?:reached|exceeded|hit)\b`),
+  lead(String.raw`(?:you have |you've )?(?:reached|exceeded) (?:your|the) ((?:[\w'’-]+ ){0,2}(?:usage|plan|weekly|daily|monthly) )limit\b`),
+  // Codex: "Your workspace is out of credits."
+  lead(String.raw`your (?:workspace|account|organi[sz]ation)(?:'s)? (?:is )?out of (credits)\b`),
+  lead(String.raw`you exceeded your current (quota)\b`),
 ];
+
+/**
+ * A short-lived throttle rather than a plan's limit: a 429, "rate
+ * limited", a quota per minute or per second. Retried after a short
+ * wait, never a pause until the person resumes.
+ */
+const THROTTLE = lead(String.raw`(?:429\b|too many requests|rate[- ]?limit|request rate|server is temporarily limiting|quota exceeded|resource exhausted|overloaded)`);
+const PER_SHORT = /\b(?:per|a|each) (?:minute|second)\b|\brequests? per\b|\b[RT]PM\b/i;
 
 /** Words that make an apparent match about something else: the context window, a file size. */
 const NOT_A_PLAN = /\b(context|token|prompt|output|file|size|tool|turn|character|request too large)\b/i;
@@ -126,6 +145,16 @@ const WINDOW_WORDS = [
   [/\bweekly\b|\bweek\b/i, "seven_day"],
   [/\bspend\b|\bcredits?\b|\bbudget\b/i, "spend"],
 ];
+
+/** A unit of time in "try again in …", longest spelling first. */
+const UNIT = "(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)";
+const unitMs = (unit) => {
+  const u = unit.toLowerCase();
+  if (u.startsWith("d")) return DAY;
+  if (u.startsWith("h")) return 3_600_000;
+  if (u.startsWith("m")) return 60_000;
+  return 1_000;
+};
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -208,11 +237,14 @@ export function parseReset(text, now = Date.now()) {
     }
   }
 
-  // "in 2 hours", "in 3h 20m", "in 45 minutes", "after 30 seconds".
+  // "try again in 2 hours", "resets in 3h 20m", "retry in 1 day 3 hours", "try again after 30 seconds":
+  // only after words that say when it can go again, so "after 3 turns in 5 seconds" is no reset.
   if (at === null) {
-    const m = /\b(?:in|after)\s+(?:(\d{1,3})\s*(?:h|hrs?|hours?)\b)?\s*(?:and\s+)?(?:(\d{1,4})\s*(?:m|mins?|minutes?)\b)?\s*(?:(\d{1,5})\s*(?:s|secs?|seconds?)\b)?/i.exec(t);
-    if (m && (m[1] || m[2] || m[3])) {
-      at = now + (Number(m[1] ?? 0) * 3_600_000) + (Number(m[2] ?? 0) * 60_000) + (Number(m[3] ?? 0) * 1_000);
+    const m = new RegExp(String.raw`\b(?:try again|retry|resets?|available again)\s+(?:(?:later|once more),?\s+)?(?:in|after)\s+((?:\d{1,4}\s*${UNIT}\b[\s,]*(?:and\s+)?)+)`, "i").exec(t);
+    if (m) {
+      let ms = 0;
+      for (const [, n, unit] of m[1].matchAll(new RegExp(String.raw`(\d{1,4})\s*${UNIT}\b`, "gi"))) ms += Number(n) * unitMs(unit);
+      if (ms > 0) at = now + ms;
     }
   }
 
@@ -227,6 +259,17 @@ export function parseReset(text, now = Date.now()) {
  * hit. "Rate limited, retrying" and "context limit reached" are not hits.
  */
 export function limitFromText(text, now = Date.now()) {
+  const said = errorKind(text, now);
+  return said?.kind === "limit" ? said.hit : null;
+}
+
+/**
+ * What an agent's own error message says, read from its start only:
+ * `{ kind: "limit", hit }` for a plan's usage limit (as limitFromText),
+ * `{ kind: "throttle", text }` for a short-lived rate limit (a 429, a
+ * quota per minute), or null for anything else.
+ */
+export function errorKind(text, now = Date.now()) {
   const t = String(text ?? "");
   if (!t.trim() || t.length > 4_000) return null;
   let found = null;
@@ -237,12 +280,22 @@ export function limitFromText(text, now = Date.now()) {
       break;
     }
   }
-  if (!found) return null;
+  // A "limit" counted per minute or per second is a throttle, whatever it is called.
+  if (found && PER_SHORT.test(t)) return { kind: "throttle", text: clip(t) };
+  if (!found) return THROTTLE.test(t) ? { kind: "throttle", text: clip(t) } : null;
   const said = (found[1] ?? "").trim();
   if (NOT_A_PLAN.test(said)) return null;
   const window = WINDOW_WORDS.find(([re]) => re.test(said))?.[1] ?? null;
   const at = parseReset(t, now);
-  return { window, resetsAt: at === null ? null : new Date(at).toISOString(), text: clip(t) };
+  return { kind: "limit", hit: { window, resetsAt: at === null ? null : new Date(at).toISOString(), text: clip(t) } };
+}
+
+/** An agent's error as observations: a limit hit, a throttle, or nothing. */
+function fromError(text, source, now) {
+  const said = errorKind(text, now);
+  if (said?.kind === "limit") return [{ type: "limit", source, ...said.hit }];
+  if (said?.kind === "throttle") return [{ type: "throttle", source, text: said.text }];
+  return [];
 }
 
 // ── Frames ────────────────────────────────────────────────────────────
@@ -261,43 +314,43 @@ function claudeFrame(msg, now) {
     const out = [];
     const windows = claudeWindows(info, now);
     const top = status(info.status);
-    if (windows.length || top) out.push({ type: "windows", source: "claude-stream", status: top, limiting: typeof info.rateLimitType === "string" ? info.rateLimitType : null, windows });
+    // Past a limit with usage credits paying: Claude Code goes on working, and says nothing
+    // is refused (its own status line reads it this way: isUsingOverage first).
+    const overage = info.isUsingOverage === true || info.overageInUse === true;
+    if (windows.length || top) out.push({ type: "windows", source: "claude-stream", status: top, limiting: limitType(info.rateLimitType), overage, windows });
     // The top-level status says whether requests are refused; a rejected window alone does not.
-    if (top === "rejected") {
-      out.push({ type: "limit", source: "claude-stream", window: typeof info.rateLimitType === "string" ? info.rateLimitType : null, resetsAt: isoFromUnix(info.resetsAt, now), text: null });
+    if (top === "rejected" && !overage) {
+      out.push({ type: "limit", source: "claude-stream", window: limitType(info.rateLimitType), resetsAt: isoFromUnix(info.resetsAt, now), text: null });
     }
     return out;
   }
-  if (msg.type === "assistant" && (msg.error || msg.is_api_error_message)) {
+  // Only Claude Code's own refusal: an assistant message it marks as a rate-limit error.
+  // Never a result's text, which can carry whatever the turn last said.
+  if (msg.type === "assistant" && (msg.error === "rate_limit" || msg.api_error === "usage_limit_reached")) {
     const text = textOf(msg.message?.content);
     if (msg.api_error === "usage_limit_reached") {
       const info = msg.api_error_params?.rate_limit_info ?? {};
+      const worded = limitFromText(text, now);
       // "Compare resetsAt with the clock before calling the limit current."
       const fromInfo = isoFromUnix(info.resetsAt, now);
-      const resetsAt = fromInfo && Date.parse(fromInfo) > now ? fromInfo : (limitFromText(text, now)?.resetsAt ?? null);
-      return [{ type: "limit", source: "claude-error", window: typeof info.rateLimitType === "string" ? info.rateLimitType : (limitFromText(text, now)?.window ?? null), resetsAt, text: clip(text) || null }];
+      const resetsAt = fromInfo && Date.parse(fromInfo) > now ? fromInfo : (worded?.resetsAt ?? null);
+      return [{ type: "limit", source: "claude-error", window: limitType(info.rateLimitType) ?? worded?.window ?? null, resetsAt, text: clip(text) || null }];
     }
-    if (msg.error === "rate_limit" || msg.error === "billing_error" || msg.is_api_error_message) {
-      const hit = limitFromText(text, now);
-      return hit ? [{ type: "limit", source: "claude-error", ...hit }] : [];
-    }
-    return [];
+    // A rate-limit error that is not a plan's usage limit is a throttle (Claude Code has retried it already).
+    const said = fromError(text, "claude-error", now);
+    return said.length ? said : [{ type: "throttle", source: "claude-error", text: clip(text) || null }];
   }
   if (msg.type === "result") {
-    const out = [];
     const u = msg.usage;
-    if (u && typeof u === "object") {
-      out.push({ type: "tokens", source: "claude-stream", input: num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens), output: num(u.output_tokens) });
-    }
-    if (msg.is_error) {
-      const text = typeof msg.result === "string" ? msg.result : Array.isArray(msg.errors) ? msg.errors.join("\n") : "";
-      const hit = limitFromText(text, now);
-      if (hit) out.push({ type: "limit", source: "claude-error", ...hit });
-    }
-    return out;
+    if (!u || typeof u !== "object") return [];
+    // Input counts cache reads and writes too, as Claude Code reports them.
+    return [{ type: "tokens", source: "claude-stream", input: num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens), output: num(u.output_tokens) }];
   }
   return [];
 }
+
+/** A limit type as Claude Code names one, or null: a short word of lowercase letters and underscores. */
+const limitType = (v) => (typeof v === "string" && /^[a-z_]{1,40}$/.test(v) ? v : null);
 
 function codexFrame(msg, now) {
   if (msg.type === "turn.completed" && msg.usage && typeof msg.usage === "object") {
@@ -313,19 +366,21 @@ function codexFrame(msg, now) {
     } catch {
       // plain text
     }
-    const hit = limitFromText(inner, now);
-    return hit ? [{ type: "limit", source: "codex-error", ...hit }] : [];
+    return fromError(inner, "codex-error", now);
   }
   return [];
 }
 
+const count = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e10 ? Math.round(v) : null);
+
 function acpFrame(msg) {
   const update = msg?.method === "session/update" ? msg.params?.update : null;
   if (update?.sessionUpdate !== "usage_update") return [];
-  const used = typeof update.used === "number" && update.used >= 0 ? update.used : null;
-  const size = typeof update.size === "number" && update.size > 0 ? update.size : null;
-  const cost = update.cost && typeof update.cost.amount === "number" && typeof update.cost.currency === "string"
-    ? { amount: update.cost.amount, currency: update.cost.currency.slice(0, 16) }
+  const used = count(update.used);
+  const size = count(update.size) || null;
+  const c = update.cost;
+  const cost = c && typeof c.amount === "number" && Number.isFinite(c.amount) && c.amount >= 0 && c.amount <= 1e7 && typeof c.currency === "string" && /^[A-Za-z]{1,16}$/.test(c.currency)
+    ? { amount: c.amount, currency: c.currency }
     : null;
   if (used === null && size === null && !cost) return [];
   return [{ type: "context", source: "acp-usage", used, size, cost }];
@@ -451,13 +506,17 @@ export class PlanLimits extends EventEmitter {
     const st = this.of(agent);
     let record = null;
     if (obs.type === "windows") {
-      const next = { at, source: obs.source, status: obs.status ?? null, limiting: obs.limiting ?? null, windows: obs.windows ?? [] };
+      const next = { at, source: obs.source, status: obs.status ?? null, limiting: obs.limiting ?? null, overage: obs.overage === true, windows: obs.windows ?? [] };
       const key = (w) => JSON.stringify([w?.status, w?.limiting, (w?.windows ?? []).map((x) => [x.id, Math.round(x.usedPct ?? -1), x.resetsAt, x.status])]);
       const moved = key(st.windows) !== key(next);
       st.windows = next;
       // The agent worked again after a hit whose reset it never said: that hit is over.
-      if (st.hit && !st.hit.resetsAt && next.status && next.status !== "rejected" && Date.parse(st.hit.at) < Date.parse(at)) st.hit = null;
-      if (moved) record = { type: "plan-usage", agent, source: next.source, status: next.status, limiting: next.limiting, windows: next.windows };
+      if (st.hit && !st.hit.resetsAt && next.status && next.status !== "rejected" && Date.parse(st.hit.at) < Date.parse(at)) {
+        st.hit = null;
+        // Kept in the journal too, so a restart does not bring the hit back.
+        if (!quiet) this.emit("record", { type: "limit-cleared", agent, by: "agent" });
+      }
+      if (moved) record = { type: "plan-usage", agent, source: next.source, status: next.status, limiting: next.limiting, overage: next.overage, windows: next.windows };
     } else if (obs.type === "limit") {
       const hit = { at, source: obs.source, window: obs.window ?? null, resetsAt: obs.resetsAt ?? null, text: obs.text ?? null };
       const same = st.hit && st.hit.window === hit.window && (st.hit.resetsAt === hit.resetsAt || (st.hit.resetsAt && hit.resetsAt && Math.abs(Date.parse(st.hit.resetsAt) - Date.parse(hit.resetsAt)) < 120_000));
@@ -481,12 +540,23 @@ export class PlanLimits extends EventEmitter {
     return record;
   }
 
+  /**
+   * A turn of `agent` ended well: a hit whose reset it never named is over
+   * (any agent: this is how one that reports nothing else shows it). A hit
+   * with a reset time still runs to that time.
+   */
+  worked(agent) {
+    const st = this.state.get(agent);
+    if (!st?.hit || st.hit.resetsAt) return null;
+    return this.clear(agent, { by: "agent" });
+  }
+
   /** The person says the agent may go again (Resume now): the hit is set aside. */
-  clear(agent) {
+  clear(agent, { by = "person" } = {}) {
     const st = this.state.get(agent);
     if (!st?.hit) return null;
     st.hit = null;
-    const record = { type: "limit-cleared", agent };
+    const record = { type: "limit-cleared", agent, by };
     this.emit("record", record);
     this.check();
     return record;
@@ -540,7 +610,7 @@ export class PlanLimits extends EventEmitter {
   restore(entries = []) {
     for (const e of entries) {
       if (!e?.agent) continue;
-      if (e.type === "plan-usage") this.observe(e.agent, { type: "windows", at: e.at, source: e.source, status: e.status, limiting: e.limiting, windows: Array.isArray(e.windows) ? e.windows : [] }, { quiet: true });
+      if (e.type === "plan-usage") this.observe(e.agent, { type: "windows", at: e.at, source: e.source, status: e.status, limiting: e.limiting, overage: e.overage === true, windows: Array.isArray(e.windows) ? e.windows : [] }, { quiet: true });
       else if (e.type === "limit-hit") this.restoreHit(e);
       else if (e.type === "limit-cleared") {
         const st = this.state.get(e.agent);

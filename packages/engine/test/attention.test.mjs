@@ -75,4 +75,8 @@ test("held for a usage limit with a known reset is waiting, not your move; with 
   const yours = attention(snap({ status: "done", doneAt: "t", held: { reason: "Codex reached its usage limit and did not say when it resets", limit: true, until: null } }));
   assert.equal(yours.tier, 0);
   assert.match(yours.reason, /resume it once it has reset/);
+  // The app's own retry (a throttle) never claims to wait for a reset.
+  const retry = attention(snap({ status: "done", doneAt: "t", held: { reason: "Claude Code was rate limited for a moment", limit: true, until: "2026-12-03T15:45:00Z", retry: true, kind: "throttle" } }));
+  assert.equal(retry.tier, 2);
+  assert.match(retry.reason, /^retrying later/);
 });

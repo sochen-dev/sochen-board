@@ -31,6 +31,9 @@
  *                      sees it; asked again, the turn goes on as usual
  *   "limit-sticky:<s>" like limit-hit, and every later turn of this process
  *                      is refused the same way, whatever it asks
+ *   "throttle:<n>"     the next <n> turns of this process (this one first) end
+ *                      on a short throttle, as Claude Code words a 429 that is
+ *                      not the plan's limit; then turns go on as usual
  *
  * And for an interrupt, by the stopped turn's prompt (as Claude Code 2.1
  * does unless it says otherwise: `cancel_queued` cancels the messages not
@@ -136,6 +139,7 @@ async function turn(first) {
 
 let limitedOnce = false;
 let stuck = null; // "limit-sticky": every turn from then on is refused, resetting in this many seconds
+let throttles = 0; // "throttle:<n>": turns still to end on a throttle
 const clock = (ms) => {
   const d = new Date(ms);
   const h = d.getHours() % 12 || 12;
@@ -164,6 +168,15 @@ function limitScenario(text) {
       },
     });
     return false;
+  }
+  const throttle = /throttle:(\d+)/.exec(text);
+  if (throttle) throttles = Number(throttle[1]);
+  if (throttles > 0) {
+    throttles--;
+    const said = "Server is temporarily limiting requests (not your usage limit) · Rate limited";
+    send({ type: "assistant", session_id: SID, error: "rate_limit", message: { role: "assistant", content: [{ type: "text", text: said }] } });
+    send({ type: "result", subtype: "success", is_error: true, result: said, session_id: SID, num_turns: 1, usage: { input_tokens: 0, output_tokens: 0 } });
+    return true;
   }
   const sticky = /limit-sticky:(\d+)/.exec(text);
   if (sticky) stuck = Number(sticky[1]);

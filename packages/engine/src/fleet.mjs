@@ -55,7 +55,7 @@ import { verifyRepo } from "./verify.mjs";
 import { createWorktree, git, mergeWorktree, removeWorktree, repoRoot, worktreeChanges } from "./worktree.mjs";
 import { DevRun } from "./dev-run.mjs";
 import { PortBlocks, portEnv } from "./ports.mjs";
-import { PlanLimits, limitFromText, readLimitFrame } from "./plan-limits.mjs";
+import { PlanLimits, errorKind, readLimitFrame } from "./plan-limits.mjs";
 import { createAcpDriver } from "./drivers/acp.mjs";
 import { claudeSpec, createClaudeDriver } from "./drivers/claude.mjs";
 import { codexSpec, createCodexExecDriver } from "./drivers/codex-exec.mjs";
@@ -355,6 +355,14 @@ function launchOf(agent, driver) {
   return resolveAgent(FLEET_AGENTS[agent]?.acp ?? agent);
 }
 
+/** A short throttle is retried this many times in a row, a minute apart and doubling, before the person decides. */
+const THROTTLE_TRIES = 5;
+
+/** What a task's agent is told when its turn was cut short by a short-lived rate limit. */
+export const THROTTLE_RESUME_PROMPT =
+  "Your last turn stopped because requests were being rate limited for a moment. " +
+  "Check what is already done (git status, the files you were changing) and carry on with the task from where you stopped.";
+
 /** What a task's agent is told when its turn was cut short by a usage limit that has since reset. */
 export const LIMIT_RESUME_PROMPT =
   "Your last turn stopped because a usage limit was reached. The limit has reset now. " +
@@ -386,7 +394,7 @@ export class AgentSession extends EventEmitter {
     limits = null,
     // A reset nearer than `floorMs` is not waited on by itself (the person
     // resumes); the queue looks again `slackMs` after a reset. Tests shorten them.
-    limitTiming = { floorMs: 60_000, slackMs: 5_000, backoffMs: 15 * 60_000 },
+    limitTiming = { floorMs: 60_000, slackMs: 5_000, backoffMs: 15 * 60_000, throttleMs: 60_000 },
     log = () => {},
   }) {
     super();
@@ -394,13 +402,15 @@ export class AgentSession extends EventEmitter {
     // The fleet's plan limits (plan-limits.mjs): what this agent reports
     // feeds them, and a limit holds this task's queued steps.
     this.limits = limits;
-    this.limitTiming = { floorMs: 60_000, slackMs: 5_000, backoffMs: 15 * 60_000, ...limitTiming };
+    this.limitTiming = { floorMs: 60_000, slackMs: 5_000, backoffMs: 15 * 60_000, throttleMs: 60_000, ...limitTiming };
     this.turnLimit = null; // a limit hit the agent reported in the turn under way or just ended
     this.turnTokens = null; // { input, output } as the agent reported them for that turn
     this.tokenTotal = null; // Codex reports its thread's total: the last one seen
     this.resumed = Boolean(resume);
     this.limitTimer = null;
     this.limitStreak = 0; // limits hit again right after a reset, in a row
+    this.throttleStreak = 0; // turns cut short by a throttle, in a row
+    this.turnThrottle = null;
     this.limitResumed = false;
     this.name = name;
     // The person typed this name (New task). Only such a name is shared with a team.
@@ -624,6 +634,11 @@ export class AgentSession extends EventEmitter {
       this.turnTokens = { input: (this.turnTokens?.input ?? 0) + input, output: (this.turnTokens?.output ?? 0) + output };
       return;
     }
+    if (obs.type === "throttle") {
+      // A short-lived rate limit, not the plan's: the turn is retried after a short wait.
+      this.turnThrottle = obs;
+      return;
+    }
     if (obs.type === "limit") {
       // A second report of the same hit keeps the reset time the first one had.
       // The fleet's limits keep it (and the journal hears it from them); the turn's event carries it too.
@@ -634,11 +649,12 @@ export class AgentSession extends EventEmitter {
 
   /** A turn that failed: an agent whose only word is its error (an ACP agent's) may say there that it hit a limit. */
   errorLimit(text) {
-    if (this.turnLimit || !text) return;
-    const hit = limitFromText(text);
-    if (!hit) return;
+    if (this.turnLimit || this.turnThrottle || !text) return;
+    const said = errorKind(text);
+    if (!said) return;
     const source = this.driverKind === "claude" ? "claude-error" : this.driverKind === "codex-exec" ? "codex-error" : "agent-error";
-    this.sawLimit({ type: "limit", source, ...hit });
+    if (said.kind === "throttle") this.sawLimit({ type: "throttle", source, text: said.text });
+    else this.sawLimit({ type: "limit", source, ...said.hit });
   }
 
   onPermission(p) {
@@ -676,6 +692,7 @@ export class AgentSession extends EventEmitter {
     this.evidence = freshEvidence();
     this.validations = [];
     this.turnLimit = null;
+    this.turnThrottle = null;
     this.turnTokens = null;
     this.limitResumed = false; // set by resumeAfterLimit right after it sends
     this.clearLimitTimer();
@@ -727,8 +744,12 @@ export class AgentSession extends EventEmitter {
     this.doneAt = now();
     this.context?.flush();
     // A turn sent after a limit's reset that hits a limit again: the next wait grows.
-    if (this.turnLimit && this.stopReason !== "end_turn") this.limitStreak = this.limitResumed ? this.limitStreak + 1 : 0;
+    const cutShort = this.stopReason !== "end_turn";
+    if (this.turnLimit && cutShort) this.limitStreak = this.limitResumed ? this.limitStreak + 1 : 0;
     else this.limitStreak = 0;
+    this.throttleStreak = this.turnThrottle && !this.turnLimit && cutShort ? this.throttleStreak + 1 : 0;
+    // A turn that went well: a limit the agent hit without naming a reset is over.
+    if (this.stopReason === "end_turn") this.limits?.worked(this.agent);
     // Stop and send: the person's message goes next, before anything queued.
     const after = this.afterStop;
     this.afterStop = null;
@@ -742,6 +763,7 @@ export class AgentSession extends EventEmitter {
       agentId: this.agent,
       ...(this.turnTokens ? { tokens: this.turnTokens } : {}),
       ...(this.turnLimit && this.stopReason !== "end_turn" ? { limit: { window: this.turnLimit.window ?? null, resetsAt: this.turnLimit.resetsAt ?? null, source: this.turnLimit.source } } : {}),
+      ...(this.turnThrottle && !this.turnLimit && this.stopReason !== "end_turn" ? { throttled: true } : {}),
       ...(after ? { steered: true } : {}),
     });
     if (after) {
@@ -769,12 +791,14 @@ export class AgentSession extends EventEmitter {
   }
 
   /**
-   * Hold the queue. A hold for a limit waits for its reset: the timer
-   * looks again a few seconds after it. A reset that is unknown, already
-   * past or under a minute away is never waited on by itself (the person
-   * resumes); and a turn sent after a reset that hits a limit again waits
-   * at least 15 minutes, doubling (at most 6 hours). So a limit can never
-   * turn into a quick loop of retries.
+   * Hold the queue. A hold for a limit waits for the reset the agent named:
+   * the timer looks again a few seconds after it. A reset that is unknown,
+   * already past or under a minute away is never waited on by itself (the
+   * person resumes): no time is made up for it. A turn sent after a reset
+   * that hits a limit again waits at least 15 minutes, doubling (at most 6
+   * hours), and a short-lived throttle a minute, doubling; those holds are
+   * the app's own retries (`retry`), and say so. So a limit can never turn
+   * into a quick loop of retries.
    */
   hold(gate) {
     if (!gate.limit) {
@@ -786,12 +810,21 @@ export class AgentSession extends EventEmitter {
     const nowMs = Date.now();
     const said = gate.until ? Date.parse(gate.until) : null;
     let until = said && said > nowMs + this.limitTiming.floorMs ? gate.until : null;
-    if (this.limitStreak > 0) {
+    let retry = Boolean(gate.retry);
+    if (retry) until = gate.until;
+    else if (until && this.limitStreak > 0) {
+      // Hit again right after the reset it named: at least the backoff, whatever it says now.
       const backoff = Math.min(this.limitTiming.backoffMs * 2 ** (this.limitStreak - 1), 6 * 3_600_000);
-      until = new Date(Math.max(said ?? 0, nowMs + backoff)).toISOString();
+      if (nowMs + backoff > said) {
+        until = new Date(nowMs + backoff).toISOString();
+        retry = true;
+      }
     }
-    this.held = { reason: gate.reason, limit: true, until, kind: gate.kind ?? "limit" };
-    this.emit("event", { type: "held", reason: gate.reason, limit: true, until });
+    const held = { reason: gate.reason, limit: true, until, kind: gate.kind ?? "limit", ...(retry ? { retry: true } : {}) };
+    // The same hold again (a look that found nothing new): no new event, the timer stays.
+    if (this.held?.limit && this.held.until === held.until && this.held.kind === held.kind && this.held.reason === held.reason && (this.limitTimer || !until)) return;
+    this.held = held;
+    this.emit("event", { type: "held", reason: gate.reason, limit: true, until, ...(retry ? { retry: true } : {}) });
     this.clearLimitTimer();
     if (until) {
       this.limitTimer = setTimeout(() => {
@@ -829,11 +862,12 @@ export class AgentSession extends EventEmitter {
         return false;
       }
     }
-    const cut = this.turnLimit && this.stopReason !== "end_turn";
+    const cut = (this.turnLimit || this.turnThrottle) && this.stopReason !== "end_turn";
     if (cut) {
-      this.log("limit reset: continuing the turn it cut short");
+      const throttled = !this.turnLimit;
+      this.log(throttled ? "rate limit eased: continuing the turn it cut short" : "limit reset: continuing the turn it cut short");
       this.emit("event", { type: "limit-resumed", agentId: this.agent });
-      this.prompt(LIMIT_RESUME_PROMPT, { by: "queue" });
+      this.prompt(throttled ? THROTTLE_RESUME_PROMPT : LIMIT_RESUME_PROMPT, { by: "queue" });
       this.limitResumed = true;
       return true;
     }
@@ -865,6 +899,12 @@ export class AgentSession extends EventEmitter {
         const until = paused?.until ?? this.turnLimit.resetsAt ?? null;
         const reason = paused?.reason ?? `${this.label} reached a usage limit${until ? "" : " and did not say when it resets"}`;
         return { open: false, limit: true, kind: "limit", until, reason };
+      }
+      if (this.turnThrottle && this.stopReason !== "end_turn" && !paused) {
+        const n = this.throttleStreak;
+        if (n > THROTTLE_TRIES) return { open: false, reason: `${this.label} was rate limited ${n} times in a row; send the next step yourself once it has eased` };
+        const wait = Math.min(this.limitTiming.throttleMs * 2 ** Math.max(0, n - 1), 30 * 60_000);
+        return { open: false, limit: true, kind: "throttle", retry: true, until: new Date(Date.now() + wait).toISOString(), reason: `${this.label} was rate limited for a moment (a short throttle, not its plan's limit)` };
       }
       if (paused) return { open: false, limit: true, kind: paused.kind, until: paused.until, reason: paused.reason };
     }
@@ -1205,13 +1245,20 @@ export class Fleet extends EventEmitter {
   constructor({ record = true, recordDir, log = () => {}, defaults = {}, policy = policyFor, limits = null, limitTiming = undefined } = {}) {
     super();
     this.limitTiming = limitTiming;
+    this.resumeGapMs = limitTiming?.gapMs ?? 1_500;
     // Which agents may run on their own; a parameter only so tests can name one.
     this.policy = policy;
     // Every agent's plan usage and limits, from what the agents report (plan-limits.mjs).
     this.limits = limits ?? new PlanLimits({ label: (a) => FLEET_AGENTS[a]?.label ?? labelOf(a) });
     // A pause that ended (a reset, the person's Resume now): queues held for it go on.
     this.limits.on("reset", (agent) => {
-      for (const s of this.sessions.values()) if (s.agent === agent) s.resumeAfterLimit({ ended: true });
+      // A little apart, so the tasks of one agent do not all ask it at the same instant.
+      let i = 0;
+      for (const s of this.sessions.values()) {
+        if (s.agent !== agent || !s.held?.limit) continue;
+        const t = setTimeout(() => s.resumeAfterLimit({ ended: true }), i++ * this.resumeGapMs);
+        t.unref?.();
+      }
     });
     this.record = record;
     this.recordDir = recordDir;

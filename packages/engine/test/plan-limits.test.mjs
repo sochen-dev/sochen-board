@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PlanLimits, claudeWindows, fallbackRefusal, limitFromText, parseReset, readLimitFrame, vendorOf, whenText } from "../src/plan-limits.mjs";
+import { PlanLimits, claudeWindows, errorKind, fallbackRefusal, limitFromText, parseReset, readLimitFrame, vendorOf, whenText } from "../src/plan-limits.mjs";
 import { policyFor } from "../src/agent-policy.mjs";
 
 // 3 Dec 2026, 10:00 on this computer's clock.
@@ -73,15 +73,79 @@ test("Claude Code's refusal: the 2.1 api_error with its rate_limit_info, or only
   assert.deepEqual([text.window, text.resetsAt, text.source], ["five_hour", reset, "claude-error"]);
   // A reply that only talks about limits is the agent's words, not its error.
   assert.deepEqual(readLimitFrame("claude", "a2c", { type: "assistant", message: { content: [{ type: "text", text: "You've hit your session limit · resets 3:45pm" }] } }, NOW), []);
-  // A temporary throttle is not a plan limit.
-  assert.deepEqual(readLimitFrame("claude", "a2c", { type: "assistant", error: "rate_limit", message: { content: [{ type: "text", text: "Server is temporarily limiting requests (not your usage limit) · Rate limited" }] } }, NOW), []);
+  // A rate-limit error that is not the plan's usage limit is a short throttle, never a pause.
+  assert.deepEqual(readLimitFrame("claude", "a2c", { type: "assistant", error: "rate_limit", message: { content: [{ type: "text", text: "Server is temporarily limiting requests (not your usage limit) · Rate limited" }] } }, NOW).map((o) => o.type), ["throttle"]);
+  // Any other error kind is not read for limits at all.
+  assert.deepEqual(readLimitFrame("claude", "a2c", { type: "assistant", error: "unknown", message: { content: [{ type: "text", text: "You've hit your session limit · resets 3:45pm" }] } }, NOW), []);
 });
 
-test("a result carries the turn's tokens, and an error result's text may say a limit was hit", () => {
-  const obs = readLimitFrame("claude", "a2c", { type: "result", is_error: true, result: "You've hit your Opus limit · resets 3pm", usage: { input_tokens: 2, cache_read_input_tokens: 100, cache_creation_input_tokens: 10, output_tokens: 4 } }, NOW);
-  assert.deepEqual(obs[0], { type: "tokens", source: "claude-stream", input: 112, output: 4 });
-  assert.equal(obs[1].window, "seven_day_opus");
-  assert.equal(obs[1].resetsAt, local(3, 15));
+test("a result carries the turn's tokens, and its text is never read for a limit", () => {
+  const obs = readLimitFrame("claude", "a2c", { type: "result", is_error: true, subtype: "error_max_turns", result: "You've hit your Opus limit · resets 3pm", usage: { input_tokens: 2, cache_read_input_tokens: 100, cache_creation_input_tokens: 10, output_tokens: 4 } }, NOW);
+  assert.deepEqual(obs, [{ type: "tokens", source: "claude-stream", input: 112, output: 4 }]);
+});
+
+test("words quoted inside an error (a file, a tool's output) never pause anything", () => {
+  const crafted = [
+    "Tool failed: the file says: You've hit your session limit · resets 3:45pm",
+    "The file says: You've hit your session limit · resets 3:45pm",
+    "Command output:\nYou've hit your session limit · resets 3:45pm",
+    "error reading notes.md: Usage limit reached, try again in 2 hours",
+  ];
+  for (const text of crafted) {
+    assert.equal(limitFromText(text, NOW), null, text);
+    assert.deepEqual(readLimitFrame("claude", "a2c", { type: "assistant", error: "rate_limit", message: { content: [{ type: "text", text }] } }, NOW).filter((o) => o.type === "limit"), [], text);
+    assert.deepEqual(readLimitFrame("codex-exec", "a2c", { type: "turn.failed", error: { message: text } }, NOW).filter((o) => o.type === "limit"), [], text);
+  }
+  // An "Error:" before the agent's own words is still its message.
+  assert.ok(limitFromText("API Error: You've hit your session limit · resets 3:45pm", NOW));
+  assert.ok(limitFromText("Error: Usage limit reached for your plan. Try again in 2 hours.", NOW));
+});
+
+test("past a limit with usage credits paying, Claude Code works on: no hit, the page says credits are in use", () => {
+  // Claude Code's own status line: isUsingOverage first, and then nothing is refused.
+  const obs = readLimitFrame("claude", "a2c", { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: unix(local(3, 14)), rateLimitType: "five_hour", overageStatus: "allowed", isUsingOverage: true } }, NOW);
+  assert.deepEqual(obs.map((o) => o.type), ["windows"]);
+  assert.equal(obs[0].overage, true);
+  const refused = readLimitFrame("claude", "a2c", { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: unix(local(3, 14)), rateLimitType: "five_hour", overageStatus: "rejected", isUsingOverage: false } }, NOW);
+  assert.deepEqual(refused.map((o) => o.type), ["windows", "limit"]);
+  // An unreadable limit type is dropped, not shown.
+  const odd = readLimitFrame("claude", "a2c", { type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "<b>x</b>".repeat(20) } }, NOW);
+  assert.equal(odd.find((o) => o.type === "limit").window, null);
+});
+
+test("a throttle per minute or per second is short-lived, never a plan's limit", () => {
+  for (const text of [
+    "Error: quota exceeded for quota metric 'Generate requests per minute'",
+    "429 Too Many Requests: rate limit exceeded, retrying in 20 seconds",
+    "Usage limit reached: 50 requests per minute",
+    "Rate limited, retrying in 5 seconds",
+  ]) {
+    assert.equal(limitFromText(text, NOW), null, text);
+    assert.equal(errorKind(text, NOW)?.kind, "throttle", text);
+  }
+  assert.equal(errorKind("You've hit your session limit · resets 3:45pm", NOW).kind, "limit");
+  assert.equal(errorKind("stream disconnected before completion", NOW), null);
+});
+
+test("try again in …: hours, days, minutes and seconds, together or alone", () => {
+  const cases = [
+    ["You've hit your usage limit in this workspace. Try again in 2 hours.", 2 * 3_600_000],
+    ["You've hit your usage limit. Try again in 1 day 3 hours 5 minutes.", 86_400_000 + 3 * 3_600_000 + 5 * 60_000],
+    ["You've hit your usage limit. Upgrade or try again in 3 hours 20 minutes.", 3 * 3_600_000 + 20 * 60_000],
+    ["Usage limit reached. Try again in 3h 20m.", 3 * 3_600_000 + 20 * 60_000],
+    ["Usage limit reached. Try again after 45 seconds.", 45_000],
+    ["Usage limit reached. Try again in 90 minutes.", 90 * 60_000],
+  ];
+  for (const [text, ms] of cases) assert.equal(limitFromText(text, NOW).resetsAt, new Date(NOW + ms).toISOString(), text);
+  assert.equal(limitFromText("You've hit your usage limit in this workspace.", NOW).resetsAt, null);
+  // A number of seconds that is not about when it can go again is no reset.
+  assert.equal(limitFromText("Usage limit reached after 3 turns in 5 seconds", NOW).resetsAt, null);
+});
+
+test("an ACP usage_update with impossible numbers keeps only what is plausible", () => {
+  const [obs] = readLimitFrame("acp", "a2c", { method: "session/update", params: { update: { sessionUpdate: "usage_update", used: 1000, size: 1e308, cost: { amount: -1e300, currency: "<b>x" } } } }, NOW);
+  assert.deepEqual([obs.used, obs.size, obs.cost], [1000, null, null]);
+  assert.deepEqual(readLimitFrame("acp", "a2c", { method: "session/update", params: { update: { sessionUpdate: "usage_update", used: Infinity, cost: { amount: Infinity, currency: "USD" } } } }, NOW), []);
 });
 
 test("Codex: tokens are the thread's total; its refusal is read from the error message", () => {
@@ -112,7 +176,7 @@ test("limit text: plain hits only, and their reset only when it is stated", () =
     ["You've hit your Sonnet limit · resets 3pm", "seven_day_sonnet", local(3, 15)],
     ["You've hit your monthly spend limit", "spend", null],
     ["Usage limit reached, try again in 2 hours", null, new Date(NOW + 7_200_000).toISOString()],
-    ["Error: quota exceeded. Resets at 2026-12-03T18:00:00Z", null, "2026-12-03T18:00:00.000Z"],
+    ["Usage limit reached. Resets at 2026-12-03T18:00:00Z", null, "2026-12-03T18:00:00.000Z"],
     ["Your workspace is out of credits. Add credits to continue.", "spend", null],
   ];
   for (const [text, window, resetsAt] of yes) {
@@ -127,6 +191,7 @@ test("limit text: plain hits only, and their reset only when it is stated", () =
     "Request rejected (429)",
     "The file is over the 2MiB size limit",
     "prompt is too long: 210000 tokens > 200000 maximum",
+    "Error: quota exceeded. Resets at 2026-12-03T18:00:00Z",
     "",
     "x".repeat(5000),
   ];
@@ -201,6 +266,24 @@ test("a hit with no reset time waits for the person, or for the agent to work ag
   l.observe("claude", { type: "limit", source: "claude-error", resetsAt: null }, {});
   l.observe("claude", { type: "windows", source: "claude-stream", status: "allowed", windows: [], at: new Date(NOW + 1000).toISOString() });
   assert.equal(l.pausedFor("claude"), null, "it answered again, allowed");
+});
+
+test("a hit with no reset time ends at the agent's next good turn, and stays ended after a restart", () => {
+  const { l } = limits();
+  const records = [];
+  l.on("record", (r) => records.push(r));
+  l.observe("codex", { type: "limit", source: "codex-error", resetsAt: null, text: "try again later" });
+  assert.ok(l.pausedFor("codex"));
+  l.worked("codex");
+  assert.equal(l.pausedFor("codex"), null);
+  assert.deepEqual(records.map((r) => [r.type, r.by ?? null]), [["limit-hit", null], ["limit-cleared", "agent"]]);
+  // A hit with a reset time runs to it, good turn or not (the person's own prompts are not held).
+  l.observe("claude", { type: "limit", source: "claude-error", resetsAt: local(3, 12) });
+  l.worked("claude");
+  assert.ok(l.pausedFor("claude"));
+  // What the journal kept: the hit, then its end. Read back, nothing is paused.
+  const again = limits().l.restore(records.map((r) => ({ ...r, at: local(3, 9) })));
+  assert.equal(again.pausedFor("codex"), null);
 });
 
 test("a hit whose reset has already passed changes nothing", () => {

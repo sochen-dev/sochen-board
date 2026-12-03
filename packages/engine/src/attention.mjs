@@ -41,10 +41,10 @@ export function attention(s, seen = false) {
     return { tier: 0, reason: `tests failing (${ev.testsFailed})`, since: s.doneAt };
   }
   // Held for the agent's usage limit: it goes on by itself at the reset, unless the agent never said when.
+  // A retry at the app's own time (a throttle, a limit hit again) says so, never "the reset".
   if (s.status === "done" && s.held?.limit) {
-    return s.held.until
-      ? { tier: 2, reason: `waiting for the reset: ${s.held.reason}`, since: s.doneAt }
-      : { tier: 0, reason: `${s.held.reason}; resume it once it has reset`, since: s.doneAt };
+    if (!s.held.until) return { tier: 0, reason: `${s.held.reason}; resume it once it has reset`, since: s.doneAt };
+    return { tier: 2, reason: s.held.retry ? `retrying later: ${s.held.reason}` : `waiting for the reset: ${s.held.reason}`, since: s.doneAt };
   }
   if (s.status === "done" && s.held) {
     return { tier: 0, reason: `next prompt held: ${s.held.reason}`, since: s.doneAt };

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Fleet, LIMIT_RESUME_PROMPT } from "../src/fleet.mjs";
+import { Fleet, LIMIT_RESUME_PROMPT, THROTTLE_RESUME_PROMPT } from "../src/fleet.mjs";
 
 const FAKE_CLAUDE = `node ${join(import.meta.dirname, "fake-claude-stream.mjs")}`;
 const FAKE_CODEX = `node ${join(import.meta.dirname, "fake-codex-exec.mjs")}`;
@@ -144,6 +144,38 @@ test("hit again right after a reset, the next wait grows: never a quick loop", a
   assert.ok(waits[1] >= 1_400, `then at least the backoff (${waits[1]} ms)`);
   assert.ok(waits[2] >= 2_900, `then double it (${waits[2]} ms)`);
   assert.equal(prompts(s).length, 3, "one prompt per wait, no more");
+});
+
+test("a short throttle (not the plan's limit) is retried after a short wait, as the app's own retry, then gives up to the person", async () => {
+  const fleet = fleetFor({ limitTiming: { floorMs: 0, slackMs: 20, throttleMs: 150 } });
+  const { s, events } = await task(fleet, "claude", { queue: ["reply: queued"] });
+  s.prompt("throttle:2 go");
+  await until(() => prompts(s).length === 4 && s.status === "done", 15_000);
+  assert.deepEqual(prompts(s).slice(1), [THROTTLE_RESUME_PROMPT, THROTTLE_RESUME_PROMPT, "reply: queued"]);
+  const holds = events.filter((e) => e.type === "held");
+  assert.ok(holds.every((h) => h.limit && h.retry), "each hold is the app's own retry, and says so");
+  assert.equal(fleet.limits.pausedFor("claude"), null, "a throttle never pauses the agent");
+  assert.ok(events.filter((e) => e.type === "turn").slice(0, 2).every((t) => t.throttled && !t.limit));
+  // Throttled again and again: after a few tries it is the person's call.
+  const more = await task(fleet, "claude", { queue: ["reply: never"] });
+  more.s.prompt("throttle:20 go");
+  await until(() => more.s.held && !more.s.held.limit, 20_000);
+  assert.match(more.s.held.reason, /rate limited 6 times in a row/);
+});
+
+test("a limit with no reset time ends with the agent's next good turn", async () => {
+  process.env.SOCHEN_CODEX = FAKE_CODEX;
+  const fleet = fleetFor();
+  const { s } = await task(fleet, "codex", { queue: ["then go on"] });
+  s.prompt("limit-later now");
+  await until(() => s.held);
+  assert.equal(s.held.until, null, "no time is made up for it");
+  assert.equal(s.snapshot().held.retry, undefined);
+  assert.ok(fleet.limits.pausedFor("codex"));
+  // The person's own prompt goes, and works: the hit is over.
+  s.sendNext();
+  await until(() => s.status === "done" && prompts(s).length === 2);
+  assert.equal(fleet.limits.pausedFor("codex"), null);
 });
 
 test("the person's soft cap holds the queue at a window the agent reports", async () => {

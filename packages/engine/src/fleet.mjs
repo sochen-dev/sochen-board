@@ -386,7 +386,7 @@ export class AgentSession extends EventEmitter {
     limits = null,
     // A reset nearer than `floorMs` is not waited on by itself (the person
     // resumes); the queue looks again `slackMs` after a reset. Tests shorten them.
-    limitTiming = { floorMs: 60_000, slackMs: 5_000 },
+    limitTiming = { floorMs: 60_000, slackMs: 5_000, backoffMs: 15 * 60_000 },
     log = () => {},
   }) {
     super();
@@ -394,12 +394,14 @@ export class AgentSession extends EventEmitter {
     // The fleet's plan limits (plan-limits.mjs): what this agent reports
     // feeds them, and a limit holds this task's queued steps.
     this.limits = limits;
-    this.limitTiming = limitTiming;
+    this.limitTiming = { floorMs: 60_000, slackMs: 5_000, backoffMs: 15 * 60_000, ...limitTiming };
     this.turnLimit = null; // a limit hit the agent reported in the turn under way or just ended
     this.turnTokens = null; // { input, output } as the agent reported them for that turn
     this.tokenTotal = null; // Codex reports its thread's total: the last one seen
     this.resumed = Boolean(resume);
     this.limitTimer = null;
+    this.limitStreak = 0; // limits hit again right after a reset, in a row
+    this.limitResumed = false;
     this.name = name;
     // The person typed this name (New task). Only such a name is shared with a team.
     this.named = Boolean(named);
@@ -675,6 +677,7 @@ export class AgentSession extends EventEmitter {
     this.validations = [];
     this.turnLimit = null;
     this.turnTokens = null;
+    this.limitResumed = false; // set by resumeAfterLimit right after it sends
     this.clearLimitTimer();
     if (steer) this.onFrame("c2a", { type: "steer", how: steer });
     this.driver
@@ -723,6 +726,9 @@ export class AgentSession extends EventEmitter {
     this.status = "done";
     this.doneAt = now();
     this.context?.flush();
+    // A turn sent after a limit's reset that hits a limit again: the next wait grows.
+    if (this.turnLimit && this.stopReason !== "end_turn") this.limitStreak = this.limitResumed ? this.limitStreak + 1 : 0;
+    else this.limitStreak = 0;
     // Stop and send: the person's message goes next, before anything queued.
     const after = this.afterStop;
     this.afterStop = null;
@@ -766,7 +772,9 @@ export class AgentSession extends EventEmitter {
    * Hold the queue. A hold for a limit waits for its reset: the timer
    * looks again a few seconds after it. A reset that is unknown, already
    * past or under a minute away is never waited on by itself (the person
-   * resumes), so a limit can never turn into a quick loop of retries.
+   * resumes); and a turn sent after a reset that hits a limit again waits
+   * at least 15 minutes, doubling (at most 6 hours). So a limit can never
+   * turn into a quick loop of retries.
    */
   hold(gate) {
     if (!gate.limit) {
@@ -775,7 +783,13 @@ export class AgentSession extends EventEmitter {
       this.emit("event", { type: "held", reason: gate.reason });
       return;
     }
-    const until = gate.until && Date.parse(gate.until) > Date.now() + this.limitTiming.floorMs ? gate.until : null;
+    const nowMs = Date.now();
+    const said = gate.until ? Date.parse(gate.until) : null;
+    let until = said && said > nowMs + this.limitTiming.floorMs ? gate.until : null;
+    if (this.limitStreak > 0) {
+      const backoff = Math.min(this.limitTiming.backoffMs * 2 ** (this.limitStreak - 1), 6 * 3_600_000);
+      until = new Date(Math.max(said ?? 0, nowMs + backoff)).toISOString();
+    }
     this.held = { reason: gate.reason, limit: true, until, kind: gate.kind ?? "limit" };
     this.emit("event", { type: "held", reason: gate.reason, limit: true, until });
     this.clearLimitTimer();
@@ -797,13 +811,16 @@ export class AgentSession extends EventEmitter {
    * After a limit's reset (or the person's Resume now, `force`), carry on:
    * a turn the limit cut short continues first, then the queue goes on as
    * after any turn. Nothing happens while the agent is still paused, for
-   * an agent the person drives, or with nothing queued. True when a prompt
-   * went out.
+   * an agent the person drives, or with nothing queued. `ended`: the
+   * limits say the pause is over, which is enough for a hold at the
+   * person's own cap (they raised it); a hold for a limit the agent hit
+   * still waits for its own time. True when a prompt went out.
    */
-  resumeAfterLimit({ force = false } = {}) {
+  resumeAfterLimit({ force = false, ended = false } = {}) {
     if (!this.held?.limit || this.status !== "done" || this.interactive || this.cancelled) return false;
     if (!force) {
-      if (!this.held.until || Date.parse(this.held.until) > Date.now()) return false;
+      const capEnded = ended && this.held.kind === "cap";
+      if (!capEnded && (!this.held.until || Date.parse(this.held.until) > Date.now())) return false;
       const still = this.limits?.pausedFor(this.agent);
       if (still) {
         // Another window is still at its limit or cap: wait for that one.
@@ -817,6 +834,7 @@ export class AgentSession extends EventEmitter {
       this.log("limit reset: continuing the turn it cut short");
       this.emit("event", { type: "limit-resumed", agentId: this.agent });
       this.prompt(LIMIT_RESUME_PROMPT, { by: "queue" });
+      this.limitResumed = true;
       return true;
     }
     if (!this.queue.length) {
@@ -833,6 +851,7 @@ export class AgentSession extends EventEmitter {
     this.emit("event", { type: "limit-resumed", agentId: this.agent });
     this.emit("event", { type: "queue-sent", reason: gate.reason });
     this.prompt(this.queue.shift(), { by: "queue" });
+    this.limitResumed = true;
     return true;
   }
 
@@ -1192,7 +1211,7 @@ export class Fleet extends EventEmitter {
     this.limits = limits ?? new PlanLimits({ label: (a) => FLEET_AGENTS[a]?.label ?? labelOf(a) });
     // A pause that ended (a reset, the person's Resume now): queues held for it go on.
     this.limits.on("reset", (agent) => {
-      for (const s of this.sessions.values()) if (s.agent === agent) s.resumeAfterLimit();
+      for (const s of this.sessions.values()) if (s.agent === agent) s.resumeAfterLimit({ ended: true });
     });
     this.record = record;
     this.recordDir = recordDir;
@@ -1337,8 +1356,14 @@ export class Fleet extends EventEmitter {
     this.limits.clear(agent);
     let sent = 0;
     for (const s of this.sessions.values()) {
-      if (s.agent !== agent || !s.held?.limit) continue;
-      if (this.limits.pausedFor(agent)) continue;
+      if (s.agent !== agent || !s.held?.limit || s.status !== "done") continue;
+      const still = this.limits.pausedFor(agent);
+      if (still) {
+        // The person's cap still holds: the task now waits for that, and says so.
+        s.hold({ reason: still.reason, limit: true, until: still.until, kind: still.kind });
+        s.changed();
+        continue;
+      }
       if (s.resumeAfterLimit({ force: true })) sent++;
     }
     return sent;

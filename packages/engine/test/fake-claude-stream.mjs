@@ -29,6 +29,8 @@
  *                      "You've hit your session limit · resets <h:mm>pm"
  *   "limit-once:<s>"   like limit-hit, but only the first time this process
  *                      sees it; asked again, the turn goes on as usual
+ *   "limit-sticky:<s>" like limit-hit, and every later turn of this process
+ *                      is refused the same way, whatever it asks
  *
  * And for an interrupt, by the stopped turn's prompt (as Claude Code 2.1
  * does unless it says otherwise: `cancel_queued` cancels the messages not
@@ -133,6 +135,7 @@ async function turn(first) {
 }
 
 let limitedOnce = false;
+let stuck = null; // "limit-sticky": every turn from then on is refused, resetting in this many seconds
 const clock = (ms) => {
   const d = new Date(ms);
   const h = d.getHours() % 12 || 12;
@@ -162,7 +165,9 @@ function limitScenario(text) {
     });
     return false;
   }
-  const hit = /limit-(hit|once):(\d+)/.exec(text);
+  const sticky = /limit-sticky:(\d+)/.exec(text);
+  if (sticky) stuck = Number(sticky[1]);
+  const hit = /limit-(hit|once):(\d+)/.exec(text) ?? (stuck !== null ? [null, "hit", String(stuck)] : null);
   const worded = text.includes("limit-text");
   if (!hit && !worded) return false;
   if (hit?.[1] === "once" && limitedOnce) return false;

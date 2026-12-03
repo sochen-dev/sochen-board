@@ -130,6 +130,22 @@ test("a limit with no reset time, or one too close to trust, is never retried by
   assert.equal(s.held.limit, true);
 });
 
+test("hit again right after a reset, the next wait grows: never a quick loop", async () => {
+  const fleet = fleetFor({ limitTiming: { floorMs: 0, slackMs: 50, backoffMs: 1_500 } });
+  const { s } = await task(fleet, "claude", { queue: ["reply: queued"] });
+  const waits = [];
+  s.on("event", (e) => {
+    if (e.type === "held" && e.limit) waits.push(Date.parse(e.until) - Date.now());
+  });
+  s.prompt("limit-sticky:2 refused every time");
+  await until(() => waits.length === 3, 15_000);
+  s.clearLimitTimer();
+  assert.ok(waits[0] <= 2_000, `the first wait is the agent's own reset (${waits[0]} ms)`);
+  assert.ok(waits[1] >= 1_400, `then at least the backoff (${waits[1]} ms)`);
+  assert.ok(waits[2] >= 2_900, `then double it (${waits[2]} ms)`);
+  assert.equal(prompts(s).length, 3, "one prompt per wait, no more");
+});
+
 test("the person's soft cap holds the queue at a window the agent reports", async () => {
   const fleet = fleetFor();
   fleet.limits.caps = () => ({ claude: { five_hour: 80 } });
@@ -144,6 +160,23 @@ test("the person's soft cap holds the queue at a window the agent reports", asyn
   fleet.resumeAgent("claude");
   await until(() => prompts(s).length === 2);
   assert.equal(prompts(s)[1], "reply: next");
+});
+
+test("Resume now with the person's cap still over: the task waits for the cap, and goes on once the cap is lifted", async () => {
+  const fleet = fleetFor();
+  let caps = { claude: { five_hour: 80 } };
+  fleet.limits.caps = () => caps;
+  const { s } = await task(fleet, "claude", { queue: ["reply: next"] });
+  s.prompt("limit-hit:600 refused");
+  await until(() => s.held);
+  assert.equal(s.held.kind, "limit");
+  assert.equal(fleet.resumeAgent("claude"), 0, "the hit is set aside, but the 5-hour window is at 100%, over the cap");
+  assert.equal(s.held.kind, "cap");
+  assert.match(s.held.reason, /100% of its 5-hour limit, at or over your 80% cap/);
+  caps = {};
+  fleet.limits.check();
+  await until(() => prompts(s).length === 3);
+  assert.deepEqual(prompts(s).slice(1), [LIMIT_RESUME_PROMPT, "reply: next"]);
 });
 
 test("Codex: tokens per turn from its thread totals, and a refusal read from its error", async () => {

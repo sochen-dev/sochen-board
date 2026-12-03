@@ -67,3 +67,12 @@ test("seen is keyed by turn, so a new turn asks for attention again", () => {
   assert.equal(rank([s], seenTurn1)[0].attention.tier, 1);
   assert.equal(rank([s], seenTurn2)[0].attention.tier, 3);
 });
+
+test("held for a usage limit with a known reset is waiting, not your move; with none, it is yours", () => {
+  const waiting = attention(snap({ status: "done", doneAt: "t", held: { reason: "Claude Code reached its 5-hour limit; it resets at 15:45", limit: true, until: "2026-12-03T15:45:00Z" } }));
+  assert.equal(waiting.tier, 2);
+  assert.match(waiting.reason, /^waiting for the reset/);
+  const yours = attention(snap({ status: "done", doneAt: "t", held: { reason: "Codex reached its usage limit and did not say when it resets", limit: true, until: null } }));
+  assert.equal(yours.tier, 0);
+  assert.match(yours.reason, /resume it once it has reset/);
+});

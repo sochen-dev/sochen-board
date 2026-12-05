@@ -4,11 +4,12 @@
 
 # Sochen Board
 
-**Run your coding agents side by side, on your own computer.**
+**Your agents, your plans, your logins. Sochen Board gives them one desk.**
 
-An open-source agent development environment (ADE) for Windows and Linux.
-Run Claude Code, Codex and 16 more agents at once, approve what they ask
-from one place, and move on only when your repo's own tests pass.
+An open-source desktop app for Windows and Linux. It is not an agent: it
+runs the official agent CLIs you already installed, unmodified. Run Claude
+Code, Codex and 16 more at once, approve what they ask from one place, and
+move on only when your repo's own tests pass.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![Platforms: Windows and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-informational)
@@ -34,9 +35,13 @@ from one place, and move on only when your repo's own tests pass.
 
 ## Why Sochen Board?
 
-Coding agents are good at a task at a time. Running five of them at once
-is where it gets messy: terminals everywhere, prompts waiting for an
-answer you never saw, and "done" that only means the agent said so.
+Sochen Board is not an agent and not a harness. It runs the official agent
+CLIs you already installed and pay for, unmodified, on your own plan and
+with your own logins, and gives them one desk. It never reads, stores or
+forwards their sign-ins. Coding agents are good at a task at a time.
+Running five of them at once is where it gets messy: terminals
+everywhere, prompts waiting for an answer you never saw, and "done" that
+only means the agent said so.
 
 Sochen Board is one window for all of it:
 

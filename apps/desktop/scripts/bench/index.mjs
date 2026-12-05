@@ -8,7 +8,17 @@
  *   pnpm --filter desktop bench                     everything, normal speed
  *   pnpm --filter desktop bench -- --profile old-laptop
  *   pnpm --filter desktop bench -- --only startup,stream --quick
+ *   pnpm --filter desktop bench -- --compare DIR_A DIR_B   before and after (compare.mjs)
  *
  * The options are listed in run.mjs and the README.
  */
+const args = process.argv.slice(2).filter((a) => a !== "--");
+if (args.includes("--compare")) {
+  // Needs only the two result folders: no Electron, no display.
+  const { compareCommand } = await import("./compare.mjs");
+  const dirs = [];
+  for (let i = args.indexOf("--compare") + 1; i < args.length && !args[i].startsWith("--"); i++) dirs.push(args[i]);
+  const out = args.indexOf("--out");
+  process.exit(compareCommand(dirs, { out: out >= 0 ? args[out + 1] : null }));
+}
 await import("./run.mjs");

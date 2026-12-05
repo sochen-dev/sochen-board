@@ -3,7 +3,7 @@
  * input latency and state pushes in a page; event-loop delay in the main
  * process; memory and CPU of the whole app.
  */
-import { cpuPercent, cpuTicks, memory } from "./procs.mjs";
+import { MEMORY, cpuPercent, cpuTicks, memory } from "./procs.mjs";
 
 export const AGENT_CLI = /fake-agent\.mjs/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -116,7 +116,11 @@ export function mainLagReport(main) {
   })()`);
 }
 
-/** Memory, sampled `samples` times `every` ms apart; the median of each figure. */
+/**
+ * Memory, sampled `samples` times `every` ms apart; the median of each figure. The figures
+ * are named for the OS's own measure (MEMORY): pssMB and rssMB on Linux, privateWorkingSetMB
+ * and workingSetMB on Windows, which has no PSS.
+ */
 export async function steadyMemory(pid, { samples = 3, every = 2_000 } = {}) {
   const seen = [];
   for (let i = 0; i < samples; i++) {
@@ -125,12 +129,13 @@ export async function steadyMemory(pid, { samples = 3, every = 2_000 } = {}) {
   }
   const mb = (b) => Math.round(b / 1e5) / 10;
   const last = seen.at(-1);
+  const keys = [MEMORY.primary, MEMORY.secondary];
   return {
-    rssMB: mb(median(seen.map((s) => s.rss))),
-    pssMB: mb(median(seen.map((s) => s.pss))),
+    ...Object.fromEntries(keys.map((k) => [`${k}MB`, mb(median(seen.map((s) => s[k])))])),
     processes: last.processes,
-    byKind: Object.fromEntries(Object.entries(last.byKind).map(([k, v]) => [k, { count: v.count, rssMB: mb(v.rss), pssMB: mb(v.pss) }])),
+    byKind: Object.fromEntries(Object.entries(last.byKind).map(([kind, v]) => [kind, { count: v.count, ...Object.fromEntries(keys.map((k) => [`${k}MB`, mb(v[k])])) }])),
     agentProcessesExcluded: last.excluded,
+    ...(last.unmeasured ? { processesWithoutReading: last.unmeasured } : {}),
   };
 }
 
@@ -141,13 +146,13 @@ export async function cpuOver(pid, ms, { during = null } = {}) {
   let peak = 0;
   const watch = (async () => {
     while (Date.now() - start < ms) {
-      peak = Math.max(peak, memory(pid, { exclude: AGENT_CLI }).pss);
+      peak = Math.max(peak, memory(pid, { exclude: AGENT_CLI })[MEMORY.primary]);
       await sleep(1_000);
     }
   })();
   await Promise.all([watch, during?.()]);
   const after = cpuTicks(pid, { exclude: AGENT_CLI });
-  return { ...cpuPercent(before, after, Date.now() - start), peakPssMB: Math.round(peak / 1e5) / 10 };
+  return { ...cpuPercent(before, after, Date.now() - start), [`peak${MEMORY.primary[0].toUpperCase()}${MEMORY.primary.slice(1)}MB`]: Math.round(peak / 1e5) / 10 };
 }
 
 /**

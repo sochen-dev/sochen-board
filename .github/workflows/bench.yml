@@ -1,0 +1,185 @@
+name: bench
+
+# Measures two builds of the app with the same harness, on Linux and on
+# Windows, and compares them: apps/desktop/scripts/bench/README.md says how
+# to read the result. It runs when a person starts it ("Run workflow") and
+# on a push to a `bench/**` branch of this repository. There is no
+# pull_request trigger, so a pull request from a fork never runs it, and it
+# needs no secrets: it reads the repository and uploads two folders of
+# results as artifacts.
+#
+# The runners are shared machines. Their figures are good for comparing the
+# two builds measured in the same run (medians of 5 rounds, ranges kept, a
+# change inside the ranges called noise); they are not the speed of any
+# computer a person owns, and a published figure must name the runner.
+
+on:
+  workflow_dispatch:
+    inputs:
+      before:
+        description: "The build to compare against: a tag, branch or commit. Empty: the latest v* tag."
+        required: false
+        default: ""
+      after:
+        description: "The build to measure: a tag, branch or commit. Empty: the commit this runs on."
+        required: false
+        default: ""
+      only:
+        description: "Scenarios, comma separated (startup,idle0,idle50x5,busy5,stream,history,workspace,store,size). Empty: all of them (about 2 hours per OS)."
+        required: false
+        default: ""
+  push:
+    branches: ["bench/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: bench (${{ matrix.os }})
+    # A fork's copy of this workflow would run on the fork's own account; the
+    # runs this repository pays for are its own.
+    if: ${{ !github.event.repository.fork }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    env:
+      # The runner is not root and its kernel may not allow Electron's user-namespace sandbox;
+      # the benchmark app opens only invented data (the harness's own).
+      SOCHEN_BENCH_NO_SANDBOX: "1"
+    steps:
+      - name: Check out the build to measure
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.after || github.sha }}
+          path: after
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve the two builds
+        id: refs
+        shell: bash
+        env:
+          INPUT_BEFORE: ${{ inputs.before }}
+          INPUT_AFTER: ${{ inputs.after }}
+          INPUT_ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+          before="${INPUT_BEFORE:-}"
+          if [ -z "$before" ]; then
+            before="$(git -C after tag --list 'v*' --sort=-v:refname | head -n 1)"
+          fi
+          if [ -z "$before" ]; then
+            echo "::error::No v* tag to compare against; pass the before input."
+            exit 1
+          fi
+          after="${INPUT_AFTER:-$GITHUB_REF_NAME}"
+          for name in "$before" "$after"; do
+            case "$name" in
+              *[!A-Za-z0-9._/-]*) echo "::error::A ref may use letters, digits and . _ / - only."; exit 1 ;;
+            esac
+          done
+          case "${INPUT_ONLY:-}" in
+            *[!a-z0-9,]*) echo "::error::The only input is a comma separated list of scenario names."; exit 1 ;;
+          esac
+          before_sha="$(git -C after rev-parse --verify "$before^{commit}")"
+          after_sha="$(git -C after rev-parse HEAD)"
+          if [ "$before_sha" = "$after_sha" ]; then
+            echo "::error::Before and after are the same commit ($before_sha); there is nothing to compare."
+            exit 1
+          fi
+          {
+            echo "before_name=$before"
+            echo "before_sha=$before_sha"
+            echo "after_name=$after"
+            echo "after_sha=$after_sha"
+          } >> "$GITHUB_OUTPUT"
+          echo "Comparing $before ($before_sha) with $after ($after_sha)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out the build to compare against
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.refs.outputs.before_sha }}
+          path: before
+
+      # Uses the pnpm version pinned in package.json's packageManager.
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: after/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: after/pnpm-lock.yaml
+
+      # The harness runs the app's own Electron, so the binary is downloaded here.
+      - name: Install and build, after
+        shell: bash
+        working-directory: after
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter desktop build
+      - name: Install and build, before
+        shell: bash
+        working-directory: before
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter desktop build
+
+      # One harness for both builds: the older tree is measured by this checkout's scripts, so a
+      # difference is the app's and not the harness's. A scenario the older app cannot run is
+      # reported as not finished, and the comparison leaves it out.
+      - name: Put the same harness in the before build
+        shell: bash
+        run: |
+          rm -rf before/apps/desktop/scripts/bench
+          cp -R after/apps/desktop/scripts/bench before/apps/desktop/scripts/bench
+
+      - name: Measure the before build
+        shell: bash
+        working-directory: before
+        env:
+          RESULTS: ${{ github.workspace }}/results
+          NAME: ${{ steps.refs.outputs.before_name }}
+          INPUT_ONLY: ${{ inputs.only }}
+        run: |
+          only=()
+          if [ -n "${INPUT_ONLY:-}" ]; then only=(--only "$INPUT_ONLY"); fi
+          pnpm --filter desktop bench -- --repeat 5 --runs 5 "${only[@]}" --out "$RESULTS/before" --ref "$NAME"
+
+      - name: Measure the after build
+        shell: bash
+        working-directory: after
+        env:
+          RESULTS: ${{ github.workspace }}/results
+          NAME: ${{ steps.refs.outputs.after_name }}
+          INPUT_ONLY: ${{ inputs.only }}
+        run: |
+          only=()
+          if [ -n "${INPUT_ONLY:-}" ]; then only=(--only "$INPUT_ONLY"); fi
+          pnpm --filter desktop bench -- --repeat 5 --runs 5 "${only[@]}" --out "$RESULTS/after" --ref "$NAME"
+
+      - name: Compare
+        shell: bash
+        working-directory: after
+        env:
+          RESULTS: ${{ github.workspace }}/results
+        run: |
+          pnpm --filter desktop bench -- --compare "$RESULTS/before" "$RESULTS/after" --out "$RESULTS/compare"
+          cat "$RESULTS/compare/compare.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-${{ matrix.os }}
+          path: results
+          if-no-files-found: warn
+          retention-days: 30

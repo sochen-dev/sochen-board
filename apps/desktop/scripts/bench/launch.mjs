@@ -155,7 +155,8 @@ export async function launch(data, { inspect = false, cores = null, throttle = 1
   const port = await freePort();
   const inspectPort = inspect ? await freePort() : null;
   const flags = [
-    ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
+    // As root Electron refuses its sandbox; CI runners may not allow it either (SOCHEN_BENCH_NO_SANDBOX=1). The data is invented.
+    ...(process.getuid?.() === 0 || process.env.SOCHEN_BENCH_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
     "--password-store=basic",
     `--remote-debugging-port=${port}`,
     ...(inspect ? [`--inspect=127.0.0.1:${inspectPort}`] : []),

@@ -68,6 +68,9 @@ export const DEFAULTS = {
   ciGate: [],
   // Repos the person said yes to pushing task branches to, at their first push there.
   pushRepos: [],
+  // The test command the person approved to run after a turn, per repo path (test-trust.mjs):
+  // { id, decision: "run" | "skip", line, script, dir, repo, at }. Changed only through the Needs-you answer.
+  testApprovals: {},
   // Check GitHub Releases for a new version, at most once a day. null: not asked yet, so never checked.
   checkForUpdates: null,
   lastUpdateCheck: null,

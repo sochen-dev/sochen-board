@@ -49,7 +49,7 @@ async function repo() {
 
 test("Merge lands one commit naming every prompt and the last check, and never shows the task as exited", async () => {
   const dir = await repo();
-  const fleet = new Fleet({});
+  const fleet = new Fleet({ defaults: { testTrust: { check: () => "approved" } } }); // the person approved the repo's test command
   fleets.push(fleet);
   const snap = await fleet.launchTask({ agent: "claude", cwd: dir, worktree: true, prompt: "edit the first thing", queue: ["then the second thing"] });
   const s = fleet.get(snap.id);
@@ -90,7 +90,7 @@ test("Merge stops the task's running dev server first, so its worktree can go", 
   await writeFile(join(dir, ".gitignore"), ".serve-heartbeat\n");
   await git(dir, ["add", "-A"]);
   await git(dir, ["commit", "-q", "-m", "a dev server"]);
-  const fleet = new Fleet({});
+  const fleet = new Fleet({ defaults: { testTrust: { check: () => "approved" } } }); // the person approved the repo's test command
   fleets.push(fleet);
   const snap = await fleet.launchTask({ agent: "claude", cwd: dir, worktree: true, prompt: "edit the first thing" });
   const s = fleet.get(snap.id);

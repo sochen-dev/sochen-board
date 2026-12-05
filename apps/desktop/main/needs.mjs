@@ -12,6 +12,7 @@
  * changes more than the agent's own worktree), in which case the main
  * process asks for a passkey before it runs.
  */
+import { askKey } from "./test-trust.mjs";
 
 const allowOf = (p) => p?.options?.find((o) => /allow/i.test(o.kind ?? o.optionId))?.optionId ?? "allow_once";
 const rejectOf = (p) => p?.options?.find((o) => /reject/i.test(o.kind ?? o.optionId))?.optionId ?? "reject_once";
@@ -32,6 +33,7 @@ function chipsOf(s) {
   const v = s.verified;
   if (v?.verdict === "green") chips.push({ text: `${v.counts ? `${v.counts.passed}/${v.counts.total} tests` : "tests green"} · checked by Sochen Board`, tone: "pass" });
   if (v?.verdict === "red") chips.push({ text: `${v.counts ? `${v.counts.passed}/${v.counts.total} tests` : "tests red"} · checked by Sochen Board`, tone: "failed" });
+  if (v?.verdict === "unapproved") chips.push({ text: v.reason, tone: "plain" });
   if (v && v.verdict === "unknown") chips.push({ text: `tests unclear: ${v.reason}`, tone: "plain" });
   if (s.changes?.files) chips.push({ text: `+${s.changes.added} −${s.changes.removed} · ${s.changes.files} file${s.changes.files === 1 ? "" : "s"}`, tone: "plain" });
   if (s.queue?.length) chips.push({ text: `${s.queue.length} queued`, tone: "plain" });
@@ -208,6 +210,49 @@ export function runItems(run) {
           : [{ id: "runApprove", label: risky ? "Approve and merge" : "Approve", primary: true, risky }, { id: "runReject", label: "Reject" }],
     };
   });
+}
+
+/**
+ * A repo's test command that waits for the person's OK, as a queue item
+ * (test-trust.mjs). It shows the exact command and what it runs, and is
+ * answered in the main window only, like a teammate's request: Run
+ * (A) or Don't run (D). `previous` is set when an approved command changed.
+ */
+export function testCommandItem(p) {
+  const where = p.dir ? ` in ${p.dir}` : "";
+  const command = `${p.line}${where}`;
+  const detail = [
+    p.changed
+      ? `The test command for ${base(p.repo)} changed since you approved one. It came from ${p.source ?? "the repo"}; an agent can edit those files, so check it before it runs on your machine.`
+      : `Sochen Board runs your tests after each turn, outside any sandbox, as you. It has not run this command for ${base(p.repo)} yet, and will not until you say so.`,
+    p.script ? `It runs:\n${p.script}` : null,
+    p.previous ? `Approved before: ${p.previous.line}${p.previous.dir ? ` in ${p.previous.dir}` : ""}${p.previous.script ? `\n${p.previous.script}` : ""}` : null,
+  ].filter(Boolean).join("\n\n");
+  return {
+    key: `testcmd:${askKey(p)}`,
+    source: "testcmd",
+    id: askKey(p),
+    name: `Test command for ${base(p.repo)}`,
+    tier: 0,
+    since: p.since,
+    kind: "testcmd",
+    title: p.changed ? `The test command for ${base(p.repo)} changed` : `Run this test command for ${base(p.repo)}?`,
+    meta: `${p.source ?? "the repo"} · ${base(p.repo)}`,
+    agentLabel: "Sochen Board",
+    project: p.repo,
+    command,
+    detail,
+    state: "asks",
+    chips: [{ text: "tests not run until you answer", tone: "plain" }],
+    reply: false,
+    note: null,
+    failing: [],
+    queue: [],
+    actions: [
+      { id: "testcmdRun", label: "Run it", primary: true },
+      { id: "testcmdSkip", label: "Don't run" },
+    ],
+  };
 }
 
 /** A task that waits on the person in the store, but is no longer running. */

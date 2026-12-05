@@ -13,7 +13,7 @@ import { HandoffAccept } from "../Handoff";
 
 /** Where an item opens: its run, Team, the inbox or its task. */
 const openOf = (item: NeedItem): Parameters<Navigate>[0] =>
-  item.source === "run" ? { route: "workflows", runId: item.id } : item.source === "team" ? { route: "team" } : item.source === "inbox" ? { route: "inbox" } : { route: "task", taskId: item.id };
+  item.source === "run" ? { route: "workflows", runId: item.id } : item.source === "team" ? { route: "team" } : item.source === "inbox" ? { route: "inbox" } : item.source === "testcmd" ? { route: "needs" } : { route: "task", taskId: item.id };
 
 function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; user: string | null; go: Navigate; replyRef: React.RefObject<HTMLInputElement | null>; acceptRef: React.RefObject<HTMLButtonElement | null> }) {
   const { act, error, busy } = useAct();
@@ -53,7 +53,7 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
           {item.failing.map((f) => <span key={f}><span className="x" aria-hidden="true">✗</span>{f}</span>)}
         </div>
       )}
-      {item.kind === "permission" && <div className="cmdline">{item.command}</div>}
+      {(item.kind === "permission" || item.kind === "testcmd") && <div className="cmdline">{item.command}</div>}
       {item.detail && item.kind !== "held" && <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{item.detail}</p>}
       {item.queue.length > 0 && (
         <div className="label">
@@ -64,6 +64,7 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
         </div>
       )}
       {item.note && <p className="muted" style={{ margin: 0 }}>{item.note}</p>}
+      {item.kind === "testcmd" && <p className="muted" style={{ margin: 0 }}>Run it lets this exact command run after each turn in this repo. Don't run keeps your tests off; you are asked again only if the command changes.</p>}
       {item.kind === "permission" && <p className="muted" style={{ margin: 0 }}>One click is enough: this only lets your own agent carry on in its own folder.</p>}
       {(item.reply || needsText) && (
         <form
@@ -93,8 +94,8 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
             {a.primary && <kbd>A</kbd>}
           </button>
         ))}
-        <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>
-        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
+        {item.source !== "testcmd" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
+        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </section>
@@ -191,7 +192,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
             >
               <span className={`mark ${["held", "red", "stopped"].includes(item.kind) ? "failed" : item.source === "stored" ? "idle" : "needs"}`} aria-hidden="true" />
               <span className="grow" style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                <span className="t ellipsis">{item.kind === "permission" ? `${item.name}: ${item.command}` : item.name}</span>
+                <span className="t ellipsis">{item.kind === "permission" || item.kind === "testcmd" ? `${item.name}: ${item.command}` : item.name}</span>
                 <span className="m ellipsis">{item.meta}</span>
               </span>
               <span className={`st ${item.state}`}>{item.state}</span>

@@ -11,6 +11,10 @@
  * The command comes from `.sochen.json` (`{"test": "…"}`) when the repo
  * has one, else from what the repo is: a package.json test script run by
  * the package manager its lockfile names, Cargo, Go, or pytest.
+ *
+ * Those files are the agent's to edit in its worktree, so the command is
+ * run only once the person approved it for this repo (test-trust.mjs).
+ * Until then the turn's verdict is "unapproved": not green, not red.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -19,6 +23,7 @@ import { join, posix, win32 } from "node:path";
 import { agentEnv } from "./agent-bin.mjs";
 import { terminateProcessTree } from "./drivers/process.mjs";
 import { readTestRun } from "./test-run.mjs";
+import { unapprovedRun } from "./test-trust.mjs";
 
 const NPM_PLACEHOLDER = /no test specified/i;
 
@@ -50,7 +55,7 @@ export function pythonFor({ env = process.env, platform = process.platform, exis
   return platform === "win32" ? "python" : "python3";
 }
 
-/** The command that tests this repo, as `{ line, source }`, or null. */
+/** The command that tests this repo, as `{ line, source, script? }`, or null. */
 export async function testCommandFor(cwd, { exists = existsSync, read = (p) => readFile(p, "utf8"), env = process.env, platform = process.platform } = {}) {
   try {
     const config = JSON.parse(await read(join(cwd, ".sochen.json")));
@@ -64,7 +69,11 @@ export async function testCommandFor(cwd, { exists = existsSync, read = (p) => r
     if (typeof script === "string" && script.trim() && !NPM_PLACEHOLDER.test(script)) {
       // `bun test` is Bun's own runner, not the script.
       const manager = packageManager(cwd, { exists });
-      return { line: `${manager === "bun" ? "bun run" : manager} test`, source: "package.json" };
+      // `pnpm test` is only a name: the script behind it (and the pretest and
+      // posttest the package manager runs around it) is what runs, so it is part
+      // of what the person approves.
+      const parts = ["pretest", "test", "posttest"].filter((k) => typeof pkg.scripts[k] === "string" && pkg.scripts[k].trim()).map((k) => `${k}: ${pkg.scripts[k].trim()}`);
+      return { line: `${manager === "bun" ? "bun run" : manager} test`, source: "package.json", script: parts.join("\n") };
     }
   } catch {
     // no package.json
@@ -83,10 +92,19 @@ const TAIL = 200_000;
 /**
  * Run the repo's tests. Resolves to the read run plus `{ line, source,
  * durationMs }`, or null when the repo has no test command we can find.
+ *
+ * `repo` is the person's own repo (not a worktree of it) and `trust` the
+ * app's record of what they approved there. A command that is not approved
+ * is not run: the result is the "unapproved" verdict, which no gate reads
+ * as green. `dir` is where in the checkout it runs, `""` for its root.
+ * `command`, with its `script` and `source`, is a line the caller resolved.
  */
-export async function verifyRepo(cwd, { timeoutMs = 10 * 60_000, command } = {}) {
-  const found = command ? { line: command, source: "given" } : await testCommandFor(cwd);
-  if (!found) return null;
+export async function verifyRepo(cwd, { timeoutMs = 10 * 60_000, command, script, source, repo = cwd, dir = "", trust = null } = {}) {
+  const resolved = command ? { line: command, source: source ?? "given", ...(script ? { script } : {}) } : await testCommandFor(cwd);
+  if (!resolved) return null;
+  const found = { ...resolved, dir };
+  const state = trust ? trust.check(repo, found) : "pending";
+  if (state !== "approved") return unapprovedRun(found, state === "declined" ? "declined" : "pending");
   const started = Date.now();
   const { output, exitCode, timedOut } = await new Promise((resolve) => {
     // The line is the repo's own (its config or its manifest), so it runs

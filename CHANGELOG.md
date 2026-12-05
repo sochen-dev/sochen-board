@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Your tests run only once you say so.** Sochen Board runs your repo's
+  test command after every turn, outside any sandbox, and an agent can edit
+  where that command comes from. Now the first time a repo's command is
+  seen, and whenever it changes, it waits in Needs you with the exact
+  command (**Run it** or **Don't run**) and is not run. Until you answer,
+  the turn reads "tests not run: the test command needs your OK", never
+  green, and the next queued prompt waits. Your answer is kept per repo in
+  the app's data folder. Because earlier versions did not keep the command
+  they ran, every repo asks once after you update.
 ## 0.1.1
 
 - **Teams are hybrid post-quantum.** Each computer gets ML-KEM-768 and

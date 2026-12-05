@@ -261,12 +261,18 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
           <div className="chips">
             <Chip tone={v.verdict === "green" ? "pass" : v.verdict === "red" ? "failed" : "plain"}>
               {v.verdict === "green" ? "✓ " : ""}
-              {v.counts ? `${v.counts.passed}/${v.counts.total} tests` : `tests ${v.verdict}`} · {v.verdict === "unknown" ? "unclear" : `exit ${v.verdict === "green" ? 0 : "non-zero"}`}
+              {v.verdict === "unapproved" ? "tests not run · needs your OK" : <>{v.counts ? `${v.counts.passed}/${v.counts.total} tests` : `tests ${v.verdict}`} · {v.verdict === "unknown" ? "unclear" : `exit ${v.verdict === "green" ? 0 : "non-zero"}`}</>}
             </Chip>
           </div>
-          <span>
-            Sochen Board ran <code className="mono">{v.line ?? "the tests"}</code> itself, outside the agent.
-          </span>
+          {v.verdict === "unapproved" ? (
+            <span>
+              {v.reason}: <code className="mono">{v.line ?? "the tests"}</code>. Answer it in Needs you.
+            </span>
+          ) : (
+            <span>
+              Sochen Board ran <code className="mono">{v.line ?? "the tests"}</code> itself, outside the agent.
+            </span>
+          )}
           {s.held ? (
             <span className="error">Next step held: {s.held.reason}.</span>
           ) : v.verdict === "green" && s.queue.length === 0 ? (

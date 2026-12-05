@@ -140,6 +140,16 @@ Node). Use the pnpm version pinned in `package.json`
   (`mergeFlags` in `main/handoff.mjs`, from the worktree's whole diff)
   before the passkey. A new kind of file that runs code goes in
   `pathReasons` there, with a test.
+- **The test command is a trust boundary.** `verify.mjs` runs the repo's
+  test command after every turn, outside any sandbox, and an agent can
+  edit where it comes from (`.sochen.json`, the package.json scripts). It
+  runs only a command the person approved for that repo
+  (`test-trust.mjs` in the engine; the answer is kept by
+  `main/test-trust.mjs` in the app's data folder, keyed by the repo's own
+  path, never by the worktree), and asks again when the resolved command,
+  the script behind it or its folder changes. Until then the verdict is
+  `unapproved`: not green, not red, and the queue holds. Anything new that
+  runs the repo's test command passes `repo` and `trust` to `verifyRepo`.
 - **Never run a repo's hooks from an agent's worktree on the person's
   behalf.** A worktree is the agent's, and a hook in it (`.husky/`, any
   `core.hooksPath` in the tree) is code it could have rewritten. Git

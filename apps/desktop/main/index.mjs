@@ -62,7 +62,8 @@ import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
 import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
 import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
-import { boundNeeds, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine } from "./needs.mjs";
+import { boundNeeds, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine, testCommandItem } from "./needs.mjs";
+import { TestTrust } from "./test-trust.mjs";
 import { createNotifier } from "./notify.mjs";
 import { NotificationGate, limitItemOf } from "./notify-policy.mjs";
 import { cleanCaps, limitsView, meterOf, withCap } from "./plan-limits.mjs";
@@ -118,6 +119,7 @@ const SUGGESTED_NAME = (() => {
 })();
 
 let settings;
+let testTrust = null; // which test command the person approved, per repo (test-trust.mjs)
 let store;
 let fleet;
 let external;
@@ -508,6 +510,7 @@ function needsNow(sessions, runs) {
     ...needsQueue({ sessions, runs, stored: storedNeeds() }),
     ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: forRequests.agent?.label ?? null, refusal: forRequests.reason }),
     ...inboxNeeds(),
+    ...(testTrust?.pending().map(testCommandItem) ?? []),
   ].sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
 }
 
@@ -1211,6 +1214,16 @@ async function act(key, actionId, { text = null, proof = null, option = null, fr
     if (actionId === "inboxAnswer") return void (await inbox.answer(id, String(text ?? "")));
     throw new Error(`unknown action ${actionId}`);
   }
+  if (source === "testcmd") {
+    // What runs on the person's machine is answered in the window, never from the tray, the pill or a notification.
+    if (!fromWindow) throw new Error("answer this in Sochen Board's window");
+    if (actionId !== "testcmdRun" && actionId !== "testcmdSkip") throw new Error(`unknown action ${actionId}`);
+    const waiting = await testTrust.decide(id, actionId === "testcmdRun" ? "run" : "skip");
+    journal.add({ type: "test-command", repo: waiting.repo, decision: actionId === "testcmdRun" ? "run" : "skip" });
+    // Turns that waited for this OK get their verdict now.
+    for (const s of fleet.list()) if ((s.worktree?.repo ?? s.cwd) === waiting.repo) await s.recheckTests?.().catch((err) => log(`recheck: ${err.message}`));
+    return;
+  }
   if (source === "task") {
     const s = session(id);
     switch (actionId) {
@@ -1794,7 +1807,8 @@ function registerIpc() {
     // Integrations change only through their own calls, which guard their tokens.
     // Updates change only through updates:choose.
     // The CI gate and the yes to pushing change only through ci:gate and a push's own confirmation.
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, ...patch } = input;
+    // The approved test commands change only through the Needs-you answer (test-trust.mjs).
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, testApprovals: _approvals, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
@@ -2094,6 +2108,7 @@ function startOrchestrator() {
   orchestrator = new Orchestrator({
     store,
     runner: workflowRunner,
+    testTrust,
     // A workflow's `notify` posts, through the services the person connected.
     notifier: integrations?.notifier() ?? null,
     // The CI gate before a merge step, when the person turned it on for the repo (ci.mjs).
@@ -2204,6 +2219,11 @@ if (process.argv.includes("--remove-claude-hooks")) {
     if (!gitInfo.installed) log("git: not found on PATH; tasks need it");
     settings = new Settings(join(app.getPath("userData"), "settings.json"));
     await settings.load();
+    testTrust = new TestTrust({
+      read: () => settings.get().testApprovals,
+      write: (testApprovals) => settings.set({ testApprovals }),
+      onChange: () => pushState(),
+    });
     store = openLocalStore(join(app.getPath("userData"), "board.db"));
     journal = await new Journal(store, { log }).load();
     // A journal kept as JSON lines comes in once, then is set aside.
@@ -2273,7 +2293,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
     await team.load();
     team.on("change", () => pushState());
 
-    fleet = new Fleet({ log, defaults: { verify: true }, policy: agentPolicy });
+    fleet = new Fleet({ log, defaults: { verify: true, testTrust }, policy: agentPolicy });
     watchPlanLimits();
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
@@ -2302,7 +2322,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
       onChange: () => pushState(),
     });
     fleet.defaults.context = contextHelp.client;
-    external = new ExternalSessions({ log });
+    external = new ExternalSessions({ log, testTrust });
     notifier = createNotifier({
       gate,
       find: (id) => fleet.get(id) ?? external.get(id),

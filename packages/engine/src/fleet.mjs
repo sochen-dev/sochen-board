@@ -382,6 +382,7 @@ export class AgentSession extends EventEmitter {
     permission = "ask",
     resume = null,
     verify = true,
+    testTrust = null,
     worktree = null,
     portBlocks = null,
     record = true,
@@ -488,6 +489,8 @@ export class AgentSession extends EventEmitter {
     this.use = policy.use;
     this.interactive = policy.use === INTERACTIVE;
     this.verifyEnabled = verify && !this.assistant;
+    // The app's record of which test command the person approved per repo (test-trust.mjs).
+    this.testTrust = testTrust;
     this.queue = []; // next prompts, sent one per green turn
     this.held = null; // { reason } when the queue is waiting on you
     this.verified = null; // the repo's own test run after the last turn
@@ -724,6 +727,48 @@ export class AgentSession extends EventEmitter {
   }
 
   /**
+   * The repo's own tests, if the person approved this command for this repo.
+   * The repo is the person's own folder, never the worktree: an agent can
+   * rewrite what the worktree says to run, and so what it asks for.
+   */
+  runVerify() {
+    return verifyRepo(this.cwd, { repo: this.worktree?.repo ?? this.cwd, trust: this.testTrust });
+  }
+
+  /**
+   * The person just answered a test command's approval: look again. A turn that
+   * waited for it gets its verdict now, and a held next prompt goes if it is green.
+   */
+  async recheckTests() {
+    if (this.status !== "done" || this.verified?.verdict !== "unapproved") return false;
+    this.status = "checking";
+    this.changed();
+    try {
+      this.verified = await this.runVerify();
+    } catch (err) {
+      this.log(`verify failed: ${err.message}`);
+      this.verified = null;
+    }
+    if (this.status !== "checking") return true;
+    this.status = "done";
+    this.doneAt = now();
+    if (this.held && !this.held.limit) this.held = null;
+    if (this.queue.length) {
+      const gate = this.gate();
+      if (gate.open) {
+        const next = this.queue.shift();
+        this.log(`queue: sending the next prompt (${gate.reason})`);
+        this.emit("event", { type: "queue-sent", reason: gate.reason });
+        this.prompt(next, { by: "queue" });
+        return true;
+      }
+      this.hold(gate);
+    }
+    this.changed();
+    return true;
+  }
+
+  /**
    * A turn ended: check it with the repo's own tests, then send the next
    * queued prompt only on green. Anything else holds the queue, with the
    * reason, until the person decides.
@@ -733,7 +778,7 @@ export class AgentSession extends EventEmitter {
       this.status = "checking";
       this.changed();
       try {
-        this.verified = await verifyRepo(this.cwd);
+        this.verified = await this.runVerify();
       } catch (err) {
         this.log(`verify failed: ${err.message}`);
         this.verified = null;
@@ -959,6 +1004,8 @@ export class AgentSession extends EventEmitter {
     const v = this.verified;
     if (v) {
       if (v.verdict === "green") return { open: true, reason: `tests green: ${v.reason}` };
+      // The test command was not run for want of the person's OK: held, and it says so.
+      if (v.verdict === "unapproved") return { open: false, reason: v.reason };
       return { open: false, reason: v.verdict === "red" ? `tests red: ${v.reason}` : `tests unclear: ${v.reason}` };
     }
     // No test command we could run: fall back to the agent's own runs.
@@ -1063,7 +1110,7 @@ export class AgentSession extends EventEmitter {
     const prompts = [...this.earlier.prompts, ...this.builder.cells.map((c) => c.prompt?.trim()).filter(Boolean)];
     const body = [
       prompts.length > 1 ? `Prompts:\n${prompts.map((p) => `- ${p.split(/\r?\n/)[0]}`).join("\n")}` : null,
-      this.verified ? `Checked by Sochen Board: ${this.verified.line ?? "tests"} ${this.verified.verdict}, ${this.verified.reason}.` : null,
+      this.verified ? this.verified.verdict === "unapproved" ? `Sochen Board did not run the tests: ${this.verified.reason}.` : `Checked by Sochen Board: ${this.verified.line ?? "tests"} ${this.verified.verdict}, ${this.verified.reason}.` : null,
     ].filter(Boolean).join("\n\n");
     const sha = await mergeWorktree(this.worktree, { message: body ? `${subject}\n\n${body}` : subject });
     this.emit("event", { type: "merged", sha, ...(this.changes ?? {}) });
@@ -1374,6 +1421,7 @@ export class Fleet extends EventEmitter {
       permission: opts.permission ?? "ask",
       resume: opts.resume ?? null,
       verify: opts.verify ?? true,
+      testTrust: opts.testTrust ?? null,
       worktree,
       portBlocks: this.portBlocks,
       record: this.record,

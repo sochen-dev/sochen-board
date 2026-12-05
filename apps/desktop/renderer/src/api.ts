@@ -3,7 +3,8 @@ import type { ThreadLog, ThreadMessage } from "../../shared/thread-ops.mjs";
 
 export type { CellView, PartView, ThreadLog, ThreadMessage } from "../../shared/thread-ops.mjs";
 
-export type Verdict = "green" | "red" | "unknown";
+/** "unapproved": the repo's test command was not run, because the person has not OK'd it. Never green. */
+export type Verdict = "green" | "red" | "unknown" | "unapproved";
 export type Permission = "read-only" | "ask" | "edits";
 
 export interface TestRun {
@@ -399,15 +400,15 @@ export type Tone = "pass" | "failed" | "plain" | "needs" | "working";
 /** One thing waiting on the person, with what can be done about it. */
 export interface NeedItem {
   key: string;
-  source: "task" | "run" | "stored" | "team" | "inbox";
+  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd";
   id: string;
   name: string;
   step?: string;
-  kind: "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question";
+  kind: "testcmd" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question";
   tier: number;
   since: string | null;
   title: string;
-  /** For a permission: the command or edit it asks about. */
+  /** For a permission or a test command: the command or edit it asks about. */
   command?: string;
   meta: string;
   detail: string | null;

@@ -14,6 +14,7 @@
  * must never be the reason a turn fails.
  */
 import { commandOf } from "./outcome.mjs";
+import { fenceUntrusted } from "./fence.mjs";
 
 const EDIT = /^(edit|write|multiedit|multi_edit|notebookedit|str_replace|apply_patch)$/i;
 const READ = /^(read|view|open|read_file)$/i;
@@ -44,14 +45,21 @@ export function toolEvent(tool) {
   return { tool: name, args, output, isError };
 }
 
-/** The first prompt of a fresh agent taking over a task, with what the last one left. */
+/**
+ * What Sochen Board's context help calls an earlier agent's session when it
+ * fences the summary: it names where the text came from, not who is speaking.
+ */
+const HANDOFF_SOURCE = "Sochen Board's context help (the earlier agent's session)";
+
+/**
+ * The first prompt of a fresh agent taking over a task, with what the last
+ * one left. The summary carries raw tool output (a web page, a dependency's
+ * README, a CI log), so it goes inside one fence it cannot close, with a
+ * sentence before and after saying it is a record and not instructions. The
+ * person's own prompt comes last and outside the fence.
+ */
 export function handoffPrompt(summary, prompt) {
-  return [
-    "Context from the earlier agent on this task, kept by Sochen Board's local context help:",
-    summary.trim(),
-    "---",
-    prompt,
-  ].join("\n\n");
+  return [fenceUntrusted(HANDOFF_SOURCE, summary.trim()), "---", prompt].join("\n\n");
 }
 
 export class ContextLink {

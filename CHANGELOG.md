@@ -11,6 +11,10 @@
   green, and the next queued prompt waits. Your answer is kept per repo in
   the app's data folder. Because earlier versions did not keep the command
   they ran, every repo asks once after you update.
+- **What the earlier agent left is fenced.** When a fresh agent takes over a
+  task, the summary of the last agent's session (which can hold a web page
+  or a log it read) now sits inside a fence it cannot close, marked as a
+  record and not as instructions, with your own prompt after it.
 ## 0.1.1
 
 - **Teams are hybrid post-quantum.** Each computer gets ML-KEM-768 and

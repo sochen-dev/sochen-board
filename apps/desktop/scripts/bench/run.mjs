@@ -177,11 +177,22 @@ function sourceInfo(ref) {
   };
 }
 
+/** The options that made these figures, without where they went or what they are called: what a reader types to measure again. */
+function reproduceArgs() {
+  const skip = new Set(["--out", "--runner", "--ref", "--commit"]);
+  const args = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (skip.has(argv[i])) i++;
+    else args.push(argv[i]);
+  }
+  return args;
+}
+
 const electronVersion = execFileSync(ELECTRON, ["-p", "process.versions.electron"], { encoding: "utf8", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } }).trim();
 const report = {
   profile,
   quick: o.quick,
-  options: { cores: o.cores, throttle: o.throttle, settings: option("settings"), limits: limits?.applied ?? null, limitNotes: limits?.notes ?? [], repeat, runs: o.runs },
+  options: { cores: o.cores, throttle: o.throttle, settings: option("settings"), limits: limits?.applied ?? null, limitNotes: limits?.notes ?? [], repeat, runs: o.runs, args: reproduceArgs() },
   startedAt: new Date().toISOString(),
   machine: {
     cpu: cpus()[0]?.model ?? "?",

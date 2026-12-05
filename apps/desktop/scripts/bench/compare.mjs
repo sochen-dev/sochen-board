@@ -131,6 +131,8 @@ const side = (dir, file, r) => ({
   repeat: r.options?.repeat ?? 1,
   runs: r.options?.runs ?? null,
   scenarios: Object.keys(r.results ?? {}),
+  // What to type to measure again: the recorded options, or (older results) rebuilt from what they hold.
+  args: r.options?.args ?? [...(r.quick ? ["--quick"] : []), ...(r.options?.repeat > 1 ? ["--repeat", String(r.options.repeat)] : []), ...(r.options?.runs ? ["--runs", String(r.options.runs)] : []), "--only", Object.keys(r.results ?? {}).join(",")],
   harness: label(r),
 });
 

@@ -29,7 +29,8 @@
     "dist:linux": "pnpm build && electron-builder --linux --publish never",
     "icons": "node scripts/icons.mjs",
     "pagefault": "node scripts/pagefault.mjs",
-    "bench": "node scripts/bench/index.mjs"
+    "bench": "node scripts/bench/index.mjs",
+    "release-card": "node scripts/bench/release-card.mjs"
   },
   "dependencies": {
     "@sochen/context": "workspace:*",

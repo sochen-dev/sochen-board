@@ -19,6 +19,8 @@ function files(dir) {
 
 /** Bytes on disk under `dir`, following no links. */
 export function duBytes(dir) {
+  // No `du` on Windows: add up the files (sizes of files only, so a little under du's figure).
+  if (process.platform === "win32") return files(dir).reduce((sum, f) => sum + statSync(f).size, 0);
   try {
     return Number(execFileSync("du", ["-sb", dir], { encoding: "utf8" }).split("\t")[0]);
   } catch {
@@ -78,6 +80,7 @@ export function mainCode() {
  * Linux installers (electron-builder may fetch its packaging tools once).
  */
 export function packaged({ installers = false, log = () => {} } = {}) {
+  if (process.platform !== "linux") return { error: "the installed size is measured on Linux only for now (electron-builder --linux --dir)" };
   const out = {};
   const builder = join(APP, "node_modules", ".bin", "electron-builder");
   const electronDist = dirname(ELECTRON);

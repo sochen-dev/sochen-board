@@ -5,6 +5,7 @@
  */
 import { join } from "node:path";
 import { dropCaches, launch, prepare, until, whenShown } from "./launch.mjs";
+import { MEMORY } from "./procs.mjs";
 import { cpuOver, mainLagReport, mainLagStart, mainThreadTime, median, pageMonitor, pageReport, stats, steadyMemory } from "./measure.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -393,6 +394,7 @@ export async function soak(o, { minutes = 120, warmupMinutes = 2 } = {}) {
   const data = await prepare(join(o.root, "soak"), { history: 50 });
   const app = await start(o, data, { inspect: true, throttle: 1 });
   const samples = [];
+  const P = MEMORY.primaryMB;
   try {
     await whenShown(app.page, TIMELINE);
     const turnSecs = 180;
@@ -408,7 +410,7 @@ export async function soak(o, { minutes = 120, warmupMinutes = 2 } = {}) {
       const mem = await steadyMemory(app.pid, { samples: 1 });
       await mainLagStart(app.main);
       const heap = (await mainLagReport(app.main)).heapMB;
-      samples.push({ min: (Date.now() - start) / 60_000, pssMB: mem.pssMB, byKind: Object.fromEntries(Object.entries(mem.byKind).map(([k, v]) => [k, v.pssMB])), mainHeapMB: heap });
+      samples.push({ min: (Date.now() - start) / 60_000, [P]: mem[P], byKind: Object.fromEntries(Object.entries(mem.byKind).map(([k, v]) => [k, v[P]])), mainHeapMB: heap });
       // The streaming agent's turn ended: the next one, as a person would send it.
       const idle = await app.page.eval(`window.sochen.state().then((s) => ["idle", "done"].includes(s.sessions.find((x) => x.id === ${JSON.stringify(id)})?.status))`).catch(() => false);
       if (idle) {
@@ -425,8 +427,8 @@ export async function soak(o, { minutes = 120, warmupMinutes = 2 } = {}) {
     return {
       minutes,
       turns,
-      pssMB: { first: after[0]?.pssMB ?? null, last: samples.at(-1)?.pssMB ?? null, max: Math.max(...samples.map((s) => s.pssMB)) },
-      slopeMBPerHour: { pss: perHour((s) => s.pssMB), mainHeap: perHour((s) => s.mainHeapMB), byKind: Object.fromEntries(kinds.map((k) => [k, perHour((s) => s.byKind[k] ?? 0)])) },
+      [P]: { first: after[0]?.[P] ?? null, last: samples.at(-1)?.[P] ?? null, max: Math.max(...samples.map((s) => s[P])) },
+      slopeMBPerHour: { [MEMORY.primary]: perHour((s) => s[P]), mainHeap: perHour((s) => s.mainHeapMB), byKind: Object.fromEntries(kinds.map((k) => [k, perHour((s) => s.byKind[k] ?? 0)])) },
       samples,
     };
   } finally {

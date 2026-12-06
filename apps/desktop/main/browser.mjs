@@ -435,8 +435,11 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
     const b = next && typeof next === "object" ? next : {};
     const n = (v) => Math.max(0, Math.round(Number(v) || 0));
     const rect = { x: n(b.x), y: n(b.y), width: n(b.width), height: n(b.height) };
+    const before = JSON.stringify([bounds, paneVisible]);
     bounds = rect.width > 0 && rect.height > 0 ? rect : null;
     paneVisible = b.visible === true && Boolean(bounds);
+    // The page reports on every draw; a report that changes nothing is not answered.
+    if (JSON.stringify([bounds, paneVisible]) === before) return;
     // A pinned tab restored unloaded loads when it is first on screen.
     const a = activeTab();
     if (paneVisible && windowShown && a?.discarded && !a.contents && a.url && !a.page) return activate(a.id);

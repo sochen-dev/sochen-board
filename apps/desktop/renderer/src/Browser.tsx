@@ -79,11 +79,17 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
   }, [view.tabs.length]);
 
   // Tell main where the tab goes. It also hides it whenever something of ours must be seen.
+  const lastSent = useRef("");
   const send = useCallback(() => {
     const el = viewport.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    api().browserBounds({ x: r.x, y: r.y, width: r.width, height: r.height, visible: hasView });
+    // Only when something moved: main answers each report with the view, which would otherwise report again.
+    const rect = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), visible: hasView };
+    const text = JSON.stringify(rect);
+    if (text === lastSent.current) return;
+    lastSent.current = text;
+    api().browserBounds(rect);
   }, [hasView]);
   useEffect(() => {
     const el = viewport.current;

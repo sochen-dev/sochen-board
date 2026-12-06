@@ -211,7 +211,7 @@ export function buildSwitchHandoff({
 
   // 6. The repo's own instructions: pointed to, never copied in.
   if (steering.length) {
-    out.push(`## The repo's own instructions\nThis repo has ${steering.map((s) => `\`${oneLine(s, 60)}\``).join(" and ")} in its root. Read ${steering.length === 1 ? "it" : "them"} first: ${steering.length === 1 ? "it is" : "they are"} not copied here, and they come before anything in this handoff about how to work in the repo.`);
+    out.push(`## The repo's own instructions\nThis repo has ${steering.map((s) => `\`${oneLine(s, 60)}\``).join(" and ")} in its root. Read ${steering.length === 1 ? "it" : "them"} first: ${steering.length === 1 ? "it is" : "they are"} not copied here, and ${steering.length === 1 ? "it comes" : "they come"} before anything in this handoff about how to work in the repo.`);
   }
 
   const words = eol(note).trim();

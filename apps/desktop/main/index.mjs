@@ -1471,6 +1471,25 @@ async function inspectRepo(path) {
 // ── IPC ──────────────────────────────────────────────────────────────
 
 /**
+ * A fire-and-forget message from a page (quit, close, resize...). The same
+ * rule as handle(): only the app's own pages may send one. A refusal is
+ * logged once per channel and dropped.
+ */
+const refusedChannels = new Set();
+function listen(channel, fn) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (!onOrigin(event.senderFrame?.url, pageOrigin())) {
+      if (!refusedChannels.has(channel)) {
+        refusedChannels.add(channel);
+        log(`refused a "${channel}" message from outside the app's pages`);
+      }
+      return;
+    }
+    fn(event, ...args);
+  });
+}
+
+/**
  * Each handler answers { ok, ...result } or { error } so the page can say why.
  * A read pushes nothing: a page that asks for the timeline on each state it
  * is sent would otherwise keep the app busy forever.
@@ -2006,7 +2025,7 @@ function registerIpc() {
     await settings.set({ terminalSessions: false });
     await syncHookServer();
   });
-  ipcMain.on("panel:height", (_event, height) => {
+  listen("panel:height", (_event, height) => {
     if (!panel || panel.isDestroyed()) return;
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     const h = Math.max(200, Math.min(Math.round(height), area.height - 16));
@@ -2015,21 +2034,21 @@ function registerIpc() {
     panel.setContentSize(PANEL_WIDTH, h);
     if (panel.isVisible()) placePanel();
   });
-  ipcMain.on("view:full", (_event, go) => showFull(go && typeof go === "object" ? go : null));
-  ipcMain.on("view:panel", () => showPanel({ fromPill: true }));
+  listen("view:full", (_event, go) => showFull(go && typeof go === "object" ? go : null));
+  listen("view:panel", () => showPanel({ fromPill: true }));
   // The pointer is on the pill: take clicks; off it: let them through again.
-  ipcMain.on("pill:expand", (_event, open) => {
+  listen("pill:expand", (_event, open) => {
     if (pill && !pill.isDestroyed()) pill.setIgnoreMouseEvents(!open, { forward: true });
   });
-  ipcMain.on("view:hidePanel", () => panel?.hide());
-  ipcMain.on("window:minimize", () => full?.minimize());
-  ipcMain.on("window:maximize", () => {
+  listen("view:hidePanel", () => panel?.hide());
+  listen("window:minimize", () => full?.minimize());
+  listen("window:maximize", () => {
     if (!full) return;
     if (full.isMaximized()) full.unmaximize();
     else full.maximize();
   });
-  ipcMain.on("window:close", () => full?.close());
-  ipcMain.on("app:quit", () => app.quit());
+  listen("window:close", () => full?.close());
+  listen("app:quit", () => app.quit());
 }
 
 // ── Windows notifications in development ─────────────────────────────

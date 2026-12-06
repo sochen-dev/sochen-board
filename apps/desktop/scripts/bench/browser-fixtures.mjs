@@ -4,6 +4,7 @@
  * sets its title to say what happened, so a check can read the tab list.
  *
  *   /page/N        a page with some text and a clock that ticks each second
+ *   /docs          a small documentation page (for screenshots)
  *   /links         links to mailto:, slack:, file: and javascript: addresses
  *   /popup         opens /opener-child from a click; the child tells the opener
  *   /probe?port=N  tries to fetch http://127.0.0.1:N/ and says if it got through
@@ -31,6 +32,16 @@ export function startFixtures() {
           `let n = 0; setInterval(() => { document.getElementById("clock").textContent = ++n; }, 1000);
            document.addEventListener("visibilitychange", () => { document.title = "Fixture ${m[1]} " + document.visibilityState; });`,
         ),
+      );
+    }
+    if (url.pathname === "/docs") {
+      return send(
+        `<!doctype html><meta charset="utf-8"><title>Rate limits · Example docs</title><body style="font:15px/1.6 system-ui,sans-serif;margin:0;color:#1f2328">
+         <header style="padding:14px 28px;border-bottom:1px solid #d8dee4;font-weight:600">Example docs</header>
+         <main style="max-width:640px;padding:24px 28px"><h1 style="font-size:26px;margin:0 0 8px">Rate limits</h1>
+         <p>Requests are limited per key. When a limit is reached the API answers <code>429</code> and a <code>Retry-After</code> header says how many seconds to wait.</p>
+         <h2 style="font-size:18px">Retrying</h2><p>Wait for the number of seconds in the header, then try again. Back off further if the answer is still <code>429</code>.</p>
+         <pre style="background:#f6f8fa;padding:12px;border-radius:6px">GET /v1/items\nRetry-After: 12</pre></main>`,
       );
     }
     if (url.pathname === "/links") {

@@ -1,0 +1,62 @@
+name: electron-watch
+
+# The patch clock (docs/release.md). Once a week, and on demand, read the
+# Electron version the app pins, ask the npm registry for the newest release
+# in the same major line and whether that major is still supported, and open
+# an issue "Electron <x.y.z> is out" when there is a newer one (or update the
+# one that is already open, never a second). It only reads public data and
+# writes issues with the workflow's own token.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: electron-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Compare with the npm registry
+        run: node scripts/electron-watch.mjs | tee electron-watch.json
+
+      - name: Open or update the issues
+        shell: bash
+        run: |
+          jq -r '"Pinned Electron \(.pinned); newest in \(.line): \(.newest); newest major \(.newestMajor); pinned major supported: \(.supported)"' electron-watch.json | tee -a "$GITHUB_STEP_SUMMARY"
+          count="$(jq '.issues | length' electron-watch.json)"
+          if [ "$count" = "0" ]; then
+            echo "Up to date and supported: no issue needed." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for i in $(seq 0 $((count - 1))); do
+            marker="$(jq -r ".issues[$i].marker" electron-watch.json)"
+            title="$(jq -r ".issues[$i].title" electron-watch.json)"
+            body="$(jq -r ".issues[$i].body" electron-watch.json)"
+            # An open issue of the same kind carries the marker in its body: update it instead of opening another.
+            existing="$(gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" \
+              | jq -r --arg m "$marker" '.[] | select((.pull_request | not) and ((.body // "") | contains($m))) | .number' | head -n 1)"
+            if [ -n "$existing" ]; then
+              gh api -X PATCH "repos/$GH_REPO/issues/$existing" -f title="$title" -f body="$body" --silent
+              echo "Updated issue #$existing: $title" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              url="$(gh api -X POST "repos/$GH_REPO/issues" -f title="$title" -f body="$body" --jq .html_url)"
+              echo "Opened $url: $title" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done

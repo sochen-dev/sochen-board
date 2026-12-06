@@ -47,6 +47,13 @@ release; please update before reporting.
 
 ## Known limits
 
+- The packaged app is built with Electron's hardening fuses (encrypted
+  cookie store, no `NODE_OPTIONS`, no `--inspect`, nothing loaded outside
+  the app archive, archive integrity check on Windows). One stays off:
+  **RunAsNode stays on**, because the app runs its own binary as plain
+  Node for three helpers (the permission MCP, the context watchdog and the
+  Claude hook script). So another program on your computer can run code
+  through the Sochen Board binary; it already runs as you.
 - Builds are not yet code-signed, so Windows SmartScreen warns on
   install. Check downloads against `SHA256SUMS` on the release page ([Install](docs/guide/install.md)).
 - On Windows, the Claude Code hook can be read (but never answered) by

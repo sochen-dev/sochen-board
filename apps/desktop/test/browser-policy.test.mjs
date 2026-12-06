@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BROWSER_PARTITION, addressClass, cleanBrowserSettings, downloadFolderOk, externalLaunch, interpretAddress, isPersistentPartition, networkBlock, permissionDecision, permissionHeld, permissionKey, popupAllowed, safeFileName, shareChoices, tabNavigation, uniqueName,
+  BROWSER_PARTITION, addressClass, cleanBrowserSettings, downloadFolderOk, externalLaunch, interpretAddress, isPersistentPartition, networkBlock, permissionDecision, permissionHeld, permissionKey, popupAllowed, safeFileName, shareChoices, systemBrowserUrl, tabNavigation, uniqueName,
 } from "../main/browser-policy.mjs";
 import { browserGate } from "../main/build-age.mjs";
 
@@ -184,4 +184,9 @@ test("build age: ok, a warning at 30 days, no sites at 60 unless the person allo
   assert.equal(browserGate(60).state, "block");
   assert.equal(browserGate(400).state, "block");
   assert.deepEqual(browserGate(61, { override: true }), { state: "warn", days: 61, overridden: true });
+});
+
+test("Open in your browser hands over an https address and nothing else", () => {
+  assert.equal(systemBrowserUrl("https://example.com/a?b=1#c"), "https://example.com/a?b=1#c");
+  for (const u of ["http://example.com/", "mailto:a@b.c", "javascript:alert(1)", "file:///etc/passwd", "https://user:pw@example.com/", "slack://x", "", null, `https://example.com/${"a".repeat(2100)}`]) assert.equal(systemBrowserUrl(u), null, String(u));
 });

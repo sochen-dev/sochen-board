@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ago, isError, type BrowserPrompt, type BrowserTab, type BrowserUi, type BrowserView } from "./api";
-import { ArrowLeft, ArrowRight, Clock, Close, Download, Lock, PictureInPicture, Pin, Plus, Reload, Search, SettingsIcon, Sound } from "./icons";
+import { ArrowLeft, ArrowRight, Clock, Close, Download, Lock, OpenOut, PictureInPicture, Pin, Plus, Reload, Search, SettingsIcon, Sound } from "./icons";
 import { useAction } from "./ui";
 
 /** True while a dialog from the rest of the app is up: a native tab would be drawn over it, so the tab steps aside. */
@@ -290,6 +290,7 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
         </form>
         <button className="icon-btn" aria-label="Float the video (picture in picture)" title="Float the video: it keeps playing over the board" disabled={!active?.url || Boolean(active?.page)} aria-pressed={active?.pip} onClick={() => doTab({ action: "pip" })}><PictureInPicture /></button>
         <button className="icon-btn" aria-label={active?.pinned ? "Unpin this tab" : "Pin this tab"} title={active?.pinned ? "Unpin this tab" : "Pin this tab: it comes back, asleep, next time"} disabled={!active?.url?.startsWith("https:")} aria-pressed={active?.pinned} onClick={() => doTab({ action: "pin", on: !active?.pinned })}><Pin /></button>
+        <button className="icon-btn" aria-label="Open in your browser" title="Open this page in your own browser (for a site that will not let you sign in here)" disabled={!active?.url?.startsWith("https:") || Boolean(active?.page)} onClick={() => doTab({ action: "openInBrowser" })}><OpenOut /></button>
         <button className="icon-btn" aria-label="Find in page (Ctrl F)" title="Find in page (Ctrl F)" disabled={!active?.url || Boolean(active?.page)} onClick={() => { setFindOpen(true); setTimeout(() => findRef.current?.select(), 0); }}><Search /></button>
         <button className="icon-btn" aria-label="History" title="History, kept in memory until you quit" aria-pressed={panel === "history"} onClick={() => setPanel(panel === "history" ? null : "history")}><Clock /></button>
         <button className="icon-btn" aria-label="Downloads" title="Downloads" aria-pressed={panel === "downloads"} onClick={() => setPanel(panel === "downloads" ? null : "downloads")}><Download /></button>
@@ -570,6 +571,8 @@ function SettingsPanel({ view, onClose }: { view: BrowserView; onClose: () => vo
   const s = view.settings;
   const [custom, setCustom] = useState(s.searchCustom ?? "");
   const [cleared, setCleared] = useState(false);
+  const [confirmOut, setConfirmOut] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const set = (patch: Parameters<ReturnType<typeof api>["browserSettings"]>[0]) => run(api().browserSettings(patch));
   const num = (value: string, fallback: number) => (Number.isFinite(Number(value)) && value !== "" ? Number(value) : fallback);
   const ageText = useMemo(() => (view.age.days === null ? "Running from source: no build date." : `This build is ${view.age.days} days old.`), [view.age.days]);
@@ -617,6 +620,22 @@ function SettingsPanel({ view, onClose }: { view: BrowserView; onClose: () => vo
           {view.allowed.http.map((o) => <li key={o}><span>{new URL(o).host} may open over http</span></li>)}
           {view.allowed.sites.map((o) => <li key={o}><span>{new URL(o).host} may reach your network</span></li>)}
         </ul>
+      </div>
+      <div className="setting-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
+        <span>Sign out of all sites</span>
+        <span className="hint">Removes every site's cookies, saved site data and cache from this browser, so each site asks you to sign in again. Open pages reload. History and your answers above stay. Sochen Board's own windows are not affected.</span>
+        <div className="row">
+          {!confirmOut ? (
+            <button className="btn" onClick={() => { setSignedOut(false); setConfirmOut(true); }}>Sign out of all sites…</button>
+          ) : (
+            <>
+              <span>Sign out of every site?</span>
+              <button className="btn danger" onClick={async () => { const r = await run(api().browserDo({ action: "signOutAll" })); setConfirmOut(false); if (!isError(r)) setSignedOut(true); }}>Sign out</button>
+              <button className="btn quiet" onClick={() => setConfirmOut(false)}>Cancel</button>
+            </>
+          )}
+          {signedOut && <span className="muted">Signed out of all sites.</span>}
+        </div>
       </div>
       <div className="setting-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
         <span>Clear browsing data</span>

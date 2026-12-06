@@ -33,6 +33,53 @@ and gone on quit. The only thing the browser writes to disk is the list of
 tabs you **pin** (their addresses, nothing from the pages), and the
 settings below. Nothing is pinned by default.
 
+## Signing in
+
+Sign-in works the way it does in any browser, for as long as the app
+runs, and is forgotten when you quit. Sign in again after a restart.
+**Sign out of all sites** (browser settings) removes every site's cookies,
+saved site data and cache at once, after a confirm; it never touches the
+board's own windows.
+
+What was proven, in the real app, against sites on this computer that
+behave like real sign-in (`apps/desktop/scripts/browser-login-check.mjs`;
+real certificates from a throwaway authority, no certificate bypass, no
+real site contacted):
+
+- **Redirect sign-in.** One site sends you to an identity site, you type a
+  name and password, it sends you back with a code and sets a `Secure;
+  HttpOnly; SameSite=Lax` session cookie, and you are signed in.
+- **Cookies in a frame.** A `SameSite=None; Secure` cookie of another site
+  is sent from a frame (the "check session" frame many single sign-on
+  setups use). Third-party cookies are not blocked by default in this
+  browser; a `SameSite=Lax` cookie is not sent in that frame, as in any
+  browser.
+- **Pop-up sign-in.** A click opens the identity site as a tab, which
+  reports back to the page that opened it and closes itself.
+- **Paste.** A code pasted with `Ctrl V`, or with Paste in the right-click
+  menu, lands in the field.
+- **Staying signed in.** The login survives closing and reopening the
+  browser, a hidden tab being put to sleep and shown again (local storage
+  too), and a second tab on the same site.
+- **Forgotten on quit.** After quitting and starting again, the site shows
+  signed out, and no cookie, storage value or site name from the run is in
+  any file; the only browser data on disk is pinned addresses and settings.
+
+**Passkeys and security keys.** On Linux, a page can see the web
+authentication API, but this computer has no platform authenticator
+(`isUserVerifyingPlatformAuthenticatorAvailable()` is false), and
+hardware keys (USB, HID, Bluetooth) are refused without a question, like
+every device. Expect a site's passkey or security key option not to work
+here; use a password, a one-time code, or **Open in your browser**. We did
+not try to make it work.
+
+**Sites that refuse sign-in here.** Some sites (Google can be one) refuse
+to let you sign in inside an app that embeds a browser. The browser says
+what it is and does not disguise itself to get past that. The button
+**Open in your browser** in the address bar opens the current `https` page
+in your own browser, where you can sign in as usual; the board does not
+share that login.
+
 ## What a site can and cannot do
 
 A page runs in its own tab, with no access to the app: no Node, no preload
@@ -130,7 +177,7 @@ makes to its own servers.
   own. A prompt warns of this. Allow it only for sites you trust; it is
   forgotten on quit.
 - **No site-specific disguise.** The browser says what it is. A few sites
-  (some sign-in pages) refuse unfamiliar browsers.
+  (some sign-in pages) refuse unfamiliar browsers; see Signing in.
 - **Not in this version:** passwords, sync, extensions, sharing a tab with an
   agent, and anything an agent can do in it.
 

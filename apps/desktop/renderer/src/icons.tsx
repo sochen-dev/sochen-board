@@ -80,6 +80,7 @@ export const ArrowRight = () => <Svg size={14}><path d="M5 12h14M13 6l6 6-6 6" /
 export const Reload = () => <Svg size={14}><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5" /></Svg>;
 export const PictureInPicture = () => <Svg size={14}><rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor" /></Svg>;
 export const Pin = () => <Svg size={13}><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" /></Svg>;
+export const OpenOut = () => <Svg size={14}><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5" /></Svg>;
 export const Clock = () => <Svg size={14}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></Svg>;
 export const Download = () => <Svg size={14}><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></Svg>;
 export const Sound = () => <Svg size={12}><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7" /></Svg>;

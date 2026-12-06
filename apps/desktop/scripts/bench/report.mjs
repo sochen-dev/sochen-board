@@ -52,6 +52,16 @@ export function markdown(r) {
     out.push(`CPU by process kind (${label[k]}): ${Object.entries(s[k].cpu.byKind).map(([n, x]) => `${n} ${x} %`).join(", ")}.`, "");
   }
 
+  if (s["browser-idle"] && !s["browser-idle"].error) {
+    const b = s["browser-idle"];
+    out.push(`## Browser: ${b.tabs} tabs on local pages, ${b.hidden} hidden, left alone`, "", table(["", `${M.primaryLabel} sum`, `${M.secondaryLabel} sum`, "processes", "CPU (% of a core)"], [
+      ["browser never opened", v(b.baseline.memory[M.primaryMB], " MB"), v(b.baseline.memory[M.secondaryMB], " MB"), v(b.baseline.memory.processes), v(b.baseline.cpu.percent, " %")],
+      [`browser open, ${b.tabs} tabs`, v(b.withTabs.memory[M.primaryMB], " MB"), v(b.withTabs.memory[M.secondaryMB], " MB"), v(b.withTabs.memory.processes), v(b.withTabs.cpu.percent, " %")],
+      ["added", v(b.addedMB[M.primaryMB], " MB"), v(b.addedMB[M.secondaryMB], " MB"), "", v(b.addedCpuPercent, " %")],
+    ]), "");
+    out.push(`Memory by process kind (browser open): ${Object.entries(b.withTabs.memory.byKind).map(([n, x]) => `${n} ×${x.count} ${x[M.primaryMB]} MB`).join(", ")}. Main loop lag p99 ${v(b.mainLoopLagMs.p99, " ms")}.`, "");
+  }
+
   if (s.stream && !s.stream.error) {
     const x = s.stream;
     out.push(`## Streaming: ${x.rate} messages/s for ${x.seconds} s, workspace open, a key every 250 ms`, "", table(["", ""], [

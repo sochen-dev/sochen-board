@@ -6,6 +6,7 @@
 import { join } from "node:path";
 import { dropCaches, launch, prepare, until, whenShown } from "./launch.mjs";
 import { MEMORY } from "./procs.mjs";
+import { startFixtures } from "./browser-fixtures.mjs";
 import { cpuOver, mainLagReport, mainLagStart, mainThreadTime, median, pageMonitor, pageReport, stats, steadyMemory } from "./measure.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -433,5 +434,57 @@ export async function soak(o, { minutes = 120, warmupMinutes = 2 } = {}) {
     };
   } finally {
     await app.close();
+  }
+}
+
+// ── The in-app browser ───────────────────────────────────────────────
+
+/**
+ * What three tabs cost while nobody touches them: the app on the timeline
+ * with the browser never opened (the baseline), then the browser open
+ * with three tabs on local pages, one shown and two hidden (hidden tabs are
+ * throttled, and discarded only after the sleep time, so they are live here).
+ * The pages are served from this computer; nothing leaves it.
+ */
+export async function browserIdle(o, { tabs = 3 } = {}) {
+  const fixtures = await startFixtures();
+  const data = await prepare(join(o.root, "browser-idle"));
+  const app = await start(o, data, { inspect: true, throttle: 1 });
+  const act = (spec) => app.page.eval(`window.sochen.browserDo(${JSON.stringify(spec)})`);
+  const view = async () => (await app.page.eval(`window.sochen.browserState()`)).view;
+  try {
+    await whenShown(app.page, TIMELINE);
+    await sleep(secs(o, 20, 6));
+    const baseline = { memory: await steadyMemory(app.pid), cpu: await cpuOver(app.pid, secs(o, 30, 10)) };
+    // Open the browser (Ctrl B) and three tabs; the last one made is the one shown.
+    await app.page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "b", code: "KeyB", modifiers: 2, windowsVirtualKeyCode: 66 });
+    await app.page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "b", code: "KeyB", modifiers: 2, windowsVirtualKeyCode: 66 });
+    await until(app.page, `document.querySelector(".browser-pane") !== null`, { timeout: 15_000 });
+    for (let n = 1; n <= tabs; n++) {
+      if (n > 1) await act({ action: "new" });
+      await act({ action: "go", text: `${fixtures.origin}/page/${n}` });
+      await act({ action: "httpAllow" });
+      await until(app.page, `window.sochen.browserState().then((s) => s.view.tabs.some((t) => t.title.startsWith("Fixture ${n}")))`, { timeout: 20_000 });
+    }
+    const shown = await view();
+    const hidden = shown.tabs.filter((t) => t.id !== shown.active && !t.discarded).length;
+    await sleep(secs(o, 20, 6));
+    const withTabs = { memory: await steadyMemory(app.pid), cpu: await cpuOver(app.pid, secs(o, 60, 15)) };
+    await mainLagStart(app.main);
+    await sleep(secs(o, 15, 5));
+    const lag = await mainLagReport(app.main);
+    const delta = (k) => Math.round((withTabs.memory[k] - baseline.memory[k]) * 10) / 10;
+    return {
+      tabs,
+      hidden,
+      baseline,
+      withTabs,
+      mainLoopLagMs: lag,
+      addedMB: { [MEMORY.primaryMB]: delta(MEMORY.primaryMB), [MEMORY.secondaryMB]: delta(MEMORY.secondaryMB) },
+      addedCpuPercent: Math.round((withTabs.cpu.percent - baseline.cpu.percent) * 100) / 100,
+    };
+  } finally {
+    await app.close();
+    await fixtures.close();
   }
 }

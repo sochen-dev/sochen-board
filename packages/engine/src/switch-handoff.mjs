@@ -93,12 +93,12 @@ export function checkLine(check) {
 }
 
 /** Why the old agent stopped, in a sentence, from what the board knows. */
-export function whyText(from, why, now) {
+export function whyText(from, why, now, to = "the other agent") {
   if (why?.kind === "limit") {
     const name = why.window ? LIMIT_NAMES[why.window] ?? "usage limit" : "usage limit";
     return `${from} reached its ${name}${why.until ? ` and resets at ${whenText(why.until, now)}` : " and did not say when it resets"}.`;
   }
-  if (why?.kind === "back") return `${from} is back after its limit, and the person chose to go on with it.`;
+  if (why?.kind === "back") return `${from} took the task over while ${to} was at its usage limit. ${to} is back, and the person chose to go on with it.`;
   return `The person chose to move the task to another agent.`;
 }
 
@@ -115,6 +115,7 @@ export function whyText(from, why, now) {
  * @param {string | null} [o.lastReply]        the old agent's last reply
  * @param {string[]} [o.steering]              instruction files the repo has (AGENTS.md, CLAUDE.md)
  * @param {{ kind: "limit" | "choice" | "back", until?: string | null, window?: string | null }} [o.why]
+ * @param {{ label: string, turns: number, at?: string } | null} [o.since]  for a switch back: the turns the other agent took since the switch
  * @param {string} [o.note]                    what the person adds
  * @param {number} [o.now]
  * @returns {{ text: string, size: number, cut: object }}
@@ -131,6 +132,7 @@ export function buildSwitchHandoff({
   lastReply = null,
   steering = [],
   why = { kind: "choice" },
+  since = null,
   note = "",
   now = Date.now(),
 }) {
@@ -139,7 +141,7 @@ export function buildSwitchHandoff({
   out.push(
     [
       `You are taking over a task${taskName ? ` called "${oneLine(taskName, 100)}"` : ""} from ${from.label}, on this same computer. You are in the same folder and on the same branch: nothing was copied, reset or stashed, so every uncommitted change is still here.`,
-      whyText(from.label, why, now),
+      whyText(from.label, why, now, to.label),
     ].join(" "),
   );
 
@@ -184,6 +186,10 @@ export function buildSwitchHandoff({
     const shown = commits.slice(0, COMMITS_SHOWN);
     cut.commits = commits.length - shown.length;
     out.push([`## Commits on this branch so far`, ...shown.map((c) => `- ${String(c.sha).slice(0, 8)} ${oneLine(c.subject, 160)}`), ...(cut.commits ? [`… and ${plural(cut.commits, "earlier commit")}.`] : [])].join("\n"));
+  }
+
+  if (since) {
+    out.push(`## Since the task moved\n${since.label} worked on it for ${plural(since.turns, "turn")} while ${to.label} was out. What it changed is in the files above; its last reply is below.`);
   }
 
   // 3. The last check.

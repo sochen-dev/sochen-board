@@ -18,8 +18,11 @@ leaves your computer, and when.
 | The update check | `github.com` (and GitHub's release download hosts) | **On by default**, the one connection made without your asking; at most once a day, after a notice on first run. Turn it off in Settings. See below |
 | ACP adapters for Claude Code (API key) and Codex (API key) | npm, through `npx` | The first time you pick one of those two |
 
-Nothing else. The windows may load only the app's own pages and a task's
-own local dev server (for its preview). Fonts ship inside the app. The
+| Whatever you open in the [browser](browser.md) | The sites you type or click to, and what their pages load | Only when you open a site. The browser makes no request of its own beyond that: no background updates, reports, suggestions or telemetry (the list it was checked against is in the browser page). Logins and history are kept in memory only and are gone when you quit. Your agents never see the browser or its tabs |
+
+Nothing else. The app's own windows may load only the app's own pages and a task's
+own local dev server (for its preview); the browser's tabs are the one place
+a page from the web is shown, in a separate session. Fonts ship inside the app. The
 spellchecker is off, because Chromium would download its dictionaries.
 
 ## The update check

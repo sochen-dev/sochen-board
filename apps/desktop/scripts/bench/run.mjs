@@ -11,7 +11,7 @@
  *   pnpm --filter desktop bench -- --only startup,stream --quick
  *
  * Options:
- *   --only a,b       scenarios: startup idle0 idle50x5 busy5 stream history workspace store size
+ *   --only a,b       scenarios: startup idle0 idle50x5 busy5 browser-idle stream history workspace store size
  *   --quick          shorter windows (a smoke test; numbers are noisier)
  *   --cores N        pin the app to N CPUs        --throttle N  renderer CPU N times slower
  *   --profile old-laptop                          the same as --cores 2 --throttle 4 --memory 1536 --swap 2048 --io 60 --iops 150
@@ -83,7 +83,7 @@ const o = {
   root: join(tmpdir(), `sochen-bench-${process.pid}`),
   log: (line) => console.log(`[bench] ${line}`),
 };
-const ALL = ["size", "store", "startup", "idle0", "idle50x5", "busy5", "stream", "history", "workspace"];
+const ALL = ["size", "store", "startup", "idle0", "idle50x5", "busy5", "browser-idle", "stream", "history", "workspace"];
 const only = option("only")?.split(",").map((s) => s.trim()) ?? ALL;
 const repeat = Math.max(1, Number(option("repeat", 1)) || 1);
 
@@ -224,6 +224,7 @@ const steps = {
   idle0: () => scenarios.idle(o, { history: 0, live: 0 }),
   idle50x5: () => scenarios.idle(o, { history: 45, live: 5 }),
   busy5: () => scenarios.idle(o, { history: 0, live: 5, busy: true }),
+  "browser-idle": () => scenarios.browserIdle(o, { tabs: 3 }),
   stream: () => scenarios.streaming(o, { rate: Number(option("rate", 200)), seconds: 60 }),
   history: () => scenarios.history(o, { tasks: 2000 }),
   workspace: () => scenarios.workspace(o, { lines: 20000, diffLines: 5000 }),

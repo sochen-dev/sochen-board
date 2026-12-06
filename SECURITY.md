@@ -42,6 +42,10 @@ release; please update before reporting.
   0.1.0 stays classical until everyone updates, and in a team that
   switched from 0.1.0 whose keys are whose is only as sure as the old
   algorithms until you compare fingerprints again ([why](docs/teams.md#post-quantum-protection)).
+- **The browser.** Tabs are sandboxed pages in a separate in-memory
+  session, with no access to the app, to the board's own ports or (unless
+  you allow a site) to your local network. Logins are forgotten when you
+  quit, and agents cannot see or drive it. See [the browser](docs/guide/browser.md).
 - **No telemetry.** The app makes one connection by default: the daily
   update check, a plain request to GitHub Releases that carries no ID
   (turn it off in Settings, or in the notice shown on first run). Every
@@ -65,5 +69,11 @@ release; please update before reporting.
 - On Windows, the Claude Code hook can be read (but never answered) by
   another program that takes over its port after the app crashed; see
   [Privacy](docs/guide/privacy.md).
+- The in-app browser runs as you. It keeps its pages away from the app, but
+  not from other programs running as you, which could read a tab's memory
+  or, on a flawed engine, be reached through a hostile page; an old build
+  stops opening sites after 60 days for that reason. It is not a place for
+  anything you would not sign in to in a normal browser on this computer
+  ([the browser](docs/guide/browser.md#limits-to-know-about)).
 - A command you set in place of an agent runs as you, with your
   environment: Sochen Board doesn't sandbox it.

@@ -284,6 +284,15 @@ export function createContextHelp({
       };
     },
 
+    /** The port the context server listens on right now, or null: the browser refuses it (browser-session.mjs). */
+    port() {
+      try {
+        return ctx?.baseUrl ? Number(new URL(ctx.baseUrl).port) || null : null;
+      } catch {
+        return null;
+      }
+    },
+
     /** Context help was turned on or off, or the path in settings changed: stop what runs; the next task starts what is chosen now. */
     reset,
 

@@ -16,8 +16,9 @@ Short pages for using Sochen Board, in the order you will need them.
 8. [Teams](teams.md): the Linux keyring, running your own relay, and handing a task off.
    [Inbox](inbox.md): messages between you, your agents and teammates.
 9. [Context help](context-help.md)
-10. [Privacy](privacy.md): exactly what leaves your computer.
-11. [Troubleshooting](troubleshooting.md)
+10. [The browser](browser.md): a small browser beside your task; logins are forgotten on quit.
+11. [Privacy](privacy.md): exactly what leaves your computer.
+12. [Troubleshooting](troubleshooting.md)
 
 The section keys in the app are `Ctrl 1` to `Ctrl 9`: Timeline, Needs you,
 Threads, Workflows, Repos, Team, Agents and settings, Integrations,

@@ -68,8 +68,10 @@ export const DEFAULTS = {
   ciGate: [],
   // Repos the person said yes to pushing task branches to, at their first push there.
   pushRepos: [],
-  // Check GitHub Releases for a new version, at most once a day. null: not asked yet, so never checked.
+  // Check GitHub Releases for a new version, at most once a day. On unless false; null: never answered (on).
+  // updateNoticeSeen: the first-run notice that says so was shown; no check goes out before it.
   checkForUpdates: null,
+  updateNoticeSeen: false,
   lastUpdateCheck: null,
 };
 

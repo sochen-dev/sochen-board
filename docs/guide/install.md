@@ -96,19 +96,20 @@ opening its window.
 
 ## Updates
 
-The last step of the first-run setup asks whether to check for updates;
-if you skip setup, the app asks once on its own. Nothing is sent before
-you answer. You can change it any time in
-**Agents and settings → Settings → Check for updates**. What a check
+Update checks are on by default: the first-run setup (or, if you skip it,
+a notice) says so and lets you turn them off. You can change it any time
+in **Agents and settings → Settings → Check for updates**. What a check
 sends is in [Privacy](privacy.md).
 
 - **Windows installer and AppImage:** with checks on, a new version
   downloads in the background, is checked against its published SHA-512,
-  and installs when you quit, or at once with **Restart to update** (in
-  Settings and the tray menu).
-- **.deb and .rpm:** the app does not update itself. Download the new
+  and installs when you quit, or at once with **Restart to update** (a
+  bar at the top of the app, Settings and the tray menu).
+- **.deb and .rpm:** the app does not update itself, but tells you when a
+  new version is out and links the releases page. Download the new
   package and install it the same way; your settings are kept.
-- **Portable zip:** download the new zip and replace the folder.
+- **Portable zip:** the same notice; download the new zip and replace the
+  folder.
 
 The version you run is under **Agents and settings → Settings →
 Version**. The app's folder holds `LICENSE` (Apache-2.0), `NOTICE` and

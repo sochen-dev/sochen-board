@@ -120,10 +120,11 @@ Node). Use the pnpm version pinned in `package.json`
   person connected, with their token, through `@sochen/integrations`;
   integration tokens are kept with `safeStorage` in `secrets.mjs`, never
   in settings, the store, a window or a log. And the update check
-  (`main/updates.mjs`): only after the person said yes, at most once a
-  day, only to GitHub Releases, with no ID; electron-updater is not even
-  loaded until then, and its session drops every header but a few plain
-  ones and refuses every other host.
+  (`main/updates.mjs`): on by default, off for anyone who said no, and
+  only after the first-run notice has been shown; at most once a day,
+  only to GitHub Releases, with no ID; electron-updater is not even
+  loaded while it is off, and its session drops every header but a few
+  plain ones and refuses every other host.
 - **Never touch anyone's login.** Agents run as the user's own,
   unmodified CLIs. Never read, store or forward their tokens. A launched
   agent gets only its own key variables (`apiKeyEnv` in API-key mode,

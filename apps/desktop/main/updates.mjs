@@ -1,12 +1,15 @@
 /**
- * Updates, only when the person said yes.
+ * Updates: on by default, off for anyone who said no.
  *
- * Off (or not answered yet) means no network call at all: electron-updater
- * is not even loaded. On, it asks GitHub Releases of sochen-dev/sochen-board
- * at most once a day, downloads a newer version in the background, checks
- * it against the sha512 in the release's latest.yml (and, on Windows, the
- * installer's signature when the build was signed), and installs it when
- * the app quits or the person picks Restart to update.
+ * The one connection the app makes without being asked. It asks GitHub
+ * Releases of sochen-dev/sochen-board at most once a day (a GET for the
+ * release feed, or for the "latest release" page), downloads a newer
+ * version in the background, checks it against the sha512 in the
+ * release's latest.yml (and, on Windows, the installer's signature when
+ * the build was signed), and installs it when the app quits or the person
+ * picks Restart to update. Nothing is sent until the first-run notice has
+ * been shown, and a person who turned checks off (or turns them off
+ * there) is never asked again: electron-updater is then not even loaded.
  *
  * What goes out is the request for the release feed and the files it
  * names: no ID, no usage data, no cookies. electron-updater would send a
@@ -16,7 +19,9 @@
  *
  * Only two kinds of install can update themselves: the Windows installer
  * (NSIS) and the AppImage. A .deb or .rpm belongs to the system's package
- * manager, and the portable zip to whoever unpacked it.
+ * manager, and the portable zip to whoever unpacked it. Those still make
+ * the daily check, only to say a newer version exists and link the
+ * releases page ("manual" below); nothing is downloaded.
  */
 import { ownAppImage } from "./appimage.mjs";
 import { existsSync } from "node:fs";
@@ -34,20 +39,40 @@ const USER_AGENT = "Sochen-Board-Updater";
 
 /**
  * Whether this copy can update itself, and if not, what to tell the person.
- * Returns `{ kind: "nsis" | "appimage" | null, reason }`.
+ * Returns `{ kind: "nsis" | "appimage" | null, manual, reason }`; `manual`
+ * is an installed copy that cannot update itself but can still be told
+ * that a newer version exists.
  */
 export function updateSupport({ packaged, platform, env = {}, execPath = "", productName = "Sochen Board", exists = existsSync }) {
-  if (!packaged) return { kind: null, reason: "Updates are checked only in an installed copy, not when running from source." };
+  if (!packaged) return { kind: null, manual: false, reason: "Updates are checked only in an installed copy, not when running from source." };
   if (platform === "win32") {
     // The NSIS installer leaves its uninstaller next to the app; the portable zip has none.
-    if (exists(join(dirname(execPath), `Uninstall ${productName}.exe`))) return { kind: "nsis", reason: null };
-    return { kind: null, reason: "This is the portable copy. Download a new one from the releases page when you want it." };
+    if (exists(join(dirname(execPath), `Uninstall ${productName}.exe`))) return { kind: "nsis", manual: false, reason: null };
+    return { kind: null, manual: true, reason: "This is the portable copy. Download a new one from the releases page when you want it." };
   }
   if (platform === "linux") {
-    if (ownAppImage({ env, execPath })) return { kind: "appimage", reason: null };
-    return { kind: null, reason: "Installed from a .deb or .rpm: update it the way you installed it (your package manager, or the new package from the releases page)." };
+    if (ownAppImage({ env, execPath })) return { kind: "appimage", manual: false, reason: null };
+    return { kind: null, manual: true, reason: "Installed from a .deb or .rpm: update it the way you installed it (your package manager, or the new package from the releases page)." };
   }
-  return { kind: null, reason: "Updates are not offered on this system." };
+  return { kind: null, manual: false, reason: "Updates are not offered on this system." };
+}
+
+/** The version a "latest release" redirect points at (.../releases/tag/v1.2.3), or null. */
+export function versionFromReleaseUrl(url) {
+  const m = /\/releases\/tag\/v?(\d+\.\d+\.\d+)\/?$/.exec(String(url ?? ""));
+  return m ? m[1] : null;
+}
+
+/** Whether version `a` is newer than `b`, comparing x.y.z numbers. A pre-release suffix is ignored. */
+export function isNewer(a, b) {
+  const parts = (v) => String(v ?? "").replace(/^v/, "").split("-")[0].split(".").map((n) => Number.parseInt(n, 10));
+  const x = parts(a);
+  const y = parts(b);
+  for (let i = 0; i < 3; i++) {
+    if (!Number.isFinite(x[i]) || !Number.isFinite(y[i])) return false;
+    if (x[i] !== y[i]) return x[i] > y[i];
+  }
+  return false;
 }
 
 /** At most once a day. A clock that went backwards counts as due, once. */
@@ -108,12 +133,15 @@ function shortError(err) {
 
 /**
  * The update checker. `load()` resolves electron-updater's `autoUpdater`;
- * it is called only once the person has turned checks on.
+ * it is called only once checks are on and the notice has been shown.
+ * `latest()` (manual installs) resolves the newest release's version.
  */
 export function createUpdates({
   settings,
   support,
   load,
+  latest = async () => null,
+  currentVersion = "0.0.0",
   onChange = () => {},
   log = () => {},
   now = Date.now,
@@ -134,17 +162,24 @@ export function createUpdates({
   let first = null;
   let repeat = null;
 
-  const choice = () => settings.get().checkForUpdates ?? null;
+  // On unless the person said no.
+  const choice = () => settings.get().checkForUpdates ?? true;
+  // Answering counts as having seen the notice; so does a person who opted in before checks were the default.
+  const noticed = () => settings.get().checkForUpdates != null || settings.get().updateNoticeSeen === true;
+  const canCheck = () => Boolean(support.kind || support.manual);
+  // Whether a check may go out now: on, the notice shown, and a copy that checks at all.
+  const active = () => choice() && noticed() && canCheck();
   const changed = () => onChange(view());
 
   function view() {
-    const on = choice() === true;
     return {
       choice: choice(),
       supported: Boolean(support.kind),
+      checks: canCheck(),
+      manual: Boolean(support.manual),
       kind: support.kind,
       reason: support.reason,
-      status: !support.kind ? "unsupported" : choice() === null ? "unanswered" : on || status === "ready" ? status : "off",
+      status: !canCheck() ? "unsupported" : !noticed() ? "notice" : choice() || status === "ready" ? status : "off",
       version,
       percent,
       error,
@@ -158,7 +193,7 @@ export function createUpdates({
     loading ??= Promise.resolve(load()).then((u) => {
       u.logger = { info: (m) => log(`updates: ${m}`), warn: (m) => log(`updates: ${m}`), error: (m) => log(`updates: ${String(m).split("\n")[0]}`), debug: () => {} };
       u.autoDownload = true;
-      u.autoInstallOnAppQuit = choice() === true;
+      u.autoInstallOnAppQuit = choice();
       u.allowPrerelease = false;
       u.allowDowngrade = false;
       u.fullChangelog = false;
@@ -203,7 +238,7 @@ export function createUpdates({
   }
 
   async function check() {
-    if (choice() !== true || !support.kind) return { checked: false };
+    if (!active()) return { checked: false };
     if (["checking", "downloading", "ready"].includes(status)) return { checked: false };
     status = "checking";
     error = null;
@@ -211,6 +246,13 @@ export function createUpdates({
     await settings.set({ lastUpdateCheck: new Date(now()).toISOString() });
     changed();
     try {
+      if (support.manual) {
+        const newest = await latest();
+        version = newest;
+        status = newest && isNewer(newest, currentVersion) ? "available" : "current";
+        changed();
+        return { checked: true };
+      }
       const u = await getUpdater();
       const result = await u.checkForUpdates();
       cancel = result?.cancellationToken ?? null;
@@ -226,14 +268,14 @@ export function createUpdates({
   }
 
   function tick() {
-    if (choice() === true && support.kind && isDue(settings.get().lastUpdateCheck, now())) {
+    if (active() && isDue(settings.get().lastUpdateCheck, now())) {
       check().catch((err) => log(`updates: ${err.message}`));
     }
   }
 
   function schedule() {
     stop();
-    if (choice() !== true || !support.kind) return;
+    if (!active()) return;
     first = setTimer(tick, startDelayMs);
     repeat = setRepeat(tick, tickMs);
     first?.unref?.();
@@ -248,12 +290,18 @@ export function createUpdates({
 
   return {
     view,
-    /** Ask on first run: only when this copy can update and the person has not answered. */
-    needsAnswer: () => Boolean(support.kind) && choice() === null,
+    /** Show the first-run notice: only when this copy checks and the person has not seen it. */
+    needsNotice: () => canCheck() && !noticed(),
+    /** The notice was shown (checks stay on); the first check follows. */
+    async acknowledge() {
+      await settings.set({ updateNoticeSeen: true });
+      schedule();
+      changed();
+    },
     start: schedule,
     stop,
     async choose(on) {
-      await settings.set({ checkForUpdates: Boolean(on) });
+      await settings.set({ checkForUpdates: Boolean(on), updateNoticeSeen: true });
       if (updater) updater.autoInstallOnAppQuit = Boolean(on);
       if (!on) {
         cancel?.cancel?.();

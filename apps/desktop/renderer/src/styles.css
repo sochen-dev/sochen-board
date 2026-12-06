@@ -180,6 +180,7 @@ select.field { padding-right: 6px; }
 
 /* ── Window frame ───────────────────────────────────────────── */
 .app { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
+.update-banner { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--line); font-size: 13px; flex: 0 0 auto; }
 .titlebar {
   height: 44px; flex: 0 0 44px; display: flex; align-items: center; gap: 16px; padding-left: 14px;
   background: var(--surface); border-bottom: 1px solid var(--line); -webkit-app-region: drag; user-select: none;

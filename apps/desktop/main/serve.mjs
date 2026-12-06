@@ -70,6 +70,26 @@ export function devServerUrl({ packaged, env = process.env }) {
 }
 
 /**
+ * Whether a page may navigate (or be redirected) to `url`. The top frame
+ * stays on the app's own origin. A frame inside it may also go to a task's
+ * local dev server (the Preview tab), loopback http only. `devtools:` is
+ * allowed in a development run so the inspector keeps working.
+ */
+export function navigationAllowed(url, { origin, isMainFrame = true, packaged = false } = {}) {
+  if (onOrigin(url, origin)) return true;
+  let u;
+  try {
+    u = new URL(String(url));
+  } catch {
+    return false;
+  }
+  if (!packaged && u.protocol === "devtools:") return true;
+  if (isMainFrame) return false;
+  if (u.href === "about:blank") return true;
+  return u.protocol === "http:" && !u.username && !u.password && ["localhost", "127.0.0.1"].includes(u.hostname);
+}
+
+/**
  * Whether `url` is on exactly `origin` (scheme, host and port), by
  * parsing it: a prefix check would let `http://localhost:4000@elsewhere/`
  * or `http://localhost:40001/` through.

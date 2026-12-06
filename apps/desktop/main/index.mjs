@@ -70,7 +70,7 @@ import { whenText } from "@sochen/engine/plan-limits.mjs";
 import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
-import { TOKEN_HEADER, devServerUrl, onOrigin, servePages } from "./serve.mjs";
+import { TOKEN_HEADER, devServerUrl, navigationAllowed, onOrigin, servePages } from "./serve.mjs";
 import { Settings, hardwareAccelerationOn } from "./settings.mjs";
 import { SLICES, SliceHub, viewSlices } from "./slices.mjs";
 import { overlaps } from "./conflicts.mjs";
@@ -744,13 +744,41 @@ const background = () => (nativeTheme.shouldUseDarkColors ? "#14110E" : "#F6F2EA
 
 /** Pages stay on the app's own origin; links to a task's local server open outside. */
 function guard(win) {
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url) && !onOrigin(url, pageOrigin())) shell.openExternal(url);
-    return { action: "deny" };
-  });
+  win.webContents.setWindowOpenHandler(windowOpen);
   win.webContents.on("will-navigate", (event, url) => {
     if (!onOrigin(url, pageOrigin())) event.preventDefault();
   });
+  // A frame inside the page (a task's preview) may be redirected on its own server; the top frame may not leave.
+  win.webContents.on("will-redirect", (event, url) => {
+    if (event.isMainFrame !== false && !onOrigin(url, pageOrigin())) event.preventDefault();
+  });
+}
+
+/** A new window is never opened; a link to a task's local server goes out to the person's browser. */
+function windowOpen({ url }) {
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url) && !onOrigin(url, pageOrigin())) shell.openExternal(url);
+  return { action: "deny" };
+}
+
+/**
+ * The app-wide default for every WebContents, whatever made it (a window,
+ * a popup, DevTools): no webview, no new windows, and no navigation off
+ * the app's own origin. guard(win) above keeps the stricter top-frame rule
+ * on the app's own windows.
+ */
+function guardAllContents(contents) {
+  contents.on("will-attach-webview", (event) => event.preventDefault());
+  contents.setWindowOpenHandler(windowOpen);
+  // Each event carries the target (url) and whether it is the top frame (isMainFrame).
+  const check = (event) => {
+    if (!navigationAllowed(event.url, { origin: pageOrigin(), isMainFrame: event.isMainFrame ?? true, packaged: app.isPackaged })) {
+      event.preventDefault();
+      log(`blocked a navigation to ${String(event.url).slice(0, 80)}`);
+    }
+  };
+  contents.on("will-navigate", check);
+  contents.on("will-redirect", check);
+  contents.on("will-frame-navigate", check);
 }
 
 function createPanel() {
@@ -2186,6 +2214,8 @@ if (refusedSwitch) {
     created.setSpellCheckerLanguages([]);
   });
   app.on("second-instance", () => showFull());
+  // Every WebContents, whatever opened it, starts under the same deny-by-default rules.
+  app.on("web-contents-created", (_event, contents) => guardAllContents(contents));
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);

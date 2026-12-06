@@ -8,7 +8,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TOKEN_HEADER, byteRange, fileFor, onOrigin, servePages } from "../main/serve.mjs";
+import { TOKEN_HEADER, byteRange, fileFor, navigationAllowed, onOrigin, servePages } from "../main/serve.mjs";
 
 const get = (port, path, headers = {}) =>
   new Promise((resolve, reject) => {
@@ -45,6 +45,17 @@ test("pages are served only with the token, and only from their own folder", asy
   assert.equal((await get(server.port, "/../secret.txt", ok)).status, 404);
   assert.equal((await get(server.port, "/%2e%2e/secret.txt", ok)).status, 404);
   assert.equal((await get(server.port, "/missing.js", ok)).status, 404);
+});
+
+test("a page may navigate only to its own origin; a preview frame may also reach loopback", () => {
+  const origin = "http://localhost:4000";
+  assert.equal(navigationAllowed("http://localhost:4000/x", { origin }), true);
+  assert.equal(navigationAllowed("https://example.com/", { origin }), false);
+  assert.equal(navigationAllowed("http://localhost:3000/", { origin, isMainFrame: true }), false);
+  assert.equal(navigationAllowed("http://localhost:3000/", { origin, isMainFrame: false }), true);
+  assert.equal(navigationAllowed("https://example.com/", { origin, isMainFrame: false }), false);
+  assert.equal(navigationAllowed("devtools://devtools/bundled/x.html", { origin, packaged: false }), true);
+  assert.equal(navigationAllowed("devtools://devtools/bundled/x.html", { origin, packaged: true }), false);
 });
 
 test("fileFor never leaves the root", () => {

@@ -72,3 +72,14 @@ export const Fingerprint = () => (
     <path d="M12 11v3a14 14 0 0 1-2 7" />
   </svg>
 );
+
+// The browser's toolbar.
+export const BrowserIcon = () => <Svg><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></Svg>;
+export const ArrowLeft = () => <Svg size={14}><path d="M19 12H5M11 6l-6 6 6 6" /></Svg>;
+export const ArrowRight = () => <Svg size={14}><path d="M5 12h14M13 6l6 6-6 6" /></Svg>;
+export const Reload = () => <Svg size={14}><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5" /></Svg>;
+export const PictureInPicture = () => <Svg size={14}><rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor" /></Svg>;
+export const Pin = () => <Svg size={13}><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" /></Svg>;
+export const Clock = () => <Svg size={14}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></Svg>;
+export const Download = () => <Svg size={14}><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></Svg>;
+export const Sound = () => <Svg size={12}><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7" /></Svg>;

@@ -1034,7 +1034,7 @@ export type Proof =
   | { kind: "typed"; challenge: string; text: string };
 
 export type Go = { route?: Route; taskId?: string; runId?: string };
-export type Route = "timeline" | "needs" | "inbox" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "integrations" | "factory" | "settings" | "new";
+export type Route = "timeline" | "needs" | "inbox" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "integrations" | "factory" | "settings" | "new" | "browser";
 
 export type SlackKind = "member" | "guest" | "external" | "bot" | "unknown";
 export interface SlackPreview {
@@ -1059,6 +1059,69 @@ export interface SlackTask {
 }
 
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
+
+/** The in-app browser (main/browser.mjs). Main owns the tabs; the page draws the interface and sends what the person did. */
+export interface BrowserTab {
+  id: number;
+  title: string;
+  url: string;
+  /** The real origin of the page, as a prompt shows it: "slack.com", "localhost:3000". */
+  origin: string;
+  secure: boolean;
+  loading: boolean;
+  pinned: boolean;
+  /** Not loaded: it loads when shown. */
+  discarded: boolean;
+  canBack: boolean;
+  canForward: boolean;
+  audible: boolean;
+  popup: boolean;
+  pip: boolean;
+  fullscreen: boolean;
+  focused: boolean;
+  find: { matches: number; ordinal: number } | null;
+  /** A page the app draws in place of the site: an error, a blocked address, an http site waiting for a yes. */
+  page: { kind: "error" | "blocked" | "http" | "age"; title?: string; message?: string; detail?: string; url?: string; origin?: string } | null;
+}
+export interface BrowserPrompt {
+  id: string;
+  kind: "permission" | "download" | "external" | "screen";
+  tabId: number;
+  origin?: string;
+  top?: string;
+  embedded?: boolean;
+  kinds?: string[];
+  labels?: string[];
+  name?: string;
+  size?: number | null;
+  risky?: boolean;
+  scheme?: string;
+  url?: string;
+  audio?: boolean;
+  choices?: { id: string; name: string; thumb: string | null }[];
+  board?: { id: string; name: string; thumb: string | null }[];
+}
+export interface BrowserSettings {
+  searchEngine: string;
+  searchCustom: string | null;
+  discardMinutes: number;
+  maxTabs: number;
+  pinned: string[];
+  dockWidth: number;
+}
+export interface BrowserView {
+  active: number | null;
+  tabs: BrowserTab[];
+  prompts: BrowserPrompt[];
+  notices: { id: string; kind: "private"; tabId: number; site: string | null; host: string; reason: string }[];
+  downloads: { id: string; name: string; size: number | null; origin?: string; risky?: boolean; state: "asking" | "saving" | "done" | "failed" | "cancelled"; received: number; error?: string }[];
+  age: { state: "ok" | "warn" | "block"; days: number | null; warnAfterDays: number; overridden?: boolean };
+  settings: BrowserSettings;
+  engines: { id: string; label: string }[];
+  remembered: { key: string; kind: string; origin: string; top: string; value: "allow" | "deny" }[];
+  allowed: { http: string[]; sites: string[] };
+}
+export type BrowserUi = "address" | "find" | "new-tab" | "toggle";
 
 export interface Bridge {
   state(): Promise<AppState>;
@@ -1199,6 +1262,13 @@ export interface Bridge {
   updatesChoose(on: boolean): Result;
   updatesCheck(): Result<{ checked: boolean }>;
   updatesRestart(): Result<{ restarted: boolean }>;
+  browserState(): Result<{ view: BrowserView }>;
+  browserOpen(): Result<{ view: BrowserView }>;
+  browserDo(spec: { action: string; id?: number; text?: string; on?: boolean; forward?: boolean; next?: boolean; notice?: string; download?: string; key?: string }): Result<{ id?: number }>;
+  browserBounds(rect: { x: number; y: number; width: number; height: number; visible: boolean }): Result;
+  browserAnswer(spec: { id: string; choice: string }): Result;
+  browserSettings(patch: Partial<BrowserSettings>): Result;
+  browserHistory(): Result<{ history: { url: string; title: string; at: string }[] }>;
   panelHeight(height: number): void;
   openFull(go?: Go): void;
   openPanel(): void;
@@ -1212,6 +1282,7 @@ export interface Bridge {
   onState(fn: (state: Partial<AppState>) => void): () => void;
   onThread(fn: (msg: ThreadMessage) => void): () => void;
   onGo(fn: (go: Go) => void): () => void;
+  onBrowser(fn: (msg: { view: BrowserView; ui?: BrowserUi }) => void): () => void;
   onWindow(fn: (w: { maximized: boolean; focused: boolean }) => void): () => void;
 }
 

@@ -1908,7 +1908,7 @@ function registerIpc() {
     // The CI gate and the yes to pushing change only through ci:gate and a push's own confirmation.
     // The approved test commands change only through the Needs-you answer (test-trust.mjs).
     // The browser's settings change only through browser:settings, which checks each value.
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, testApprovals: _approvals, browser: _browser, ...patch } = input;
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, browser: _browser, testApprovals: _approvals, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;

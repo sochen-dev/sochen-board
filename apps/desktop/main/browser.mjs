@@ -19,8 +19,9 @@
  *
  * Electron is passed in (`electron`), so the module reads like plain code.
  */
-import { existsSync, mkdirSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BROWSER_PARTITION, GESTURE_MS, SEARCH_ENGINES, cleanBrowserSettings, cleanPinned, downloadFolderOk, externalLaunch, interpretAddress, permissionKey, permissionLabel, popupAllowed, riskyFile, safeFileName, shareChoices, shownOrigin, tabNavigation, uniqueName,
@@ -257,11 +258,12 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
   }
 
   /** The view for a tab, made on first need. Throws when there is no room. */
-  function ensureLive(tab) {
+  function ensureLive(tab, adopt = null) {
     if (tab.contents) return tab.contents;
     if (!makeRoom()) throw new Error(`${settings().maxTabs} tabs are open and in use. Close one first.`);
     const s = session();
-    const view = new WebContentsView({ webPreferences: tabPreferences(s, { packaged }) });
+    // A popup arrives as a window the engine already made for its opener (so window.opener works); every other tab is made here with the forced preferences.
+    const view = adopt ? new WebContentsView({ webContents: adopt }) : new WebContentsView({ webPreferences: tabPreferences(s, { packaged }) });
     const contents = view.webContents;
     tab.view = view;
     tab.contents = contents;
@@ -514,7 +516,7 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
     on("will-frame-navigate", check);
 
     contents.setWindowOpenHandler((details) => {
-      const verdict = tabNavigation(details.url);
+      const verdict = tabNavigation(details.url, { isMainFrame: true, httpAllowed });
       if (!verdict.ok) {
         // A popup to an app link is asked about like any other; the rest is dropped.
         if (verdict.kind === "external" && now() - tab.lastGesture <= GESTURE_MS) offerExternal(tab, details.url);
@@ -532,11 +534,11 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
         action: "allow",
         outlivesOpener: false,
         // The new window is a tab of ours, with our preferences; the page's own feature string is never used.
-        createWindow: () => {
+        createWindow: (options) => {
           const child = newTabRecord({ popupOf: tab.id });
           child.url = details.url;
           tab.popups += 1;
-          const childContents = ensureLive(child);
+          const childContents = ensureLive(child, options.webContents);
           activate(child.id);
           return childContents;
         },
@@ -820,37 +822,73 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
     const claimed = new Set([...downloadItems.values()].map((d) => d.name));
     const file = uniqueName(name, (n) => existsSync(join(folder, n)) || existsSync(join(folder, `${n}.crdownload`)) || claimed.has(n));
     const target = join(folder, file);
-    // The path comes from here, never from the page. The download waits, paused, for the person's yes.
-    item.setSavePath(target);
+    // The file is first written to a private staging folder, so nothing is in Downloads before the person says yes.
+    // The path comes from here, never from the page.
+    const staged = join(stagingFolder(), `${promptSeq + 1}-${file}`);
+    item.setSavePath(staged);
     item.pause();
     const record = { id: `d${++promptSeq}`, name: file, size: item.getTotalBytes() || null, origin: shownOrigin(item.getURL()), risky: riskyFile(file), state: "asking", received: 0, at: now(), tabId: tab.id };
-    downloadItems.set(record.id, { item, path: target, name: file });
+    const entry = { item, path: target, name: file, staged, approved: false, finished: false };
+    downloadItems.set(record.id, entry);
     noteDownload(record);
+    // Moves the finished file into Downloads once it is both done and approved (the order they happen in does not matter).
+    const place = async () => {
+      if (!entry.approved || !entry.finished) return;
+      try {
+        // Re-pick the name now, in case another file took it while the person decided.
+        const final = join(folder, uniqueName(name, (n) => existsSync(join(folder, n))));
+        entry.path = final;
+        await rename(staged, final).catch(async () => {
+          await copyFile(staged, final);
+          await rm(staged, { force: true });
+        });
+        if (process.platform === "win32") {
+          // Mark it as from the internet, so Windows warns before running it.
+          await writeFile(`${final}:Zone.Identifier`, `[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=${String(item.getURL()).slice(0, 500)}\r\n`).catch(() => {});
+        }
+        record.state = "done";
+      } catch {
+        record.state = "failed";
+      }
+      push();
+    };
     ask({ kind: "download", tabId: tab.id, downloadId: record.id, name: file, size: record.size, origin: record.origin, top: shownOrigin(tab.url), risky: record.risky }).then((choice) => {
       if (choice !== "save") {
         item.cancel();
+        rm(staged, { force: true }).catch(() => {});
         record.state = "cancelled";
         push();
         return;
       }
+      entry.approved = true;
       record.state = "saving";
       item.resume();
       push();
+      place();
     });
     item.on("updated", (_e, state) => {
       record.received = item.getReceivedBytes();
       if (state === "interrupted") record.state = "failed";
       push();
     });
-    item.once("done", async (_e, state) => {
+    item.once("done", (_e, state) => {
       record.received = item.getReceivedBytes();
-      record.state = state === "completed" ? "done" : state === "cancelled" ? "cancelled" : "failed";
-      if (state === "completed" && process.platform === "win32") {
-        // Mark it as from the internet, so Windows warns before running it.
-        await writeFile(`${target}:Zone.Identifier`, `[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=${String(item.getURL()).slice(0, 500)}\r\n`).catch(() => {});
+      if (state === "completed") {
+        entry.finished = true;
+        place();
+      } else {
+        record.state = state === "cancelled" ? "cancelled" : "failed";
+        rm(staged, { force: true }).catch(() => {});
+        push();
       }
-      push();
     });
+  }
+
+  let staging = null;
+  /** A folder of our own in the system's temp area for files waiting on a yes; removed on quit. */
+  function stagingFolder() {
+    if (!staging || !existsSync(staging)) staging = mkdtempSync(join(tmpdir(), "sochen-browser-"));
+    return staging;
   }
 
   function noteDownload(record) {
@@ -1116,6 +1154,7 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
     close() {
       for (const id of [...order]) closeTab(id);
       for (const p of [...prompts.values()]) settle(p.id, "cancel");
+      if (staging) rmSync(staging, { recursive: true, force: true });
     },
   };
 }

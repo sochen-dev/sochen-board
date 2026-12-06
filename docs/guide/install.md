@@ -126,7 +126,13 @@ signed.
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
 gpg --verify SHA256SUMS.asc SHA256SUMS   # if the release has SHA256SUMS.asc
+# Built by this repository's release workflow (needs the GitHub CLI):
+gh attestation verify <file> --repo sochen-dev/sochen-board
 ```
+
+Every file in a release, `SHA256SUMS` included, carries a build provenance
+attestation. If the Windows build was not code-signed, the release notes
+say so. See [Releasing](../release.md).
 
 On Windows, in PowerShell: `Get-FileHash .\sochen-board-<version>-setup-x64.exe`
 and compare the hash with the line for that file in `SHA256SUMS`.

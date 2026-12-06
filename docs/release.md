@@ -1,5 +1,36 @@
 # Releasing Sochen Board
 
+## What a release publishes
+
+A `v*` tag builds the installers on Windows and Linux and uploads them to a
+draft GitHub Release, which a person then publishes. Every file in it is
+covered twice:
+
+- **`SHA256SUMS`**, a checksum for every file (and `SHA256SUMS.asc`, a
+  detached signature over it, when the maintainers' signing key was
+  available to the run).
+- **A build provenance attestation** for every file, `SHA256SUMS` included:
+  GitHub signs a statement that the file was built by this repository's
+  release workflow from that tag. It is keyless (made with the run's own
+  identity), so it needs no secret.
+
+Windows code signing (Authenticode) happens only when its signing secrets
+exist. When they do not, the release is still built, but never silently:
+the run shows a warning, the job summary says so, and the release notes
+carry a line that the Windows installer and portable zip are not signed.
+
+### Checking a download
+
+```sh
+# The file was built by this repository's release workflow:
+gh attestation verify sochen-board-<version>-x86_64.AppImage --repo sochen-dev/sochen-board
+# The file is the one in SHA256SUMS (run it next to the downloads):
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+`gh attestation verify` also works on `SHA256SUMS` itself. In PowerShell, the
+checksum is `Get-FileHash <file>`, compared with the line in `SHA256SUMS`.
+
 ## The patch clock
 
 The app is Electron, so it carries Chromium. Chromium security fixes

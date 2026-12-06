@@ -56,8 +56,12 @@ release; please update before reporting.
   Node for three helpers (the permission MCP, the context watchdog and the
   Claude hook script). So another program on your computer can run code
   through the Sochen Board binary; it already runs as you.
-- Builds are not yet code-signed, so Windows SmartScreen warns on
-  install. Check downloads against `SHA256SUMS` on the release page ([Install](docs/guide/install.md)).
+- Windows builds are code-signed only when the release has its signing
+  secrets; when it does not, SmartScreen warns on install and the release
+  notes say the build is unsigned. Every release file carries a GitHub
+  build provenance attestation and is listed in `SHA256SUMS`: check a
+  download with `gh attestation verify <file> --repo sochen-dev/sochen-board`
+  and `sha256sum -c SHA256SUMS` ([Install](docs/guide/install.md), [Releasing](docs/release.md)).
 - On Windows, the Claude Code hook can be read (but never answered) by
   another program that takes over its port after the app crashed; see
   [Privacy](docs/guide/privacy.md).

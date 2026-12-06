@@ -24,6 +24,7 @@ export { IntegrationError, createHttp, linkNext, redact, retryAfterMs, rateLimit
 export { Deliveries } from "./deliveries.mjs";
 export { useEnvProxy } from "./proxy.mjs";
 export { createRunNotifier } from "./notify.mjs";
+export { KIND_LABEL, THREAD_SCOPES, authorKind, escapeSlack, parseThreadLink, resultPost, summaryPost, threadLinksIn, threadPrompt, tickedByDefault } from "./slack-thread.mjs";
 export { NEED_FIELDS, RUN_FIELDS, allowedFields, defaultFields, fenceFor, fenceUntrusted, needMessage, promptFor, runMessage, tagOf, untrustedAfter, untrustedNote, uuidOf } from "./message.mjs";
 
 export {

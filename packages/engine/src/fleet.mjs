@@ -1022,6 +1022,19 @@ export class AgentSession extends EventEmitter {
   }
 
   /**
+   * Hold the next turn to "ask", for text the app is about to send that
+   * other people wrote (an attached Slack thread): a task that edits freely
+   * asks for this one turn, then goes back. Throws, so nothing is sent, when
+   * the agent cannot be held. A read-only task is already stricter; Codex
+   * and ACP agents have no mode between ask and edits to move.
+   */
+  async holdAsk() {
+    if (this.status !== "idle" && this.status !== "done") throw new Error(`wait for the agent to finish first (the session is ${this.status})`);
+    if (typeof this.driver.holdAsk !== "function") return;
+    if (!(await this.driver.holdAsk())) throw new Error("could not switch the agent to asking before this turn; nothing was sent");
+  }
+
+  /**
    * A message for the turn under way, typed by the person. `how`:
    *   "now"   into the turn, where the agent takes input mid-turn
    *   "stop"  end the turn (it stays resumable), then send it as the next

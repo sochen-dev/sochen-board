@@ -1030,6 +1030,28 @@ export type Proof =
 export type Go = { route?: Route; taskId?: string; runId?: string };
 export type Route = "timeline" | "needs" | "inbox" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "integrations" | "factory" | "settings" | "new";
 
+export type SlackKind = "member" | "guest" | "external" | "bot" | "unknown";
+export interface SlackPreview {
+  id: string;
+  workspace: string | null;
+  channel: { id: string; name: string | null; shared: boolean | null };
+  permalink: string | null;
+  truncated: boolean;
+  messages: { ts: string; name: string; kind: SlackKind; text: string; files: string[]; tick: boolean }[];
+}
+export interface SlackTask {
+  attached: boolean;
+  channel?: string;
+  shared?: boolean | null;
+  permalink?: string | null;
+  count?: number;
+  auto?: boolean;
+  autoAllowed?: boolean;
+  over?: boolean;
+  result?: { status: string; tests: { passed: number; failed: number } | null; url: string | null; text: string } | null;
+  summary?: string | null;
+}
+
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
 
 export interface Bridge {
@@ -1038,9 +1060,9 @@ export interface Bridge {
   subscribe(view: "full" | "panel" | "pill"): Promise<Partial<AppState> | null>;
   /** Needs you in full: windows are sent only its top. */
   needsAll(): Result<{ needs: NeedItem[] }>;
-  start(spec: { agent: string; cwd: string; prompt: string; name?: string | null; queue?: string[]; worktree?: boolean; branch?: string | null; model?: string | null; permission?: Permission; attachments?: string[]; source?: SourceRef | null }): Result<{ session: Session }>;
+  start(spec: { agent: string; cwd: string; prompt: string; name?: string | null; queue?: string[]; worktree?: boolean; branch?: string | null; model?: string | null; permission?: Permission; attachments?: string[]; source?: SourceRef | null; slackAttach?: string | null }): Result<{ session: Session }>;
   answer(id: string, optionId: string, text?: string): Result;
-  prompt(id: string, text: string): Result<{ sent?: boolean; queued?: boolean }>;
+  prompt(id: string, text: string, opts?: { slackAttach?: string | null }): Result<{ sent?: boolean; queued?: boolean }>;
   comment(id: string, comment: { path: string; line: number | null; text: string; code?: string }): Result<{ sent?: boolean; queued?: boolean }>;
   enqueue(id: string, text: string): Result;
   /** Into the running turn ("now"), or stop it and send next ("stop"). */
@@ -1135,6 +1157,14 @@ export interface Bridge {
   sendTestPost(id: string): Result;
   browseSource(id: string, source: string, params?: Record<string, string>): Result<{ items: SourceItem[] }>;
   sourceItem(id: string, source: string, ref: string): Result<{ prompt: string; source: SourceRef; label: string }>;
+  /** Reads a pasted Slack thread link for the preview. Sends nothing to any agent. */
+  slackPreview(link: string): Result<{ preview: SlackPreview }>;
+  /** The person's ticks: the thread's text is kept in the main process and named by `attachId`. */
+  slackConfirm(previewId: string, ticked: string[]): Result<{ attachId: string; count: number; shared: boolean | null }>;
+  slackTask(id: string): Result<{ slack: SlackTask }>;
+  slackPostResult(id: string): Result<{ text: string }>;
+  slackPostSummary(id: string, text: string): Result<{ text: string }>;
+  slackAuto(id: string, on: boolean): Result;
   teamCreate(spec: { server: string; teamName: string; name: string }): Result;
   teamJoin(spec: { code: string; name: string }): Result;
   teamName(name: string): Result;

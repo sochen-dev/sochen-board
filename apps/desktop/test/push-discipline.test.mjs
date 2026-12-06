@@ -26,7 +26,7 @@ const READS = new Set([
   "integrations:sendTest", "integrations:browse", "integrations:item", "run:checkpoints", "repo:inspect", "files:pick",
   "team:savePatch", "team:copyResult", "agents:describe", "agents:openDocs", "copy", "hooks:plan", "needs:all", "task:copyFileDiff",
   "app:openLicences", "app:openReleases", "git:openInstall", "workflows:example", "handoff:draft", "handoff:get",
-  "ci:task", "ci:repo", "ci:openLink",
+  "ci:task", "ci:repo", "ci:openLink", "slack:preview", "slack:confirm", "slack:task",
 ]);
 
 test("a teammate's request, a handoff and the inbox are answered only from the main window", () => {

@@ -37,3 +37,20 @@ export function buildAgeDays({ now = Date.now(), read } = {}) {
   if (!at) return null;
   return Math.max(0, Math.floor((now - Date.parse(at)) / DAY_MS));
 }
+
+/** Past this many days the browser shows a warning bar. */
+export const BROWSER_WARN_DAYS = 30;
+
+/**
+ * What the in-app browser does for a build of this age: "ok", "warn" (a bar
+ * on top; sites still open) or "block" (no site opens until the person
+ * updates, or allows it for this run: `override`). An unknown age (a run
+ * from source) is "ok". Pure, so it works with no network and is tested
+ * without a window.
+ */
+export function browserGate(days, { override = false } = {}) {
+  if (days === null || days === undefined) return { state: "ok", days: null };
+  if (days >= OLD_BUILD_DAYS) return { state: override ? "warn" : "block", days, ...(override ? { overridden: true } : {}) };
+  if (days >= BROWSER_WARN_DAYS) return { state: "warn", days };
+  return { state: "ok", days };
+}

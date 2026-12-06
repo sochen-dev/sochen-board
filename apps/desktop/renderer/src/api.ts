@@ -749,6 +749,8 @@ export interface AppState {
   platform: string;
   /** This copy's version, from its package. */
   appVersion: string;
+  /** When this copy was built and how many days ago (null from source); read from the app itself, no network. */
+  build: { builtAt: string | null; ageDays: number | null; oldAfterDays: number };
   window: { maximized: boolean };
 }
 

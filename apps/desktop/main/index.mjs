@@ -82,6 +82,7 @@ import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
 import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
+import { OLD_BUILD_DAYS, buildAgeDays, builtAt } from "./build-age.mjs";
 import { debugSwitchIn } from "./debug-switches.mjs";
 import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport, versionFromReleaseUrl } from "./updates.mjs";
 import { applyLoginItem, loginItemSupport } from "./autostart.mjs";
@@ -563,6 +564,7 @@ function sliceValues(names) {
       passkeys: passkeyCount(),
       platform: process.platform,
       appVersion: app.getVersion(),
+      build: { builtAt: builtAt(), ageDays: buildAgeDays(), oldAfterDays: OLD_BUILD_DAYS },
     }),
     runs: () => ({ runs: runs(), factories: factoryHost?.view() ?? { factories: [], errors: {} } }),
     history: () => ({ history: history(sessions()), repos: repoList(sessions()) }),

@@ -349,9 +349,12 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               <Row label="Start at login" hint={state.loginItem?.supported === false ? state.loginItem.reason ?? undefined : "Starts in the tray when you log in."}>
                 {state.loginItem?.supported !== false && <Toggle label="Start at login" checked={s.openAtLogin} onChange={(v) => set({ openAtLogin: v })} />}
               </Row>
-              <Row label="Version" hint="Apache-2.0. LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt are in the app's folder.">
+              <Row label="Version" hint={state.build.ageDays != null && state.build.ageDays >= state.build.oldAfterDays ? `This build is ${state.build.ageDays} days old — update for security fixes.` : "Apache-2.0. LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt are in the app's folder."}>
                 <span className="row">
-                  <span className="mono muted">Sochen Board {state.appVersion}</span>
+                  <span className="mono muted">
+                    Sochen Board {state.appVersion}
+                    {state.build.builtAt ? `, built ${state.build.builtAt.slice(0, 10)}` : ""}
+                  </span>
                   <button className="btn" disabled={busy} onClick={() => run(api().openReleases())}>Releases</button>
                   <button className="btn" disabled={busy} onClick={() => run(api().openLicences())}>Open source licences</button>
                 </span>

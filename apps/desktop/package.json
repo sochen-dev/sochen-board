@@ -112,6 +112,7 @@
         ]
       }
     ],
+    "beforePack": "./scripts/before-pack.mjs",
     "afterPack": "./scripts/after-pack.mjs",
     "publish": [
       {

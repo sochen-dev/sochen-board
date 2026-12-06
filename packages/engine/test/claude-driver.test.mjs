@@ -255,3 +255,25 @@ test("an ACP agent refuses a permission mode it cannot keep", () => {
   assert.throws(() => fleet.launch({ agent, cwd: process.cwd(), permission: "edits" }), /only runs with permission "ask"/);
   assert.equal(fleet.list().length, 0);
 });
+
+test("holdAsk: a task that edits freely asks for one turn, confirmed before anything is sent, then goes back", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-claude-"));
+  const fleet = new Fleet({ record: true, recordDir: dir });
+  fleets.push(fleet);
+  const s = fleet.get(fleet.launch({ agent: "claude", cwd: process.cwd(), name: "hold", permission: "edits" }).id);
+  await until(() => s.status === "idle");
+  const modeNow = async () => {
+    const turns = s.turns;
+    s.prompt("modes");
+    await until(() => s.turns > turns && s.status !== "working" && s.status !== "checking");
+    return /mode: (\S+)/.exec(s.snapshot().lastReply)?.[1];
+  };
+  assert.equal(await modeNow(), "acceptEdits");
+  await s.holdAsk();
+  assert.equal(await modeNow(), "default");
+  // The held turn is over: back to what the task was started with.
+  assert.equal(await modeNow(), "acceptEdits");
+  // While a turn runs it cannot be held.
+  s.prompt("slow");
+  await assert.rejects(s.holdAsk(), /wait for the agent to finish/);
+});

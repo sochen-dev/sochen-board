@@ -131,12 +131,14 @@ async function turn(first) {
   if (cancelled()) return;
   send({ type: "user", session_id: SID, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_t1", is_error: red, content: red ? "Exit code 1\n      Tests  2 failed | 9 passed (11)\n FAIL tests/a.ts" : "      Tests  11 passed (11)" }] } });
   heard.push(...take());
-  const reply = text.includes("flags") ? `started with: ${argv.join(" ")}` : text.startsWith("reply:") ? `Done: ${text}` : heard.length ? `Heard: ${heard.join(" / ")}` : red ? "Two tests are red." : "All green.";
+  const reply = text.includes("modes") ? `mode: ${mode}` : text.includes("flags") ? `started with: ${argv.join(" ")}` : text.startsWith("reply:") ? `Done: ${text}` : heard.length ? `Heard: ${heard.join(" / ")}` : red ? "Two tests are red." : "All green.";
   send({ type: "assistant", session_id: SID, message: { role: "assistant", content: [{ type: "text", text: reply }], usage: { output_tokens: 8 } } });
   send({ type: "result", subtype: "success", is_error: false, session_id: SID, num_turns: 1, total_cost_usd: 0.0042, usage: { output_tokens: 20 } });
   endTurn();
 }
 
+// The permission mode now in force: the one it was started with, changed by set_permission_mode ("modes": the reply says it).
+let mode = argv[argv.indexOf("--permission-mode") + 1] ?? "default";
 let limitedOnce = false;
 let stuck = null; // "limit-sticky": every turn from then on is refused, resetting in this many seconds
 let throttles = 0; // "throttle:<n>": turns still to end on a throttle
@@ -236,6 +238,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     running = false;
     // What it kept goes back to the front of the queue and runs in a turn of its own, shortly.
     if (keep) setTimeout(() => !running && inbox.length && turn(inbox.shift()), 100);
+  }
+  if (msg.type === "control_request" && msg.request?.subtype === "set_permission_mode") {
+    mode = msg.request.mode;
+    send({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } });
   }
   if (msg.type === "control_request" && msg.request?.subtype === "cancel_async_message") {
     const at = inbox.findIndex((m) => m.uuid === msg.request.message_uuid);

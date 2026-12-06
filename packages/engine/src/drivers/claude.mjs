@@ -161,6 +161,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
   const spec = claudeSpec();
   const permissionArgs = claudePermissionArgs(permission);
   let child = null;
+  let holding = false; // a turn is held to "ask" (holdAsk), whatever the task's own mode
   let buffered = "";
   let turn = null; // { resolve, reject, own } for the in-flight prompt; `own` is its message
   // Every user message written to stdin, in order, until Claude Code takes it:
@@ -200,6 +201,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
       }
     }
     if (msg.type === "result" && turn) {
+      releaseAsk();
       if (interrupting) return endInterrupted();
       // A message Claude Code has not taken yet starts a turn of its own
       // right after this one: the turn in flight ends with that one. And a
@@ -384,6 +386,30 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
     return m;
   };
 
+  /**
+   * Hold the next turn to "ask": a task that edits freely goes back to Claude
+   * Code's default mode, so what it would do without asking comes to the
+   * person, until that turn ends (or the task is closed). Resolves true when
+   * Claude Code confirmed the mode; false means it did not, and the caller
+   * must not send. A task already asking or read-only needs nothing.
+   */
+  driver.holdAsk = () =>
+    new Promise((resolve) => {
+      if (permission !== "edits" || holding) return resolve(true);
+      if (!child) return resolve(false);
+      control({ subtype: "set_permission_mode", mode: "default" }, (answer) => {
+        holding = answer !== null;
+        resolve(holding);
+      });
+    });
+
+  /** Back to the mode the task was started with, when the held turn is over. */
+  function releaseAsk() {
+    if (!holding) return;
+    holding = false;
+    control({ subtype: "set_permission_mode", mode: CLAUDE_PERMISSION[permission] ?? "default" });
+  }
+
   driver.prompt = (text) =>
     new Promise((resolve, reject) => {
       turn = { resolve, reject, own: null };
@@ -450,6 +476,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
   };
 
   driver.close = () => {
+    holding = false;
     terminateProcessTree(child);
     turn?.reject(new Error("session closed"));
     turn = null;

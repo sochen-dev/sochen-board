@@ -82,6 +82,7 @@ import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
 import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
+import { debugSwitchIn } from "./debug-switches.mjs";
 import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
 import { applyLoginItem, loginItemSupport } from "./autostart.mjs";
 
@@ -2155,7 +2156,13 @@ function lockNetwork(ses) {
   });
 }
 
-if (process.argv.includes("--remove-claude-hooks")) {
+// A packaged copy never starts with a debugging port or inspector open.
+const refusedSwitch = app.isPackaged ? debugSwitchIn((name) => app.commandLine.hasSwitch(name)) : null;
+
+if (refusedSwitch) {
+  console.error(`[sochen] refusing to start: --${refusedSwitch} is a debugging switch, and a packaged copy does not run with one.`);
+  app.exit(1);
+} else if (process.argv.includes("--remove-claude-hooks")) {
   // Run by the Windows uninstaller before the files go (and by hand on
   // Linux, see docs/guide/install.md): take Sochen Board's hooks out of
   // Claude Code's settings, if it added them, and exit. No window, no lock.

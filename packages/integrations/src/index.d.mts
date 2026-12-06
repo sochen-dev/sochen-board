@@ -76,7 +76,38 @@ export type Connector = {
     dedupe: Dedupe;
     run(params: Record<string, unknown>, options: { key: string; check?: boolean; since?: string | null }): Promise<{ url?: string | null; id?: string | null; already?: boolean; uncertain?: boolean; state?: string }>;
   }>;
+  /** Slack with a bot token only: read a pasted thread link for a preview, and answer in that thread. */
+  thread?: SlackThreads | null;
 };
+
+export type ThreadKind = "member" | "guest" | "external" | "bot" | "unknown";
+export type ThreadMessage = { ts: string; author: string | null; name: string; kind: ThreadKind; text: string; files: string[]; tick: boolean };
+export type ThreadRead = {
+  workspace: string | null;
+  teamId: string | null;
+  channel: { id: string; name: string | null; /** null: could not be checked */ shared: boolean | null };
+  threadTs: string;
+  linkedTs: string;
+  permalink: string | null;
+  messages: ThreadMessage[];
+  truncated: boolean;
+};
+export type SlackThreads = {
+  identity(): Promise<{ teamId: string | null; team: string | null; host: string | null; userId: string | null; scopes: string[] | null }>;
+  read(link: string): Promise<ThreadRead>;
+  post(to: { channel: string; thread: string; teamId: string; text: string }, options?: { key?: string; check?: boolean; since?: string | null }): Promise<{ id?: string | null; already?: boolean; uncertain?: boolean }>;
+  scopes: string[];
+};
+export declare const THREAD_SCOPES: string[];
+export declare const KIND_LABEL: Record<ThreadKind, string>;
+export declare function parseThreadLink(value: string): { workspace: string; channel: string; ts: string; threadTs: string } | null;
+export declare function threadLinksIn(text: string, max?: number): { url: string; workspace: string; channel: string; ts: string; threadTs: string }[];
+export declare function authorKind(message: object | null, user: object | null, teamId: string | null): ThreadKind;
+export declare function tickedByDefault(kind: ThreadKind): boolean;
+export declare function threadPrompt(thread: { permalink: string; channelName?: string | null; shared?: boolean | null; messages: { ts: string; name: string; kind: ThreadKind; text: string; files?: string[] }[] }): string;
+export declare function escapeSlack(value: unknown): string;
+export declare function resultPost(fields: { status: "passed" | "failed" | "stopped" | "finished"; tests?: { passed: number; failed: number } | null; url?: string | null }): string;
+export declare function summaryPost(text: string): string;
 
 export type ConnectorSpec = {
   id: string;

@@ -79,6 +79,18 @@ export function externalLaunch(url) {
   return { url: u.href, scheme: u.protocol.slice(0, -1), shown: text };
 }
 
+/**
+ * The address to hand to the person's own browser ("Open in your browser"):
+ * the page's https address with no name or password in it, or null. Nothing
+ * else is ever launched this way; an http page or an app link is not.
+ */
+export function systemBrowserUrl(url) {
+  const text = String(url ?? "");
+  if (!text || text.length > MAX_URL) return null;
+  const u = parse(text);
+  return u && u.protocol === "https:" && !u.username && !u.password ? u.href : null;
+}
+
 // ── The address bar ──────────────────────────────────────────────────
 
 export const SEARCH_ENGINES = {

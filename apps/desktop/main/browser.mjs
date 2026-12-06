@@ -24,7 +24,7 @@ import { copyFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  BROWSER_PARTITION, GESTURE_MS, SEARCH_ENGINES, cleanBrowserSettings, cleanPinned, downloadFolderOk, externalLaunch, interpretAddress, permissionKey, permissionLabel, popupAllowed, riskyFile, safeFileName, shareChoices, shownOrigin, tabNavigation, uniqueName,
+  BROWSER_PARTITION, GESTURE_MS, SEARCH_ENGINES, cleanBrowserSettings, cleanPinned, downloadFolderOk, externalLaunch, interpretAddress, permissionKey, permissionLabel, popupAllowed, riskyFile, safeFileName, shareChoices, shownOrigin, systemBrowserUrl, tabNavigation, uniqueName,
 } from "./browser-policy.mjs";
 import { configureBrowserSession, sessionViolation } from "./browser-session.mjs";
 import { browserGate } from "./build-age.mjs";
@@ -943,6 +943,33 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
     return {};
   }
 
+  /**
+   * Sign out of every site: the browser session's cookies, site storage, cache and
+   * cached passwords, nothing else (history and the answers given stay). Only the
+   * browser's own session is touched, never the app's. Pages that are open reload,
+   * so they show the signed-out state instead of an old one.
+   */
+  async function signOutAll() {
+    if (ses) {
+      await ses.clearStorageData();
+      await ses.clearCache();
+      await ses.clearAuthCache();
+      await ses.closeAllConnections();
+    }
+    for (const tab of tabs.values()) if (tab.contents && !tab.contents.isDestroyed() && !tab.page) tab.contents.reload();
+    push();
+    return {};
+  }
+
+  /** Open the page a tab shows in the person's own browser: https only, the address main holds, never one a page or the app's page names. */
+  function openInSystemBrowser(id) {
+    const tab = tabs.get(id);
+    const url = systemBrowserUrl(tab?.contents && !tab.contents.isDestroyed() ? tab.contents.getURL() : tab?.url);
+    if (!url) return { error: "only a page on a secure connection (https) can be opened in your browser" };
+    shell.openExternal(url).catch((err) => log(`browser: could not open the system browser: ${err.message}`));
+    return {};
+  }
+
   function revoke(key) {
     memory.delete(String(key));
     push();
@@ -1053,6 +1080,10 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
         return showDownload(s.download);
       case "clearData":
         return clearData();
+      case "signOutAll":
+        return signOutAll();
+      case "openInBrowser":
+        return openInSystemBrowser(id);
       case "clearHistory":
         history.length = 0;
         push();

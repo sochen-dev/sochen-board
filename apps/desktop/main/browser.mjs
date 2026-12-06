@@ -536,6 +536,8 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
       return {
         action: "allow",
         outlivesOpener: false,
+        // Forced again here, so a popup never depends on what it inherits from its opener or its feature string.
+        overrideBrowserWindowOptions: { webPreferences: tabPreferences(session(), { packaged }) },
         // The new window is a tab of ours, with our preferences; the page's own feature string is never used.
         createWindow: (options) => {
           const child = newTabRecord({ popupOf: tab.id });

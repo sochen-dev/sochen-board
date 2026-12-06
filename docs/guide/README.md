@@ -6,6 +6,7 @@ Short pages for using Sochen Board, in the order you will need them.
 2. [Sign in to your agents](agents.md): Claude Code, Codex, Antigravity and ACP agents, with their own login commands.
    [Which agents can run on their own](agent-use.md): personal plan or API key, per agent.
    [Plans and limits](limits.md): how much of each plan you are using, as each agent reports it, and what waits at a limit.
+   [Switch agents on a task](switch-agents.md): move a task between Claude Code and Codex when one reaches a limit.
 3. [Your first task](first-task.md)
 4. [Approvals and passkeys](approvals.md)
 5. [Workflows](workflows.md)

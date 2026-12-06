@@ -146,6 +146,10 @@ limit resets (or you choose Resume now), before any Then… step.
 Sochen Board never switches accounts, signs in again, or moves work to
 another sign-in of the same vendor to get around a limit.
 
+You can move a task to another agent yourself: see
+[Switch agents on a task](switch-agents.md). Sochen Board offers it when a
+limit hits, and never does it on its own.
+
 ## Your own caps
 
 Under each window an agent reports, **Automation waits at** sets a soft cap,

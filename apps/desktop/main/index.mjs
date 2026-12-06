@@ -24,12 +24,12 @@
  * update check (updates.mjs), on unless the person turned it off.
  */
 import { useEnvProxy } from "@sochen/integrations";
-import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell } from "electron";
+import { app, BrowserWindow, Menu, Tray, WebContentsView, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, net, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell, webContents as webContentsApi } from "electron";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rank } from "@sochen/engine/attention.mjs";
@@ -85,6 +85,7 @@ import { trayPixels } from "./tray-icon.mjs";
 import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
 import { OLD_BUILD_DAYS, buildAgeDays, builtAt } from "./build-age.mjs";
+import { createBrowser } from "./browser.mjs";
 import { debugSwitchIn } from "./debug-switches.mjs";
 import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport, versionFromReleaseUrl } from "./updates.mjs";
 import { applyLoginItem, loginItemSupport } from "./autostart.mjs";
@@ -141,6 +142,8 @@ let awayFrom = null; // when the app was last put away
 let sinceLeft = null; // the same, kept for the timeline's "since you left"
 let away = null; // the digest shown after a while away, until dismissed
 let hookServer = null;
+let browser = null; // the in-app browser: tabs the main process owns (browser.mjs)
+let relayPort = null;
 let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
 let integrations = null; // connected services; their tokens never leave this process
@@ -782,8 +785,13 @@ function windowOpen({ url }) {
 function guardAllContents(contents) {
   contents.on("will-attach-webview", (event) => event.preventDefault());
   contents.setWindowOpenHandler(windowOpen);
+  // A WebContents on the browser's session that the browser did not make is closed (browser.mjs).
+  browser?.audit(contents);
   // Each event carries the target (url) and whether it is the top frame (isMainFrame).
   const check = (event) => {
+    // The browser's own tabs are the one exception: main made them, they have their own allow-list
+    // (browser.mjs), and what marks them is their id in a Set main owns, not anything a page can set.
+    if (browser?.owns(contents.id)) return;
     if (!navigationAllowed(event.url, { origin: pageOrigin(), isMainFrame: event.isMainFrame ?? true, packaged: app.isPackaged })) {
       event.preventDefault();
       log(`blocked a navigation to ${String(event.url).slice(0, 80)}`);
@@ -1003,6 +1011,9 @@ function showFull(go = null) {
     for (const event of ["maximize", "unmaximize", "focus", "blur"]) full.on(event, sendWindow);
     // Hidden or minimized, it is sent nothing: catch up as it comes back.
     for (const event of ["show", "restore"]) full.on(event, () => syncWindow(full));
+    // A window that is hidden or minimized shows no tab: they start to sleep.
+    for (const event of ["hide", "minimize"]) full.on(event, () => browser?.setWindowShown(false));
+    for (const event of ["show", "restore"]) full.on(event, () => browser?.setWindowShown(true));
     full.on("blur", markAway);
     full.on("focus", () => {
       noteReturn();
@@ -1896,7 +1907,8 @@ function registerIpc() {
     // Updates change only through updates:choose.
     // The CI gate and the yes to pushing change only through ci:gate and a push's own confirmation.
     // The approved test commands change only through the Needs-you answer (test-trust.mjs).
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, testApprovals: _approvals, ...patch } = input;
+    // The browser's settings change only through browser:settings, which checks each value.
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, testApprovals: _approvals, browser: _browser, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
@@ -2056,6 +2068,14 @@ function registerIpc() {
   });
   // The project's releases page, in the browser: one fixed address.
   handle("app:openReleases", () => shell.openExternal(RELEASES_URL));
+  // The in-app browser. The page draws its tab strip, address bar and prompts; main owns the tabs.
+  handle("browser:state", () => ({ view: browser.view() }));
+  handle("browser:open", () => ({ view: browser.ensureTab() }));
+  handle("browser:do", (spec) => browser.act(spec));
+  handle("browser:bounds", (rect) => browser.setBounds(rect));
+  handle("browser:answer", (spec) => browser.answer(spec?.id, spec?.choice));
+  handle("browser:settings", (patch) => browser.saveSettings(patch));
+  handle("browser:history", () => ({ history: browser.history() }));
   // Where to get Git, in the browser: one fixed page.
   handle("git:openInstall", () => shell.openExternal(GIT_INSTALL_URL));
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
@@ -2298,6 +2318,19 @@ function lockNetwork(ses) {
   });
 }
 
+/** Ports the board itself listens on: the browser refuses every one of them (browser-session.mjs). */
+function boardPorts() {
+  const ports = [pages?.port, relayPort, contextHelp?.port(), hookServer?.address?.()?.port];
+  for (const url of [inboxMcp?.url, DEV_URL]) {
+    try {
+      if (url) ports.push(Number(new URL(url).port));
+    } catch {
+      // no address yet
+    }
+  }
+  return ports.filter((p) => Number.isInteger(p) && p > 0);
+}
+
 // A packaged copy never starts with a debugging port or inspector open.
 const refusedSwitch = app.isPackaged ? debugSwitchIn((name) => app.commandLine.hasSwitch(name)) : null;
 
@@ -2437,6 +2470,7 @@ if (refusedSwitch) {
     watchPlanLimits();
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
+    relayPort = Number(new URL(relay.url).port);
     // The inbox, and its tools for the agents this app launches: 127.0.0.1, a fresh token per task.
     if (typeof store.transaction === "function") {
       inbox = new Inbox({ store, tasks: inboxTasks(), team: inboxTeam(), person: displayName, log });
@@ -2536,6 +2570,24 @@ if (refusedSwitch) {
       updateTray();
     }));
 
+    browser = createBrowser({
+      electron: { WebContentsView, session: electronSession, shell, app, Menu, desktopCapturer, webContents: webContentsApi, clipboard },
+      getWindow: () => (full && !full.isDestroyed() ? full : null),
+      getSettings: () => settings.get().browser,
+      saveSettings: (next) => settings.set({ browser: next }),
+      boardPorts,
+      repos: () => settings.get().repos.map((r) => r.path),
+      dataDir: app.getPath("userData"),
+      sochenDir: join(homedir(), ".sochen"),
+      packaged: app.isPackaged,
+      ageDays: () => buildAgeDays(),
+      ownWindows: () => [full, panel, pill],
+      onChange: (view) => {
+        if (full && !full.isDestroyed()) full.webContents.send("browser", { view });
+      },
+      openReleases: () => shell.openExternal(RELEASES_URL),
+      log,
+    });
     registerIpc();
     applySettings();
     startEffects();
@@ -2568,6 +2620,7 @@ if (refusedSwitch) {
     // second; the server is stopped either way, and its watchdog stops it
     // if the app goes down first.
     contextHelp?.close({ waitFor: fleet?.closeAll(), graceMs: 1_000 });
+    browser?.close();
     pages?.close();
     // Takes the hook endpoint file away, so Claude Code's hooks go quiet.
     hookServer?.close();

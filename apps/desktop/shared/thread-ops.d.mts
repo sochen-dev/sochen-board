@@ -23,6 +23,9 @@ export interface CellView {
   stopReason?: string;
   /** "after-stop": sent by Stop and send, after the turn before it was stopped. */
   steer?: "after-stop";
+  /** The agent (and model) that took this turn, once the task has had more than one. */
+  agent?: string;
+  model?: string;
 }
 
 export interface ThreadLog {

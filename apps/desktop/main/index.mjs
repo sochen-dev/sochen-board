@@ -59,6 +59,7 @@ import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations, localBases } from "./integrations.mjs";
 import { createSlackThreads } from "./slack-threads.mjs";
 import { createCi } from "./ci.mjs";
+import { createSwitcher } from "./switch-task.mjs";
 import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
 import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
@@ -148,6 +149,7 @@ let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
 let integrations = null; // connected services; their tokens never leave this process
 let ci = null; // CI of pushed task branches, and the CI gate (ci.mjs)
+let agentSwitch = null; // moving a task to another agent, and the offers to (switch-task.mjs)
 let slackThreads = null; // Slack threads attached to tasks, and the result posted back (slack-threads.mjs)
 let team = null; // this computer's team, if any (team.mjs)
 let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
@@ -179,7 +181,9 @@ const log = (line) => console.log(`[sochen] ${line}`);
 // ── State ────────────────────────────────────────────────────────────
 
 function liveSessions() {
-  return rank([...fleet.list(), ...external.list()], seen);
+  // A task whose agent hit its limit carries the offer to continue with another (never switched on its own).
+  const mine = agentSwitch ? agentSwitch.withOffers(fleet.list()) : fleet.list();
+  return rank([...mine, ...external.list()], seen);
 }
 
 function runList(limit = 40) {
@@ -1771,6 +1775,11 @@ function registerIpc() {
     if (!needCi().linkOk(url)) throw new Error("that is not a CI page Sochen Board opens");
     return shell.openExternal(String(url));
   });
+  // Switch agent: the preview reads and writes nothing; only the confirmed switch (and the one-line fix) change anything.
+  handle("task:switchPreview", async (id, spec) => ({ preview: await agentSwitch.preview(String(id), spec ?? {}) }));
+  mutation("task:switch", (id, spec) => (stepIn(id), agentSwitch.switchTo(String(id), spec ?? {})));
+  mutation("task:switchDismiss", (id, agent) => agentSwitch.dismiss(String(id), String(agent)));
+  mutation("task:steeringApply", (id) => agentSwitch.applySteering(String(id)));
   handle("task:thread", (id) => thread(id));
   handle("task:diff", (id) => diffOf(id));
   // One file's diff to the clipboard, worked out here: the diff on screen is only the rows in view.
@@ -2439,7 +2448,7 @@ if (refusedSwitch) {
       pushesOf: (id) => store.events({ taskId: id }).filter((e) => e.kind === "pushed" || e.kind === "pushed-pr").map((e) => ({ ...e.payload, at: e.ts })),
       notify: (item) => notifier?.ci(item),
       // While the agent waits for a usage limit, a failure sent to it waits too, and goes first after the reset.
-      prompt: (id, text) => promptOrQueue(id, text, {}, { waitForLimit: true }),
+      prompt: (id, text) => promptOrQueue(id, text, { from: "ci" }, { waitForLimit: true }),
       // Nothing is read while the window is away and no agent is working.
       idle: () => !onScreen(full) && !fleet.list().some((s) => ["starting", "working", "checking", "blocked"].includes(s.status)),
       changed: () => pushState(),
@@ -2476,6 +2485,14 @@ if (refusedSwitch) {
 
     fleet = new Fleet({ log, defaults: { verify: true, testTrust }, policy: agentPolicy });
     watchPlanLimits();
+    agentSwitch = createSwitcher({
+      fleet,
+      journal,
+      store,
+      catalog,
+      needsFor: (taskId) => needsQueue({ sessions: liveSessions() }).filter((n) => n.source === "task" && n.id === taskId && n.kind !== "switch").map((n) => ({ title: n.title, detail: n.detail })),
+      log,
+    });
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
     relayPort = Number(new URL(relay.url).port);

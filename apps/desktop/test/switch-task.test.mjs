@@ -5,6 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { needsQueue } from "../main/needs.mjs";
 import { importsAgents, parseChanges, parseCommits, personPrompts, steeringCheck, turnsSince } from "../main/switch-task.mjs";
 
 const ev = (kind, payload, ts = "2026-12-06T10:00:00Z") => ({ kind, payload, ts });
@@ -62,4 +63,16 @@ test("CLAUDE.md is fixed by one line, only when AGENTS.md exists and the line is
   assert.ok(steeringCheck({ agents: "x", claude: "See AGENTS.md for rules." }));
   // An empty CLAUDE.md becomes just the line.
   assert.equal(steeringCheck({ agents: "x", claude: "" }).after, "@AGENTS.md\n");
+});
+
+test("a limit hit shows in Needs you as an info item with no approval to give; 'back' stays off the queue", () => {
+  const task = { id: "t1", name: "Fix the queue", agent: "claude", agentLabel: "Claude Code", status: "done", attention: { tier: 3, reason: "done", since: "2026-12-06T10:00:00Z" }, doneAt: "2026-12-06T10:00:00Z", cwd: "/work/queue", queue: [], evidence: {} };
+  const out = { kind: "out", to: "codex", choices: [{ id: "codex", label: "Codex", limited: false }], text: "Claude Code is out until 15:45 · Continue with Codex" };
+  const [item] = needsQueue({ sessions: [{ ...task, switchOffer: out }] });
+  assert.equal(item.kind, "switch");
+  assert.equal(item.title, "Claude Code is out until 15:45 · Continue with Codex");
+  assert.deepEqual(item.actions, []);
+  assert.deepEqual(item.switch, { kind: "out", to: "codex", toLabel: "Codex" });
+  assert.deepEqual(needsQueue({ sessions: [{ ...task, switchOffer: { ...out, kind: "back" } }] }), []);
+  assert.deepEqual(needsQueue({ sessions: [task] }), []);
 });

@@ -57,6 +57,42 @@ function placeOf(run, name) {
   return { runId: run.id, workflow: run.workflow, step: name, index: index + 1, total: top.length, repo: run.repo };
 }
 
+/**
+ * A task whose agent hit its usage limit,
+ * as an info item: "<Agent> is out until <time> · Continue with <other>".
+ * It asks for nothing and approves nothing; the one click opens the
+ * switch preview, and nothing switches on its own.
+ */
+export function switchItem(s) {
+  const o = s.switchOffer;
+  // Only the limit hit is in Needs you; "back" is a quiet line on the task itself.
+  if (o?.kind !== "out") return null;
+  const to = o.choices.find((c) => c.id === o.to);
+  return {
+    key: `switch:${s.id}`,
+    source: "task",
+    id: s.id,
+    name: s.name,
+    tier: 1,
+    since: s.doneAt ?? s.lastActivityAt ?? s.startedAt,
+    kind: "switch",
+    title: o.text,
+    meta: [s.agentLabel, base(repoOf(s))].filter(Boolean).join(" · "),
+    agent: s.agent,
+    agentLabel: s.agentLabel,
+    project: repoOf(s),
+    chips: [],
+    detail: "The task stays here, in the same folder and branch. You read the handoff Sochen Board wrote from its own record before anything is sent.",
+    state: "review",
+    reply: false,
+    note: null,
+    failing: [],
+    queue: [],
+    switch: { kind: o.kind, to: o.to, toLabel: to?.label ?? o.to },
+    actions: [],
+  };
+}
+
 /** One live task as a queue item, or null when it does not wait on the person. */
 export function taskItem(s) {
   if (s.attention.tier > 1) return null;
@@ -285,6 +321,7 @@ export function needsQueue({ sessions = [], runs = [], stored = [] }) {
   const live = new Set(sessions.map((s) => s.id));
   const items = [
     ...sessions.map(taskItem).filter(Boolean),
+    ...sessions.map(switchItem).filter(Boolean),
     ...runs.filter((r) => r.status === "running" || r.status === "queued").flatMap(runItems),
     // A run's id is in the store too (its steps append events under it).
     ...stored.filter((r) => !live.has(r.id) && !runs.some((run) => run.id === r.id)).map(storedItem),

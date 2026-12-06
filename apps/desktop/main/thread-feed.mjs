@@ -49,6 +49,9 @@ export function cellView(cell, cwd = null) {
     ...(cell.promptAt ? { promptAt: cell.promptAt } : {}),
     ...(cell.stopReason ? { stopReason: cell.stopReason } : {}),
     ...(cell.steer ? { steer: cell.steer } : {}),
+    // The agent (and model) that took this turn, once a task has had more than one.
+    ...(cell.agent ? { agent: cell.agent } : {}),
+    ...(cell.model ? { model: cell.model } : {}),
     parts: cell.parts.map((p) => partView(p, cwd)),
   };
 }

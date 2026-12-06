@@ -10,6 +10,7 @@ import { useAct } from "../act";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip } from "../ui";
 import { HandoffAccept } from "../Handoff";
+import { requestSwitch } from "../Switch";
 
 /** Where an item opens: its run, Team, the inbox or its task. */
 const openOf = (item: NeedItem): Parameters<Navigate>[0] =>
@@ -88,6 +89,9 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
         </form>
       )}
       <div className="decide-row">
+        {item.kind === "switch" && item.switch && (
+          <button className="btn primary" style={{ height: 34 }} onClick={() => { requestSwitch(item.id, item.switch!.to); open(); }}>Continue with {item.switch.toLabel}</button>
+        )}
         {item.actions.filter((a) => !a.needsText).map((a) => (
           <button key={a.id} className={`btn ${a.primary ? "primary" : ""}`} style={{ height: 34 }} disabled={busy} onClick={() => act(item, a)}>
             {a.label}

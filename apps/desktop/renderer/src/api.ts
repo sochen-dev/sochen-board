@@ -32,6 +32,39 @@ export interface PlanItem {
   status?: string;
 }
 
+export interface SwitchOffer {
+  kind: "out" | "back";
+  from: { id: string; label: string };
+  to: string;
+  until?: string | null;
+  window?: string | null;
+  choices: { id: string; label: string; limited: boolean }[];
+  text: string;
+}
+
+export interface SwitchMode {
+  id: Permission;
+  label: string;
+  note: string | null;
+  /** Codex cannot ask: this mode is "as it was", in its sandbox, and says so. */
+  noAsk: boolean;
+  same: boolean;
+}
+
+/** What the switch preview shows: who may take the task, in which mode, and the handoff as it would go. */
+export interface SwitchPreview {
+  from: { id: string; label: string };
+  targets: { id: string; label: string; limited: boolean; options: SwitchMode[] }[];
+  to: string;
+  permission: Permission;
+  current: Permission;
+  mustStop: boolean;
+  why: { kind: "limit" | "back" | "choice"; until?: string | null; window?: string | null };
+  handoff: { text: string; size: number; cut: string | null; cap: number };
+  steering: { action: "create" | "prepend"; file: string; after: string; diff: string; where: string } | null;
+  worktree: boolean;
+}
+
 export interface Session {
   id: string;
   name: string;
@@ -80,6 +113,10 @@ export interface Session {
   merged: string | null;
   model: string | null;
   permission?: Permission;
+  /** Set when the task moved to another agent: who it came from, when, and the limit that was hit. */
+  switchedFrom?: { agent: string; label: string; at: string; limit: { window: string | null; resetsAt: string | null } | null } | null;
+  /** The offer to move the task: its agent hit a usage limit ("out"), or the first agent is back ("back"). */
+  switchOffer?: SwitchOffer;
   costUsd?: number | null;
   lastPrompt: string | null;
   lastReply: string | null;
@@ -408,7 +445,9 @@ export interface NeedItem {
   id: string;
   name: string;
   step?: string;
-  kind: "testcmd" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question";
+  /** For a limit hit: the agent to continue with (the one click opens the switch preview). */
+  switch?: { kind: "out" | "back"; to: string; toLabel: string };
+  kind: "switch" | "testcmd" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question";
   tier: number;
   since: string | null;
   title: string;
@@ -946,7 +985,7 @@ export interface ThreadPart {
 }
 
 export interface Thread {
-  cells: { prompt: string; promptAt?: string; parts: ThreadPart[]; stopReason?: string; steer?: "after-stop" }[];
+  cells: { prompt: string; promptAt?: string; parts: ThreadPart[]; stopReason?: string; steer?: "after-stop"; agent?: string; model?: string }[];
   plan: PlanItem[] | null;
   model: string | null;
   total: number;
@@ -1250,6 +1289,10 @@ export interface Bridge {
   teamSavePatch(id: string): Result<{ saved: string | null }>;
   teamCopyResult(id: string): Result;
   reviewLocal(taskId: string, agent: string): Result<{ taskId: string }>;
+  switchPreview(taskId: string, spec: { to?: string; permission?: Permission; note?: string }): Result<{ preview: SwitchPreview }>;
+  switchTask(taskId: string, spec: { to: string; permission: Permission; text: string; stop?: boolean; ack?: boolean }): Result<{ session: Session }>;
+  switchDismiss(taskId: string, agent: string): Result<unknown>;
+  steeringApply(taskId: string): Result<unknown>;
   handoffDraft(taskId: string): Result<{ draft: HandoffDraft }>;
   handoffSend(taskId: string, spec: { to: string; title: string; summary: string; note: string; parts: Record<"summary" | "diff" | "repo" | "note" | "prompt", boolean> }): Result<{ request: TeamRequest }>;
   handoffGet(id: string): Result<HandoffDetails>;

@@ -500,8 +500,9 @@ export class AgentSession extends EventEmitter {
       env: this.taskEnv,
       log: this.log,
       // A driver that has been replaced says nothing more: its last frames must not land in the new agent's thread.
+      // Checked by the driver itself, not its kind, so switching back to an agent never lets the closed one through.
       onFrame: (dir, msg) => {
-        if (this.agent === agent && this.driverKind === driverKind) this.onFrame(dir, msg);
+        if (this.driver === driver) this.onFrame(dir, msg);
       },
       onPermission: (p) => this.onPermission(p),
       // The app's inbox tools ({ url, token }), for an agent that takes MCP servers; null leaves them out.

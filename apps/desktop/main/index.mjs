@@ -2360,12 +2360,20 @@ if (refusedSwitch) {
     created.setSpellCheckerDictionaryDownloadURL("http://127.0.0.1:9/");
     created.setSpellCheckerLanguages([]);
   });
+  // Chromium's own errands, off, so the browser's session makes only the requests a page or the
+  // person causes (docs/guide/browser.md has the list this was checked against): no background
+  // updates or lists, no reports of failed loads, no <a ping> beacons, no clock queries.
+  for (const name of ["disable-background-networking", "disable-domain-reliability", "no-pings"]) app.commandLine.appendSwitch(name);
+  app.commandLine.appendSwitch("disable-features", "NetworkTimeServiceQuerying,Reporting,NetworkErrorLogging");
   app.on("second-instance", () => showFull());
   // Every WebContents, whatever opened it, starts under the same deny-by-default rules.
   app.on("web-contents-created", (_event, contents) => guardAllContents(contents));
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
+    // Names are looked up by the computer's own resolver only; Chromium would otherwise try a
+    // DNS-over-HTTPS service of its choice when the computer's resolver is a known provider.
+    app.configureHostResolver({ secureDnsMode: "off" });
     // Behind a company proxy (HTTPS_PROXY), integrations and the team relay
     // go through it from the start; requests to this computer never do.
     useEnvProxy({ env: process.env, log });

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, folderName, isError, type AppState, type Permission, type WorkflowInfo } from "../api";
 import { FromPicker, type Picked } from "../From";
 import { Clip, Close } from "../icons";
+import { AttachThread, type Attached } from "../Slack";
 import type { Navigate } from "../Shell";
 import { AgentUseNote, ONLY_YOU, useAction } from "../ui";
 
@@ -33,6 +34,8 @@ export function NewTask({ state, go, prefill, agent: preferred, from: openFrom =
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [from, setFrom] = useState<Picked | null>(null);
   const [picking, setPicking] = useState(openFrom);
+  // A Slack thread the person ticked in the preview: only its id is here; the text stays in the main process.
+  const [thread, setThread] = useState<Attached | null>(null);
   const { error, run, busy } = useAction();
 
   const entry = state.agents.find((a) => a.id === agent);
@@ -83,7 +86,7 @@ export function NewTask({ state, go, prefill, agent: preferred, from: openFrom =
       return;
     }
     const r = await run(
-      api().start({ agent, cwd: repo, prompt, name: name.trim() || null, queue: onlyYou ? [] : then, worktree: worktree && isRepo, branch: worktree && branch.trim() ? branch.trim() : null, model: model.trim() || null, permission, attachments: files, source: from?.source ?? null }),
+      api().start({ agent, cwd: repo, prompt, name: name.trim() || null, queue: onlyYou ? [] : then, worktree: worktree && isRepo, branch: worktree && branch.trim() ? branch.trim() : null, model: model.trim() || null, permission, attachments: files, source: from?.source ?? null, slackAttach: thread?.id ?? null }),
     );
     if (!isError(r)) go({ route: "task", taskId: r.session.id });
   };
@@ -208,6 +211,7 @@ export function NewTask({ state, go, prefill, agent: preferred, from: openFrom =
                 </div>
               </div>
             </label>
+            <AttachThread text={prompt} attached={thread} onAttach={setThread} onDetach={() => setThread(null)} />
 
             <fieldset className="label" style={{ border: 0, padding: 0, margin: 0 }}>
               <legend style={{ marginBottom: 6 }}>Agent</legend>

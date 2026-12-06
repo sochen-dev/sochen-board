@@ -12,6 +12,7 @@ import { useConfirm } from "../Confirm";
 import { CI_LABEL, CiMark, CiPane } from "../Ci";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
+import { AttachThread, SlackPostBack, type Attached } from "../Slack";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
 import { HandOffDialog } from "../Handoff";
@@ -352,6 +353,7 @@ function useThread(id: string) {
 function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: TaskUi | null; live: boolean }) {
   const { thread, error: threadError } = useThread(id);
   const [text, setText] = useState("");
+  const [slackAttach, setSlackAttach] = useState<Attached | null>(null); // a Slack thread the person ticked, for the next reply
   const { error, run, busy } = useAction();
   const scroller = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
@@ -453,12 +455,13 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
   const sent = (r: unknown) => {
     if (!isError(r)) {
       setText("");
+      setSlackAttach(null);
       save(id, { composer: null });
     }
   };
   const send = async () => {
     if (!text.trim()) return;
-    sent(await run(api().prompt(id, text)));
+    sent(await run(api().prompt(id, text, { slackAttach: slackAttach?.id ?? null })));
   };
   const sendNow = async () => {
     if (!text.trim() || !steer?.now) return;
@@ -527,6 +530,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
       {s && (
         <div className="composer">
           <QueueEditor s={s} />
+          <SlackPostBack id={id} status={s.status} doneAt={s.doneAt ?? null} />
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -559,6 +563,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
                 }
               }}
             />
+            <AttachThread text={text} attached={slackAttach} onAttach={setSlackAttach} onDetach={() => setSlackAttach(null)} disabled={Boolean(working)} />
             <div className="row">
               <Chip>{agent}{s.model ? ` · ${s.model}` : ""}</Chip>
               <Chip>{s.agent === "codex" ? "edits in its sandbox" : s.permission === "edits" ? "edits in worktree" : s.permission === "read-only" ? "read-only" : "asks before edits"}</Chip>

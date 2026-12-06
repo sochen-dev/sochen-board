@@ -270,6 +270,29 @@ export function createIntegrations({ secrets, getConfig, setConfig, store, log =
       };
     },
 
+    /**
+     * Slack threads: reading a pasted link for a preview, and a post in that
+     * thread. Bot token only; a missing scope comes back named. Posts go
+     * through Deliveries, so one never goes twice.
+     */
+    slackThreads() {
+      const c = cfg("slack");
+      const token = secrets.get("slack");
+      if (!token || c.values?.mode !== "bot") throw new Error("connect Slack with a bot token (Post with: A bot token) to attach threads");
+      const thread = open("slack", token).thread;
+      const clear = (err) => {
+        throw new Error(redact(err.message, [token]));
+      };
+      return {
+        read: (link) => thread.read(link).catch(clear),
+        async post({ channel, thread: ts, teamId, text, key }) {
+          if (!deliveries) throw new Error("the local store could not open, so posts are not sent");
+          const act = open("slack", token).actions.post;
+          return deliveries.deliver({ key, dedupe: act.dedupe, send: (o) => thread.post({ channel, thread: ts, teamId, text }, { key, ...o }) }).catch(clear);
+        },
+      };
+    },
+
     /** Numbers a factory reads after its merges land: Sentry's new issues, a PostHog insight. Reads only. */
     factorySignals() {
       return {

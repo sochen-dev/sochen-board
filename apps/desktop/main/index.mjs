@@ -57,6 +57,7 @@ import { createEffects } from "./effects.mjs";
 import { throttle } from "./throttle.mjs";
 import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations, localBases } from "./integrations.mjs";
+import { createSlackThreads } from "./slack-threads.mjs";
 import { createCi } from "./ci.mjs";
 import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
@@ -140,6 +141,7 @@ let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
 let integrations = null; // connected services; their tokens never leave this process
 let ci = null; // CI of pushed task branches, and the CI gate (ci.mjs)
+let slackThreads = null; // Slack threads attached to tasks, and the result posted back (slack-threads.mjs)
 let team = null; // this computer's team, if any (team.mjs)
 let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
 let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inbox-mcp.mjs)
@@ -633,6 +635,8 @@ function startEffects() {
     sinks: {
       // Slack, when the person turned it on: what needs them, and runs that ended.
       slack: (v) => integrations?.watch({ needs: v.needs, runs: v.runs }),
+      // A task with an attached Slack thread that ended a turn, when the person ticked "post the result back".
+      slackThreads: (v) => slackThreads?.watch(v.sessions),
       tray: (v) => updateTray(v),
       // Teammates get the same list the preview shows; team.mjs sends it only when it changed.
       team: (v) => v.preview && team.publish(v.preview),
@@ -1550,7 +1554,7 @@ function registerIpc() {
   });
   // Needs you past the top the windows are sent.
   handle("needs:all", () => ({ needs: needsNow(liveSessions(), runList()) }));
-  mutation("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
+  mutation("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null, slackAttach = null }) => {
     if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
     let text = String(prompt ?? "").trim();
     if (!text) throw new Error("say what the agent should do");
@@ -1558,6 +1562,11 @@ function registerIpc() {
     const files = (Array.isArray(attachments) ? attachments : []).filter((f) => typeof f === "string" && existsSync(f));
     // Attachments reach the agent as paths it can read itself.
     if (files.length) text += `\n\nAttached files:\n${files.map((f) => `- ${f}`).join("\n")}`;
+    // An attached Slack thread (the person ticked it in the preview): added here, not by the page, and the task asks before it edits.
+    const shown = text;
+    const thread = slackAttach ? slackThreads.textFor(slackAttach) : null;
+    if (slackAttach && !thread) throw new Error("that Slack attach has expired; attach the thread again");
+    if (thread) text += `\n\n${thread}`;
     await settings.addRepo(cwd);
     const started = await fleet.launchTask({
       agent,
@@ -1572,11 +1581,12 @@ function registerIpc() {
       worktree,
       branch: worktree && branch ? branch : null,
       model: model || null,
-      permission: permission ?? settings.get().defaultPermission?.[agent] ?? "ask",
+      permission: thread && (permission ?? settings.get().defaultPermission?.[agent]) === "edits" ? "ask" : (permission ?? settings.get().defaultPermission?.[agent] ?? "ask"),
       // The one launch path that is the person's own: New task, and setup's first task.
       by: "person",
     });
-    journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: text, ...(sourceOf(source) ? { source: sourceOf(source) } : {}) });
+    if (thread) slackThreads.bind(started.id, slackAttach);
+    journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: shown, ...(sourceOf(source) ? { source: sourceOf(source) } : {}) });
     return { session: started };
   });
   mutation("task:answer", (id, optionId, text) => {
@@ -1589,7 +1599,19 @@ function registerIpc() {
   mutation("digest:clear", () => gate.clear());
   // The person typing in a task is them stepping in: its inbox auto budgets start again.
   const stepIn = (id) => inbox?.personActed(String(id));
-  mutation("task:prompt", (id, text) => (stepIn(id), promptOrQueue(id, text)));
+  mutation("task:prompt", async (id, text, { slackAttach = null } = {}) => {
+    stepIn(id);
+    if (!slackAttach) return promptOrQueue(id, text);
+    // An attached Slack thread goes only to an agent that is free, held to asking for this one turn.
+    const thread = slackThreads.textFor(slackAttach);
+    if (!thread) throw new Error("that Slack attach has expired; attach the thread again");
+    if (!String(text ?? "").trim()) throw new Error("say what the agent should do");
+    await ownTask(id).holdAsk();
+    const typed = String(text).trim();
+    const sent = promptOrQueue(id, `${typed}\n\n${thread}`, { prompt: typed });
+    slackThreads.bind(id, slackAttach);
+    return sent;
+  });
   mutation("task:comment", (id, { path, line, text, code = "" } = {}) => {
     const words = String(text ?? "").trim();
     if (!words) throw new Error("write the comment first");
@@ -1745,6 +1767,13 @@ function registerIpc() {
   handle("integrations:sendTest", (id) => needIntegrations().sendTest(String(id)));
   handle("integrations:browse", async (id, source, params) => ({ items: await needIntegrations().browse(String(id), String(source), params ?? {}) }));
   handle("integrations:item", (id, source, ref) => needIntegrations().item(String(id), String(source), String(ref)));
+  // Slack threads: a preview of a pasted link, the person's ticks, and the result posted back. Each from a click.
+  handle("slack:preview", async (link) => ({ preview: await slackThreads.preview(link) }));
+  handle("slack:confirm", (previewId, ticked) => slackThreads.confirm(previewId, ticked));
+  handle("slack:task", (id) => ({ slack: slackThreads.taskView(String(id), fleet.get(String(id))?.snapshot() ?? null) }));
+  mutation("slack:postResult", async (id) => slackThreads.postResult(String(id), ownTask(String(id)).snapshot()));
+  mutation("slack:postSummary", (id, text) => slackThreads.postSummary(String(id), text));
+  mutation("slack:auto", (id, on) => slackThreads.setAuto(String(id), Boolean(on)));
   mutation("run:answer", (runId, step, approve, text, proof) => answerRun(runId, step, approve, text, proof));
   mutation("run:cancel", (runId) => orchestrator?.cancel(runId));
   mutation("run:retry", (runId) => orchestrator?.retry(runId));
@@ -2229,6 +2258,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
       bases: app.isPackaged ? {} : localBases(process.env.SOCHEN_SERVICE_BASES),
       log,
     });
+    slackThreads = createSlackThreads({ integrations: () => integrations.slackThreads(), journal, store, log });
     // CI of pushed task branches: read with the GitHub connection's token, pushed with the person's own git.
     ci = createCi({
       settings,

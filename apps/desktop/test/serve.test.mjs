@@ -45,6 +45,10 @@ test("pages are served only with the token, and only from their own folder", asy
   assert.equal((await get(server.port, "/../secret.txt", ok)).status, 404);
   assert.equal((await get(server.port, "/%2e%2e/secret.txt", ok)).status, 404);
   assert.equal((await get(server.port, "/missing.js", ok)).status, 404);
+  // Even with the token: another site's Origin and a rebinding Host are refused; the app's own Origin is not.
+  assert.equal((await get(server.port, "/", { ...ok, origin: "https://evil.example" })).status, 403);
+  assert.equal((await get(server.port, "/", { ...ok, host: `evil.example:${server.port}` })).status, 403);
+  assert.equal((await get(server.port, "/assets/app.js", { ...ok, origin: server.origin, host: `localhost:${server.port}` })).status, 200);
 });
 
 test("a page may navigate only to its own origin; a preview frame may also reach loopback", () => {

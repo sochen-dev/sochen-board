@@ -10,6 +10,7 @@
  */
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { loopbackRefusal } from "./loopback-guard.mjs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 
 export const TOKEN_HEADER = "x-sochen-token";
@@ -124,6 +125,9 @@ export function fileFor(root, urlPath) {
 export function servePages({ root, token, csp = null }) {
   const server = createServer(async (req, res) => {
     const fail = (status) => res.writeHead(status, { "content-type": "text/plain" }).end(String(status));
+    // The app's own pages may name themselves as the origin; no other site may.
+    const port = server.address()?.port;
+    if (loopbackRefusal(req, port, { origins: [`http://localhost:${port}`, `http://127.0.0.1:${port}`] })) return fail(403);
     if (req.headers[TOKEN_HEADER] !== token) return fail(403);
     if (req.method !== "GET" && req.method !== "HEAD") return fail(405);
     const file = fileFor(root, req.url);

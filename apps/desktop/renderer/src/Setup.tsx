@@ -1,10 +1,10 @@
 /**
  * First run: short steps in the main window, each skippable. The agents
  * found on this computer and whether each is signed in, a repo to work
- * in, the person's name, a first task and, where this copy can update
- * itself, whether to check for updates. Finishing or skipping marks it
- * done; Settings can open it again. Skipping leaves the update question
- * unanswered, and the app then asks it on its own.
+ * in, the person's name, a first task and, where this copy checks for
+ * updates, the notice that it does, with the switch. Finishing or skipping marks it
+ * done; Settings can open it again. Skipping leaves the notice unshown,
+ * and the app then shows it on its own (checks start only after it).
  */
 import { useEffect, useState } from "react";
 import { api, isError, type AgentInfo, type AppState } from "./api";
@@ -179,17 +179,18 @@ function Updates({ on, setOn }: { on: boolean; setOn: (v: boolean) => void }) {
     <>
       <h2 id="setup-step">Updates</h2>
       <p className="setup-lead">
-        Check for new versions of Sochen Board? Once a day it would ask GitHub for this project's list of releases. The request carries no
-        ID and nothing about you or your work; GitHub sees it come from your IP address, as with any download. A new version downloads in
-        the background, is checked against its published checksum, and installs when you quit. Nothing is sent unless you say yes.
+        Sochen Board checks for new versions: once a day it asks GitHub for this project's list of releases. The request carries no ID and
+        nothing about you or your work; GitHub sees it come from your IP address, as with any download. It is the only connection the app
+        makes unless you connect something yourself. A new version downloads in the background and is checked against its published
+        checksum; you choose Restart to update. Security fixes arrive this way, so leaving it on is recommended.
       </p>
       <fieldset className="setup-choice">
         <legend>Check for updates</legend>
         <label className="row">
-          <input type="radio" name="updates" checked={on} onChange={() => setOn(true)} /> Yes, once a day
+          <input type="radio" name="updates" checked={on} onChange={() => setOn(true)} /> Check once a day (recommended)
         </label>
         <label className="row">
-          <input type="radio" name="updates" checked={!on} onChange={() => setOn(false)} /> No, never ask GitHub
+          <input type="radio" name="updates" checked={!on} onChange={() => setOn(false)} /> Turn update checks off
         </label>
       </fieldset>
       <p className="hint">You can change this any time in Settings.</p>
@@ -198,10 +199,10 @@ function Updates({ on, setOn }: { on: boolean; setOn: (v: boolean) => void }) {
 }
 
 export function Setup({ state, go }: { state: AppState; go: Navigate }) {
-  const askUpdates = Boolean(state.updates?.supported);
+  const askUpdates = Boolean(state.updates?.checks);
   const STEPS: readonly string[] = askUpdates ? [...BASE_STEPS, UPDATES_STEP] : BASE_STEPS;
   const [step, setStep] = useState(0);
-  const [updatesOn, setUpdatesOn] = useState(state.updates?.choice === true);
+  const [updatesOn, setUpdatesOn] = useState(state.updates?.choice !== false);
   const [name, setName] = useState(state.settings.displayName ?? state.me.suggested);
   const [prompt, setPrompt] = useState("");
   const { run, error, busy } = useAction();
@@ -218,7 +219,7 @@ export function Setup({ state, go }: { state: AppState; go: Navigate }) {
   const next = async () => {
     if (step === 2 && name.trim()) await run(api().setSettings({ displayName: name.trim() }));
     if (!last) return setStep(step + 1);
-    // The answer is recorded before setup is marked done, so the app does not ask again on its own.
+    // The answer is recorded before setup is marked done, so the app does not show the notice again.
     if (askUpdates && isError(await run(api().updatesChoose(updatesOn)))) return;
     if (prompt.trim() && repo && agent) {
       const r = await run(api().start({ agent: agent.id, cwd: repo.path, prompt: prompt.trim(), worktree: true }));

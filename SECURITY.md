@@ -42,13 +42,26 @@ release; please update before reporting.
   0.1.0 stays classical until everyone updates, and in a team that
   switched from 0.1.0 whose keys are whose is only as sure as the old
   algorithms until you compare fingerprints again ([why](docs/teams.md#post-quantum-protection)).
-- **No telemetry.** The app makes no connections of its own except the
-  ones you turn on. See [Privacy](docs/guide/privacy.md).
+- **No telemetry.** The app makes one connection by default: the daily
+  update check, a plain request to GitHub Releases that carries no ID
+  (turn it off in Settings, or in the notice shown on first run). Every
+  other connection is one you turn on. See [Privacy](docs/guide/privacy.md).
 
 ## Known limits
 
-- Builds are not yet code-signed, so Windows SmartScreen warns on
-  install. Check downloads against `SHA256SUMS` on the release page ([Install](docs/guide/install.md)).
+- The packaged app is built with Electron's hardening fuses (encrypted
+  cookie store, no `NODE_OPTIONS`, no `--inspect`, nothing loaded outside
+  the app archive, archive integrity check on Windows). One stays off:
+  **RunAsNode stays on**, because the app runs its own binary as plain
+  Node for three helpers (the permission MCP, the context watchdog and the
+  Claude hook script). So another program on your computer can run code
+  through the Sochen Board binary; it already runs as you.
+- Windows builds are code-signed only when the release has its signing
+  secrets; when it does not, SmartScreen warns on install and the release
+  notes say the build is unsigned. Every release file carries a GitHub
+  build provenance attestation and is listed in `SHA256SUMS`: check a
+  download with `gh attestation verify <file> --repo sochen-dev/sochen-board`
+  and `sha256sum -c SHA256SUMS` ([Install](docs/guide/install.md), [Releasing](docs/release.md)).
 - On Windows, the Claude Code hook can be read (but never answered) by
   another program that takes over its port after the app crashed; see
   [Privacy](docs/guide/privacy.md).

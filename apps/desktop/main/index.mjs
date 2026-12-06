@@ -20,11 +20,11 @@
  * The windows' session refuses every request that is not to the app's
  * own pages or a task's own local dev server. The only outbound
  * connections the app makes are this process's own, to services the
- * person connected in Integrations, with their token, and, only if the
- * person turned it on, the daily update check (updates.mjs).
+ * person connected in Integrations, with their token, and the daily
+ * update check (updates.mjs), on unless the person turned it off.
  */
 import { useEnvProxy } from "@sochen/integrations";
-import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell } from "electron";
+import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell } from "electron";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -72,7 +72,7 @@ import { whenText } from "@sochen/engine/plan-limits.mjs";
 import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
-import { TOKEN_HEADER, devServerUrl, onOrigin, servePages } from "./serve.mjs";
+import { TOKEN_HEADER, devServerUrl, navigationAllowed, onOrigin, servePages } from "./serve.mjs";
 import { Settings, hardwareAccelerationOn } from "./settings.mjs";
 import { SLICES, SliceHub, viewSlices } from "./slices.mjs";
 import { overlaps } from "./conflicts.mjs";
@@ -84,7 +84,9 @@ import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
 import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
-import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
+import { OLD_BUILD_DAYS, buildAgeDays, builtAt } from "./build-age.mjs";
+import { debugSwitchIn } from "./debug-switches.mjs";
+import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport, versionFromReleaseUrl } from "./updates.mjs";
 import { applyLoginItem, loginItemSupport } from "./autostart.mjs";
 
 const APP_ID = "dev.sochen.board";
@@ -147,7 +149,7 @@ let slackThreads = null; // Slack threads attached to tasks, and the result post
 let team = null; // this computer's team, if any (team.mjs)
 let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
 let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inbox-mcp.mjs)
-let updates = null; // the update check, off until the person says yes (updates.mjs)
+let updates = null; // the daily update check: on unless the person said no (updates.mjs)
 let askedAboutUpdates = false;
 let loginItem = { kind: null, reason: null }; // how this copy starts at login (autostart.mjs)
 let gitInfo = { installed: true, version: null }; // git --version, read at start and when a repo is added
@@ -567,6 +569,7 @@ function sliceValues(names) {
       passkeys: passkeyCount(),
       platform: process.platform,
       appVersion: app.getVersion(),
+      build: { builtAt: builtAt(), ageDays: buildAgeDays(), oldAfterDays: OLD_BUILD_DAYS },
     }),
     runs: () => ({ runs: runs(), factories: factoryHost?.view() ?? { factories: [], errors: {} } }),
     history: () => ({ history: history(sessions()), repos: repoList(sessions()) }),
@@ -719,6 +722,10 @@ function trayMenu() {
     ...(updates?.view().status === "ready"
       ? [{ label: `Restart to update${updates.view().version ? ` to ${updates.view().version}` : ""}`, click: () => updates.restart() }]
       : []),
+    // A copy that cannot update itself still says a new version is out.
+    ...(updates?.view().status === "available"
+      ? [{ label: `Version ${updates.view().version} is out: open the releases page`, click: () => shell.openExternal(RELEASES_URL) }]
+      : []),
     { label: "Quit Sochen Board", click: () => app.quit() },
   ]);
 }
@@ -750,13 +757,41 @@ const background = () => (nativeTheme.shouldUseDarkColors ? "#14110E" : "#F6F2EA
 
 /** Pages stay on the app's own origin; links to a task's local server open outside. */
 function guard(win) {
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url) && !onOrigin(url, pageOrigin())) shell.openExternal(url);
-    return { action: "deny" };
-  });
+  win.webContents.setWindowOpenHandler(windowOpen);
   win.webContents.on("will-navigate", (event, url) => {
     if (!onOrigin(url, pageOrigin())) event.preventDefault();
   });
+  // A frame inside the page (a task's preview) may be redirected on its own server; the top frame may not leave.
+  win.webContents.on("will-redirect", (event, url) => {
+    if (event.isMainFrame !== false && !onOrigin(url, pageOrigin())) event.preventDefault();
+  });
+}
+
+/** A new window is never opened; a link to a task's local server goes out to the person's browser. */
+function windowOpen({ url }) {
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url) && !onOrigin(url, pageOrigin())) shell.openExternal(url);
+  return { action: "deny" };
+}
+
+/**
+ * The app-wide default for every WebContents, whatever made it (a window,
+ * a popup, DevTools): no webview, no new windows, and no navigation off
+ * the app's own origin. guard(win) above keeps the stricter top-frame rule
+ * on the app's own windows.
+ */
+function guardAllContents(contents) {
+  contents.on("will-attach-webview", (event) => event.preventDefault());
+  contents.setWindowOpenHandler(windowOpen);
+  // Each event carries the target (url) and whether it is the top frame (isMainFrame).
+  const check = (event) => {
+    if (!navigationAllowed(event.url, { origin: pageOrigin(), isMainFrame: event.isMainFrame ?? true, packaged: app.isPackaged })) {
+      event.preventDefault();
+      log(`blocked a navigation to ${String(event.url).slice(0, 80)}`);
+    }
+  };
+  contents.on("will-navigate", check);
+  contents.on("will-redirect", check);
+  contents.on("will-frame-navigate", check);
 }
 
 function createPanel() {
@@ -985,7 +1020,7 @@ function showFull(go = null) {
     full.once("ready-to-show", () => {
       full.show();
       if (go) full.webContents.send("go", go);
-      setTimeout(askAboutUpdates, 1_500);
+      setTimeout(noticeAboutUpdates, 1_500);
     });
   } else {
     if (full.isMinimized()) full.restore();
@@ -1019,30 +1054,35 @@ async function askAddPasskey() {
 }
 
 /**
- * Ask once whether to check for updates, the first time the window shows.
- * While first-run setup is open it asks there instead, as its last step;
- * if setup is skipped, this asks as soon as it closes. Nothing is sent
- * before the answer; closing the box counts as no.
+ * Tell the person, once, that update checks are on, the first time the
+ * window shows, with the switch to turn them off right in the box. While
+ * first-run setup is open it says so there instead, as its last step; if
+ * setup is skipped, this shows as soon as it closes. Nothing is sent
+ * before the notice has been shown.
  */
-async function askAboutUpdates() {
-  if (askedAboutUpdates || !updates?.needsAnswer() || settings.get().setupDone === false) return;
+async function noticeAboutUpdates() {
+  if (askedAboutUpdates || !updates?.needsNotice() || settings.get().setupDone === false) return;
   askedAboutUpdates = true;
   const parent = full && !full.isDestroyed() ? full : null;
+  const manual = updates.view().manual;
   const options = {
-    type: "question",
+    type: "info",
     title: "Updates",
-    message: "Check for new versions of Sochen Board?",
+    message: "Sochen Board checks for new versions",
     detail:
-      "Once a day, Sochen Board would ask GitHub for this project's list of releases. The request carries no ID and nothing about you or your work; GitHub sees it come from your IP address, as with any download.\n\n" +
-      "A new version downloads in the background, is checked against its published checksum, and installs when you quit or choose Restart to update.\n\n" +
-      "Nothing is sent until you answer. You can change this in Settings.",
-    buttons: ["Check for updates", "Don't check"],
+      "Once a day it asks GitHub for this project's list of releases (a plain GET; GitHub sees your IP address, as with any download). The request carries no ID and nothing about you or your work. This is the only connection the app makes unless you connect something yourself.\n\n" +
+      (manual
+        ? "This copy cannot update itself, so it only tells you when a new version is out, with a link to the releases page.\n\n"
+        : "A new version downloads in the background, is checked against its published checksum, and you choose Restart to update when it is ready.\n\n") +
+      "Security fixes arrive this way, so leaving it on is recommended. You can turn it off here, or later in Settings.",
+    buttons: ["OK", "Turn off update checks"],
     defaultId: 0,
-    cancelId: 1,
+    cancelId: 0,
     noLink: true,
   };
   const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-  await updates.choose(response === 0);
+  if (response === 1) await updates.choose(false);
+  else await updates.acknowledge();
 }
 
 function openTarget({ taskId, runId, route } = {}) {
@@ -1459,6 +1499,25 @@ async function inspectRepo(path) {
 // ── IPC ──────────────────────────────────────────────────────────────
 
 /**
+ * A fire-and-forget message from a page (quit, close, resize...). The same
+ * rule as handle(): only the app's own pages may send one. A refusal is
+ * logged once per channel and dropped.
+ */
+const refusedChannels = new Set();
+function listen(channel, fn) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (!onOrigin(event.senderFrame?.url, pageOrigin())) {
+      if (!refusedChannels.has(channel)) {
+        refusedChannels.add(channel);
+        log(`refused a "${channel}" message from outside the app's pages`);
+      }
+      return;
+    }
+    fn(event, ...args);
+  });
+}
+
+/**
  * Each handler answers { ok, ...result } or { error } so the page can say why.
  * A read pushes nothing: a page that asks for the timeline on each state it
  * is sent would otherwise keep the app busy forever.
@@ -1837,7 +1896,7 @@ function registerIpc() {
     // Updates change only through updates:choose.
     // The CI gate and the yes to pushing change only through ci:gate and a push's own confirmation.
     // The approved test commands change only through the Needs-you answer (test-trust.mjs).
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, testApprovals: _approvals, ...patch } = input;
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, testApprovals: _approvals, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
@@ -1852,7 +1911,7 @@ function registerIpc() {
     if ("apiKeyAgents" in patch) agents = catalog();
     applySettings();
     if ("pill" in patch) syncPill();
-    if (patch.setupDone === true) setTimeout(askAboutUpdates, 500);
+    if (patch.setupDone === true) setTimeout(noticeAboutUpdates, 500);
   });
   // ── Plans and limits ──
   // Resume now: the person says this agent may go again after a limit it reported.
@@ -2020,7 +2079,7 @@ function registerIpc() {
     await settings.set({ terminalSessions: false });
     await syncHookServer();
   });
-  ipcMain.on("panel:height", (_event, height) => {
+  listen("panel:height", (_event, height) => {
     if (!panel || panel.isDestroyed()) return;
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     const h = Math.max(200, Math.min(Math.round(height), area.height - 16));
@@ -2029,21 +2088,21 @@ function registerIpc() {
     panel.setContentSize(PANEL_WIDTH, h);
     if (panel.isVisible()) placePanel();
   });
-  ipcMain.on("view:full", (_event, go) => showFull(go && typeof go === "object" ? go : null));
-  ipcMain.on("view:panel", () => showPanel({ fromPill: true }));
+  listen("view:full", (_event, go) => showFull(go && typeof go === "object" ? go : null));
+  listen("view:panel", () => showPanel({ fromPill: true }));
   // The pointer is on the pill: take clicks; off it: let them through again.
-  ipcMain.on("pill:expand", (_event, open) => {
+  listen("pill:expand", (_event, open) => {
     if (pill && !pill.isDestroyed()) pill.setIgnoreMouseEvents(!open, { forward: true });
   });
-  ipcMain.on("view:hidePanel", () => panel?.hide());
-  ipcMain.on("window:minimize", () => full?.minimize());
-  ipcMain.on("window:maximize", () => {
+  listen("view:hidePanel", () => panel?.hide());
+  listen("window:minimize", () => full?.minimize());
+  listen("window:maximize", () => {
     if (!full) return;
     if (full.isMaximized()) full.unmaximize();
     else full.maximize();
   });
-  ipcMain.on("window:close", () => full?.close());
-  ipcMain.on("app:quit", () => app.quit());
+  listen("window:close", () => full?.close());
+  listen("app:quit", () => app.quit());
 }
 
 // ── Windows notifications in development ─────────────────────────────
@@ -2179,6 +2238,46 @@ function startOrchestrator() {
 }
 
 /** Every request the windows make goes to the app's own pages, a task's local server, or nowhere. */
+/** The updater's own network session, locked to GitHub's release hosts the first time it is used. */
+let guardedUpdaterSession = null;
+function updaterSession() {
+  if (!guardedUpdaterSession) {
+    guardedUpdaterSession = electronSession.fromPartition(UPDATER_PARTITION, { cache: false });
+    guardUpdaterSession(guardedUpdaterSession, { log });
+  }
+  return guardedUpdaterSession;
+}
+
+/**
+ * For copies that cannot update themselves: one GET of the releases page's
+ * "latest" address, which GitHub answers with a redirect to the newest
+ * release's tag. Not followed: the tag in the address is the answer.
+ */
+function latestReleaseVersion() {
+  return new Promise((resolve, reject) => {
+    const request = net.request({ method: "GET", url: `${RELEASES_URL}/latest`, session: updaterSession(), redirect: "manual", useSessionCookies: false });
+    const timer = setTimeout(() => request.abort(), 20_000);
+    const finish = (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    request.on("redirect", (_status, _method, url) => {
+      request.abort();
+      finish(versionFromReleaseUrl(url));
+    });
+    request.on("response", (res) => {
+      res.on("data", () => {});
+      res.on("end", () => finish(null));
+    });
+    request.on("abort", () => finish(null));
+    request.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    request.end();
+  });
+}
+
 function lockNetwork(ses) {
   const own = () => pageOrigin();
   const allowed = (url) =>
@@ -2199,7 +2298,13 @@ function lockNetwork(ses) {
   });
 }
 
-if (process.argv.includes("--remove-claude-hooks")) {
+// A packaged copy never starts with a debugging port or inspector open.
+const refusedSwitch = app.isPackaged ? debugSwitchIn((name) => app.commandLine.hasSwitch(name)) : null;
+
+if (refusedSwitch) {
+  console.error(`[sochen] refusing to start: --${refusedSwitch} is a debugging switch, and a packaged copy does not run with one.`);
+  app.exit(1);
+} else if (process.argv.includes("--remove-claude-hooks")) {
   // Run by the Windows uninstaller before the files go (and by hand on
   // Linux, see docs/guide/install.md): take Sochen Board's hooks out of
   // Claude Code's settings, if it added them, and exit. No window, no lock.
@@ -2223,6 +2328,8 @@ if (process.argv.includes("--remove-claude-hooks")) {
     created.setSpellCheckerLanguages([]);
   });
   app.on("second-instance", () => showFull());
+  // Every WebContents, whatever opened it, starts under the same deny-by-default rules.
+  app.on("web-contents-created", (_event, contents) => guardAllContents(contents));
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
@@ -2298,21 +2405,24 @@ if (process.argv.includes("--remove-claude-hooks")) {
       log,
     });
     // Teams: secrets in a safeStorage-encrypted file; nothing connects until the person creates or joins one.
-    // Updates: nothing loads or connects until the person turns checks on.
+    // Updates: on by default, but nothing loads or connects until the first-run notice has been shown, and never once the person said no.
     const install = updateSupport({ packaged: app.isPackaged, platform: process.platform, env: process.env, execPath: process.execPath, productName: app.getName() });
     loginItem = loginItemSupport({ packaged: app.isPackaged, platform: process.platform, support: install });
     updates = createUpdates({
       settings,
       support: install,
       load: async () => {
-        guardUpdaterSession(electronSession.fromPartition(UPDATER_PARTITION, { cache: false }), { log });
+        updaterSession();
         const { default: updater } = await import("electron-updater");
         return updater.autoUpdater;
       },
+      latest: latestReleaseVersion,
+      currentVersion: app.getVersion(),
       onChange: (view) => {
         // Linux trays keep the menu they were given; give them one with (or without) Restart to update.
-        if (tray && process.platform === "linux" && (view.status === "ready") !== trayHasRestart) {
-          trayHasRestart = view.status === "ready";
+        const hasItem = view.status === "ready" || view.status === "available";
+        if (tray && process.platform === "linux" && hasItem !== trayHasRestart) {
+          trayHasRestart = hasItem;
           tray.setContextMenu(trayMenu());
         }
         pushState();

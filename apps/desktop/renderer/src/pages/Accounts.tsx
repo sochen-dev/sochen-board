@@ -225,6 +225,12 @@ function AddPasskey({ count }: { count: number }) {
   );
 }
 
+/** The Version row's hint: a quiet line once the build is old, else the licence note. Offline: the age is stamped into the app. */
+function versionHint(build: AppState["build"]): string {
+  if (build.ageDays != null && build.ageDays >= build.oldAfterDays) return `This build is ${build.ageDays} days old — update for security fixes.`;
+  return "Apache-2.0. LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt are in the app's folder.";
+}
+
 export function Accounts({ state, section, go }: { state: AppState; section: "accounts" | "settings"; go: Navigate }) {
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
   const { error, run, busy } = useAction();
@@ -349,9 +355,12 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
               <Row label="Start at login" hint={state.loginItem?.supported === false ? state.loginItem.reason ?? undefined : "Starts in the tray when you log in."}>
                 {state.loginItem?.supported !== false && <Toggle label="Start at login" checked={s.openAtLogin} onChange={(v) => set({ openAtLogin: v })} />}
               </Row>
-              <Row label="Version" hint="Apache-2.0. LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt are in the app's folder.">
+              <Row label="Version" hint={versionHint(state.build)}>
                 <span className="row">
-                  <span className="mono muted">Sochen Board {state.appVersion}</span>
+                  <span className="mono muted">
+                    Sochen Board {state.appVersion}
+                    {state.build.builtAt ? `, built ${state.build.builtAt.slice(0, 10)}` : ""}
+                  </span>
                   <button className="btn" disabled={busy} onClick={() => run(api().openReleases())}>Releases</button>
                   <button className="btn" disabled={busy} onClick={() => run(api().openLicences())}>Open source licences</button>
                 </span>

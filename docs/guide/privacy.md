@@ -15,7 +15,7 @@ leaves your computer, and when.
 | `git push` of a task's branch | That repo's own `origin`, with your own git credentials | Only when you click **Push branch** (the first time per repo after you say yes), or a workflow's merge step with the CI gate on, in a repo you already pushed to |
 | Encrypted team updates | The relay whose address you gave | Only after you make or join a team. The relay sees the team id, members' public keys, message sizes and timing; never a team key, a name, a task or a file. A handoff or an inbox message to a teammate goes only when you send it (one your agent wrote, only after you choose Send), sealed to that teammate alone |
 | `git fetch origin` in your copy of a repo | That repo's own `origin` | Only when you accept a teammate's handoff whose base commit you do not have, and choose Fetch origin and accept |
-| The update check | `github.com` (and GitHub's release download hosts) | Only if you said yes; at most once a day. See below |
+| The update check | `github.com` (and GitHub's release download hosts) | **On by default**, the one connection made without your asking; at most once a day, after a notice on first run. Turn it off in Settings. See below |
 | ACP adapters for Claude Code (API key) and Codex (API key) | npm, through `npx` | The first time you pick one of those two |
 
 Nothing else. The windows may load only the app's own pages and a task's
@@ -24,23 +24,31 @@ spellchecker is off, because Chromium would download its dictionaries.
 
 ## The update check
 
-The first-run setup asks, as its last step, whether to check for updates;
-if you skip setup, the app asks once on its own. Nothing is sent before
-you answer, and closing the question counts as no. Change it any time in **Agents and settings → Settings →
-Check for updates**.
+Update checks are **on by default**, because security fixes reach you this
+way. The first-run setup says so, as its last step, with the switch next
+to it; if you skip setup, a notice says the same, once, with a button to
+turn them off. No check is sent before that notice has been shown. Change
+it any time in **Agents and settings → Settings → Check for updates**. If
+you turned checks off in an earlier version, they stay off.
 
-- **Off** (or not answered): no update request at all; the updater is not
-  even loaded.
-- **On:** at most once a day, the app asks `github.com` for this project's
-  release feed (`releases.atom`) and the newest release's `latest.yml`
-  (Windows) or `latest-linux.yml`. The request carries no ID, no cookies
-  and a fixed user agent, `Sochen-Board-Updater`. GitHub sees your IP
-  address, as with any download. Any other host is refused.
+- **Off:** no update request at all; the updater is not even loaded.
+- **On (the default):** at most once a day, the app asks `github.com` for
+  this project's release feed (`releases.atom`) and the newest release's
+  `latest.yml` (Windows) or `latest-linux.yml`; it is a plain HTTPS GET.
+  The request carries no ID, no cookies and a fixed user agent,
+  `Sochen-Board-Updater`. GitHub sees your IP address, as with any
+  download. Any other host is refused.
 - If there is a newer version, it is downloaded from that GitHub release
   in the background, checked against the SHA-512 in that file (and, for a
   signed Windows build, against the publisher's signature), and installed
-  when you quit or click **Restart to update**.
-- A .deb, .rpm or portable copy never checks: it does not update itself.
+  when you quit or click **Restart to update**, which the app shows as
+  soon as the update is ready (a bar at the top of the app and the tray
+  menu).
+- A .deb, .rpm or portable copy cannot update itself. With checks on it
+  makes one request a day, to `https://github.com/sochen-dev/sochen-board/releases/latest`
+  (the answer is a redirect to the newest release's tag, which is all it
+  reads), and only says that a newer version exists, with a link to the
+  releases page. Nothing is downloaded.
 
 ## What your agents send
 

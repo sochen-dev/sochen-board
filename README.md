@@ -204,7 +204,9 @@ has no crash reporter, and has no account to sign in to.
 
 - **What it sends:** requests to services you connected (with your
   token, when you use them); encrypted updates to your team's relay, if
-  you join a team; and the update check, only if you say yes.
+  you join a team; and the update check, which is on by default (once
+  a day, a request to GitHub for this project's releases, no ID) and
+  which you can turn off in Settings.
 - **What it listens on:** only `127.0.0.1`, each listener with its own
   per-run secret.
 - **Your keys:** each agent gets only its own sign-in and key variables;

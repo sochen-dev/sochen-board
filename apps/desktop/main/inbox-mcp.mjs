@@ -24,6 +24,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { MAX_MESSAGE } from "./inbox.mjs";
+import { loopbackRefusal } from "./loopback-guard.mjs";
 
 export const PATH = "/mcp";
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -153,8 +154,8 @@ export function startInboxMcp({ inbox, log = () => {}, host = "127.0.0.1" }) {
     };
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     // A browser always says where a request comes from; agents' clients do not.
-    if (req.headers.origin !== undefined) return send(403, { error: "requests from a browser are refused" });
-    if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(String(req.headers.host ?? ""))) return send(403, { error: "wrong host" });
+    const refusal = loopbackRefusal(req, port);
+    if (refusal) return send(403, { error: refusal });
     if (url.pathname !== PATH) return send(404, { error: "not found" });
     const taskId = taskFor(req);
     if (!taskId) return send(401, { error: "a task's token is required" }, { "www-authenticate": "Bearer" });

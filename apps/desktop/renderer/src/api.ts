@@ -354,13 +354,17 @@ export interface Settings {
   pushRepos?: string[];
 }
 
-/** The update check (main/updates.mjs). Off, or not answered yet, it sends nothing. */
+/** The daily update check (main/updates.mjs): on unless the person said no; nothing is sent before the first-run notice. */
 export interface UpdateStatus {
-  choice: boolean | null;
+  choice: boolean;
+  /** This copy checks at all (installed copies); `supported` is the narrower: it can also install by itself. */
+  checks: boolean;
+  /** A .deb, .rpm or portable copy: told that a new version exists, with a link, nothing downloaded. */
+  manual: boolean;
   supported: boolean;
   kind: "nsis" | "appimage" | null;
   reason: string | null;
-  status: "unsupported" | "unanswered" | "off" | "idle" | "checking" | "downloading" | "ready" | "current" | "error";
+  status: "unsupported" | "notice" | "off" | "idle" | "checking" | "downloading" | "ready" | "available" | "current" | "error";
   version: string | null;
   percent: number | null;
   error: string | null;
@@ -746,6 +750,8 @@ export interface AppState {
   platform: string;
   /** This copy's version, from its package. */
   appVersion: string;
+  /** When this copy was built and how many days ago (null from source); read from the app itself, no network. */
+  build: { builtAt: string | null; ageDays: number | null; oldAfterDays: number };
   window: { maximized: boolean };
 }
 

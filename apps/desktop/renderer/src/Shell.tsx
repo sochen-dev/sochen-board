@@ -16,6 +16,7 @@ import { TimelinePage } from "./pages/Timeline";
 import { Workspace } from "./pages/Workspace";
 import { Switcher } from "./Switcher";
 import { StateMark } from "./ui";
+import { UpdateBanner } from "./Updates";
 import { CiMark } from "./Ci";
 import { LimitMeter } from "./pages/Limits";
 
@@ -265,6 +266,7 @@ export function Shell({ state }: { state: AppState }) {
     <ConfirmHost user={state.me.name} platform={state.platform}>
       <div className="app">
         <TitleBar state={state} nav={nav} onJump={() => setSwitching(true)} />
+        <UpdateBanner updates={state.updates} />
         {state.settings.setupDone === false ? (
           <div className="body">
             <main className="content" id="main"><Suspense fallback={null}><Setup state={state} go={go} /></Suspense></main>

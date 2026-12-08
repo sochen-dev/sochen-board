@@ -322,6 +322,20 @@ task a workflow, a factory, a schedule, a queue, a handoff, a message or a
 teammate started. You need a registered passkey or security key, and the
 kernel's `ptrace_scope` must be 1 or more (the board checks it every time).
 
+The task must also really ask. Sochen Board starts such a task in Claude Code's
+`--permission-mode default` ("Ask before edits") or `plan` ("Read-only"), which
+beats a `defaultMode` in your settings. A mode does not undo an allow rule or a
+hook, so before a handover starts, and at every arming, the board reads the
+Claude settings files the task loads (`~/.claude/settings.json`, and the repo's
+`.claude/settings.json` and `.claude/settings.local.json`, in the task's folder
+and in the repo it was made from) and refuses while one holds a permission
+allow rule for anything but reading, a `defaultMode` other than default or
+plan, or any hook. The message names the file and the setting. Turning off "Use
+my Claude settings" skips your own file, not the repo's. Managed (organisation)
+settings are not read. Claude Code's own memory (the folder it writes notes to)
+is turned off for these tasks, so nothing it read can be left there for a later
+task.
+
 **How it goes.**
 
 1. On the task's Browser tab, give the site's address and press **Hand over
@@ -332,22 +346,45 @@ kernel's `ptrace_scope` must be 1 or more (the board checks it every time).
 3. Press **Arm with my key**. The board clears the cookies and storage of
    every other site from that session, binds the grant to the agent's own
    connection and marks the task. A password field or sign-in page pauses it.
+   The board arms only when the task's token has opened exactly one connection
+   since the task started and it is still open, and (on Linux) that connection
+   comes from the agent process the board started or one under it, read from
+   `/proc`. A second connection with the same token, before or during a
+   handover, is refused and logged, pauses the handover, and never replaces
+   the agent's own; if it happens before arming, end the task and start it
+   again. The task's own browser tabs close at the first arming.
 4. The agent can read for free. Every click, text, Enter, choice and address
    asks you in Needs you. The prompt is drawn by the board: the site, the
    element, the exact text or address. Its buttons wake after a moment and
    no key answers it. If the page changed while you read it, nothing is done.
 5. It ends when you press **Take it back** or **Stop** (`Esc` in the tab, or
-   `Ctrl+Alt+Shift+S` anywhere), when the task ends, or after 30 minutes. It
-   pauses after 5 minutes without you, and when you use the tab yourself the
-   agent waits. Resuming asks for your key. The board offers the site's own
-   sign-out first when it knows it. Then the tab closes and the session is
-   cleared.
+   `Ctrl+Alt+Shift+S` anywhere), when the task ends, or after 30 minutes from
+   the first arming, paused or not (a tab nobody arms ends 30 minutes after it
+   was handed over). It pauses after 5 minutes without you, and when you use
+   the tab yourself the agent waits. Resuming asks for your key. The board
+   offers the site's own sign-out first when it knows it: the address it opens
+   is shown in the bar (it comes from a link on that page), and while it is
+   offered your own click or address on the same site goes through. The note
+   afterwards says whether the sign-out page opened, not that you were signed
+   out. Then the tab closes and the session is cleared.
+
+   What counts as you: a key press, a mouse button, the wheel or a touch in
+   the tab, or an answer to a question in Needs you. A mouse that merely moves
+   over the tab does not, and a question nobody answered does not. The
+   computer's own idle state counts too: a locked screen, or no use of the
+   computer for the idle time (5 minutes), pauses it.
 
 **What the task is held to.** From the first arming until it ends it cannot
 run on its own, its mode cannot be raised, its messages to other tasks and
-teammates wait for you, its own browser tabs ask for every address and every
-text, and what it read stays out of the context link and the handoff draft
-unless you write it in. Typed text is one line; Enter is a separate request.
+teammates wait for you, its own browser tabs are closed and it opens no more, and what it read stays out of the context link and the handoff draft
+unless you write it in. Typed text is one line, with no control characters
+(a tab moves focus); Enter is a separate request. Its command and edit
+questions in Needs you are answered in the window with a click: not from the
+tray, a notification or the `A` key. Where a question about an own tab ever
+comes (a task marked while a tab was open), the address is shown in full, up
+to 2,000 characters, with characters that cannot be seen written out and a
+flag when it is long or carries a query, and a few such questions a minute are
+the most that are asked.
 
 **What is never offered.** Password, one-time-code and card fields; consent
 and permission screens; account, security, billing, sharing and admin pages;
@@ -377,9 +414,17 @@ vendor. Typed text is recorded as a length, not the words.
   while it is open. The `ptrace_scope` check helps on kernels that have it;
   it is not a guarantee. The site keeps your session until you sign out of it.
 - The mark on a task is not restored if the app restarts. Linux gives the
-  app no screen-lock event, so the pause after 5 minutes is the backstop.
-  Sign-in popups do not work, and pickers built into a page (the File System
-  Access API) are not blocked.
+  app no screen-lock event: the board reads the desktop's idle state instead,
+  which depends on the desktop (a Wayland session that reports none leaves
+  only the window being hidden and the 5-minute pause). Sign-in popups do not
+  work. Pickers built into a page (the File System Access API) can open a
+  native dialog on your screen, and the agent has no tool to drive it: leave
+  it, or cancel it yourself.
+- The connection check reads `/proc`, so it sees the agent's own process
+  tree. A program the agent itself runs is a command, and it asks. If the
+  board cannot tell where a connection came from, it will not arm.
+- Claude Code's memory is switched off for these tasks. Were it on, a write
+  to a memory file would be an edit, and edits ask in "Ask before edits".
 - The lists of pages that are never read go by address, title and text and
   will miss some. Those pages still ask every time.
 - The site sees your account being driven, and may limit or lock it.

@@ -54,7 +54,7 @@ export function HandoverBar({ info, taskName }: { info: HandoverInfo; taskName: 
         {info.state === "signin" && <><b>{taskName}</b> has nothing yet. Sign in to <b className="mono">{info.origin ?? info.startUrl}</b> in this tab yourself. When you are done, arm it.</>}
         {info.state === "armed" && <><b>{taskName}</b> can read <b className="mono">{info.origin}</b> as you. Each click, text, Enter, choice and address asks you first. Ends in {left}; pauses after {idle} without you.</>}
         {info.state === "paused" && <>Paused: {info.pauseReason ?? "paused"}. <b>{taskName}</b> has nothing until you arm it again.</>}
-        {info.state === "ending" && info.signOut && <>Closing in {signOutLeft}. Sign out of <b className="mono">{info.origin}</b> first?</>}
+        {info.state === "ending" && info.signOut && <>Closing in {signOutLeft}. Sign out of <b className="mono">{info.origin}</b> first? This opens <b className="mono">{info.signOut.url}</b>, an address taken from a link on that page.</>}
         {info.state === "ending" && !info.signOut && <>Closing.</>}
         <span className="hint"> · This tab holds your account on that site. Your keys and mouse work in it, and pause the agent while you use it.</span>
       </span>

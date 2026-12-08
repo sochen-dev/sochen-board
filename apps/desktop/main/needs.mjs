@@ -356,6 +356,8 @@ export function browserFormItem(f) {
     note: null,
     failing: [],
     queue: [],
+    // A task that holds handed-over text: no shortcut answers it, and a yes before it could be read is ignored.
+    ...(f.once ? { guarded: true } : {}),
     actions: [
       { id: "formDeny", label: nav ? "Don't open it" : "Don't send" },
       { id: "formSend", label: nav ? "Open it" : "Send it" },

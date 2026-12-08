@@ -276,7 +276,9 @@ test("a handed-over tab's tools are offered to a Claude task a person started in
     handover: {
       tools: [{ name: "handover_read", description: "x", inputSchema: { type: "object" } }],
       connectionGone: (task, sid) => calls.push(["gone", task, sid]),
-      reconnected: (task, sid) => (calls.push(["reconnected", task, sid]), null),
+      holds: () => false,
+      connectionRefused: (task) => calls.push(["refused", task]),
+      boundSid: () => null,
     },
   };
   const server = await startInboxMcp({ inbox, browser });

@@ -30,6 +30,9 @@ import {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** The input events that are the person: a key, a button, the wheel, a touch. Moves, leaves and enters are Chromium's own as much as theirs. */
+const PERSON_EVENTS = new Set(["keyDown", "mouseDown", "mouseWheel", "wheel", "touchStart", "touchEnd"]);
+
 /** The purposes the passkey is asked for: bound to the task, the exact address, the handover and its arming count. */
 export const startPurpose = (taskId, url) => `handover:start:${taskId}:${url}`;
 export const armPurpose = (id, origin, n) => `handover:arm:${id}:${origin}:${n}`;
@@ -45,17 +48,27 @@ export const armPurpose = (id, origin, n) => `handover:arm:${id}:${origin}:${n}`
  * @param {(proof: object, purpose: string, opts: object) => void} o.confirm checks the passkey in this process; throws when it fails
  * @param {() => number} o.keyCount how many passkeys or security keys are registered
  * @param {(taskId: string, why: string) => void} o.mark the engine's mark on the task's session
+ * @param {(facts: object) => (string | null)} [o.settingsCheck] why the task's Claude settings would let it act without asking (claude-settings.mjs), or null
  * @param {(taskId: string) => string[]} o.liveSessions the MCP session ids that hold the task's tools now
- * @param {() => { ok: boolean, why?: string }} o.presence whether the person's window is shown and the screen unlocked
+ * @param {(taskId: string) => ({ live: string[], issued: number, peer?: string | null })} [o.sessionsOf] the same, with how many connections the task's token has ever
+ *   opened since it was issued, and whether the one live connection was seen coming from the agent the board started ("ok", "foreign", "unknown", or null when not checked)
+ * @param {(o: { idleMs: number }) => { ok: boolean, why?: string, pause?: boolean }} o.presence whether the person is here: window shown, screen unlocked, the computer not idle for `idleMs`
  * @param {() => number | null} o.ptraceScope read now
  * @param {(entry: object) => void} o.onRecord every action, for the journal
  */
-export function createHandover({ electron, sessions = null, kit, offers = () => [], taskFacts, taskInfo, getSettings, confirm, keyCount, mark, liveSessions, presence = () => ({ ok: true }), ptraceScope = () => null, platform = process.platform, onRecord = () => {}, onChange = () => {}, onLive = () => {}, boardPorts = () => [], log = () => {}, now = Date.now }) {
+export function createHandover({ electron, sessions = null, kit, offers = () => [], taskFacts, taskInfo, getSettings, confirm, keyCount, mark, liveSessions, sessionsOf = null, settingsCheck = () => null, presence = () => ({ ok: true }), ptraceScope = () => null, platform = process.platform, onRecord = () => {}, onChange = () => {}, onLive = () => {}, boardPorts = () => [], log = () => {}, now = Date.now }) {
   /** handover id → handover; a task has at most one that is not ended. */
   const all = new Map();
   const byTask = new Map();
   /** task id → what was done, kept after the handover ends, for "What was done in your name". */
   const records = new Map();
+  /** Tasks that were armed at least once in this run: they hold page text until they end. */
+  const markedTasks = new Set();
+  const sessionInfo = (taskId) => {
+    if (sessionsOf) return sessionsOf(taskId);
+    const live = liveSessions(taskId);
+    return { live, issued: live.length, peer: null };
+  };
 
   const settingsNow = () => getSettings?.() ?? {};
   const strict = () => handoverTimes(settingsNow().handover);
@@ -146,6 +159,8 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
     if (strictOff()) return "Handovers are turned off in the settings.";
     const base = handoverRefusal({ platform, agent: facts.agent, permission: facts.permission, by: facts.by, ptraceScope: ptraceScope() });
     if (base) return base;
+    const settingsWhy = settingsCheck(facts);
+    if (settingsWhy) return settingsWhy;
     const existing = byTask.get(String(taskId));
     if (live(existing)) return "This task already holds a handed-over tab. End it first.";
     return null;
@@ -214,6 +229,8 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
       pauseReason: null,
       approvedTarget: null,
       seen: new Set(),
+      seenFull: false,
+      startedAt: now(),
       actions: createLimiter({ max: MAX_ACTIONS_PER_MINUTE, now }),
       readRate: createLimiter({ max: MAX_READS_PER_MINUTE, now }),
       denials: createDenials(),
@@ -288,13 +305,21 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
   function refine(hv, verdict, { details, url }) {
     const origin = originOf(url);
     if (origin && hv.seen.size < 400) hv.seen.add(origin);
+    else if (origin && !hv.seen.has(origin)) hv.seenFull = true;
     if (verdict.action === "block") return verdict;
     const frame = details.resourceType === "mainFrame";
     if (!frame && !(details.resourceType === "subFrame" && String(details.method).toUpperCase() !== "GET")) return { action: "allow" };
     if (hv.state === "signin" || hv.state === "paused") return { action: "allow" };
-    if (hv.state !== "armed") return { action: "block", why: "handover", reason: "this handover is not open" };
     // The person is using the tab themselves: their own clicks and keys are theirs.
     const byPerson = now() - hv.personAt < 2_000;
+    if (hv.state === "ending") {
+      // While the site's sign-out is offered: the one address the board offered, or the person's own click or address on the same site. Nothing else.
+      const offered = hv.approvedTarget;
+      if (offered && offered.until > now() && sameAddress(offered.url, url) && originOf(offered.url) === hv.origin) return { action: "allow" };
+      if (hv.signOut && byPerson && origin === hv.origin) return { action: "allow" };
+      return { action: "block", why: "handover", reason: "this handover is ending" };
+    }
+    if (hv.state !== "armed") return { action: "block", why: "handover", reason: "this handover is not open" };
     const target = hv.approvedTarget;
     if (target && target.until > now() && sameAddress(target.url, url) && originOf(target.url) === hv.origin) {
       hv.approvedTarget = null;
@@ -327,9 +352,10 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
    */
   async function askPerson(hv, q) {
     const epoch = hv.epoch;
-    const yes = await kit.hold(hv.taskId, hv.tab, q, { handover: hv.id, ms: ASK_MS });
+    const { yes, answered } = await kit.hold(hv.taskId, hv.tab, q, { handover: hv.id, ms: ASK_MS });
     if (hv.epoch !== epoch || hv.state !== "armed") return false;
-    hv.lastPerson = now();
+    // Only an answer the person gave counts as the person being here; a question nobody answered is not a sign of anyone.
+    if (answered) hv.lastPerson = now();
     if (yes) {
       hv.denials.yes();
       return true;
@@ -350,6 +376,7 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
     const origin = originOf(here.url);
     if (!origin || !origin.startsWith("https:")) throw new Error("the tab is not on an https site");
     if (handoverDenied(new URL(here.url).hostname, extraDeny())) throw new Error("that site is off for handovers");
+    if (hv.seenFull) throw new Error("This tab has visited too many sites for Sochen Board to clear what each one left. End it and start again from the site.");
     if (hv.origin && origin !== hv.origin) throw new Error(`this handover is bound to ${shownOrigin(hv.origin)}; take the tab back there to arm it again, or end it`);
     const never = neverPage({ url: here.url, title: here.title, text: here.text });
     if (never) throw new Error(`${never.why} Go to an ordinary page of the site first.`);
@@ -370,16 +397,25 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
     requireKey(proof);
     confirm(proof, d.purpose, { expected: d.expected });
     const hv = all.get(String(id));
-    const sids = liveSessions(hv.taskId);
-    if (sids.length !== 1) throw new Error(sids.length === 0 ? "The agent is not connected to its tools yet. Let it start, then arm again." : "More than one connection holds this task's tools, so Sochen Board cannot tell which one is the agent. End the task and start it again.");
+    const info = sessionInfo(hv.taskId);
+    const sids = info.live;
+    if (sids.length === 0) throw new Error(info.issued > 0 ? "The agent's connection to its tools has ended. End the task and start it again." : "The agent is not connected to its tools yet. Let it start, then arm again.");
+    // The grant is bound to the one connection the agent opened: a second one for this task's token, ever, means the board cannot tell the agent from a program that read the token.
+    if (sids.length !== 1 || info.issued !== 1) throw new Error("More than one connection has used this task's tools since it started, so Sochen Board cannot tell which one is the agent. End the task and start it again.");
+    if (hv.sidFirst && hv.sidFirst !== sids[0]) throw new Error("The connection that held this task's tools is not the one the handover was made for. End the task and start it again.");
+    if (info.peer === "foreign") throw new Error("The connection holding this task's tools was not made by the agent Sochen Board started (another program on this computer opened it). End the task and start it again.");
+    if (info.peer === "unknown") throw new Error("Sochen Board could not tell which program opened the connection that holds this task's tools, so it will not hand a tab to it. End the task and start it again.");
     const facts = taskFacts(hv.taskId);
     const refusal = facts ? handoverRefusal({ platform, agent: facts.agent, permission: facts.permission, by: facts.by, ptraceScope: ptraceScope() }) : "This task is gone.";
     if (refusal) throw new Error(refusal);
+    const settingsWhy = settingsCheck(facts);
+    if (settingsWhy) throw new Error(settingsWhy);
     // One site's login only: everything the sign-in left from other sites goes before the agent has any access.
     hv.site = siteOf(new URL(d.origin).hostname);
     await clearOutside(hv);
     hv.origin = d.origin;
     hv.sid = sids[0];
+    hv.sidFirst = hv.sidFirst ?? sids[0];
     hv.epoch += 1;
     hv.arms += 1;
     hv.pauseReason = null;
@@ -393,6 +429,9 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
       hv.capAt = hv.armedAt + strict().capMs;
       // From here to the end of the task, it holds page text from a signed-in site.
       mark(hv.taskId, "handover");
+      markedTasks.add(hv.taskId);
+      // Its own tabs close now and it opens no more: a page it chose is a way for what it read to leave.
+      await kit.closeOwnTabs?.(hv.taskId);
     }
     hv.state = "armed";
     note(hv, { op: first ? "arm" : "re-arm", url: d.origin, ok: true, approvedBy: "you (passkey)" });
@@ -440,13 +479,23 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
     if (hv?.state === "armed" && (sid === null || hv.sid === sid)) pause(hv, why);
   }
 
-  /** A new connection initialised for the task while a handover is bound to another: the old grant is gone. Returns the session id to drop. */
-  function reconnected(taskId, newSid) {
+  /** Whether a handover that is not over exists for the task (the MCP server refuses a second connection for it). */
+  const holds = (taskId) => live(byTask.get(String(taskId)));
+
+  /** The session a task's handover is bound to now, if any: the MCP server never drops it to make room. */
+  const boundSid = (taskId) => byTask.get(String(taskId))?.sid ?? null;
+
+  /**
+   * Another connection tried to initialise for a task that holds a handover. It was refused and gets nothing. The handover
+   * pauses (the person may have been given a reason to look), but the agent's own connection stays, and arming again
+   * binds only to it.
+   */
+  function connectionRefused(taskId) {
     const hv = byTask.get(String(taskId));
-    if (!live(hv) || !hv.sid || hv.sid === newSid) return null;
-    const old = hv.sid;
-    pause(hv, "the agent reconnected");
-    return old;
+    if (!live(hv)) return false;
+    hv.refusedConnections = (hv.refusedConnections ?? 0) + 1;
+    if (hv.state === "armed") pause(hv, "another connection tried to use this task's tools; it was refused");
+    return true;
   }
 
   /**
@@ -493,9 +542,17 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
       // The person's own click: the tab may go to the site's own sign-out address, once.
       hv.approvedTarget = { url, until: now() + 15_000 };
       hv.phase = "signing-out";
-      hv.tab.contents.loadURL(url).catch(() => {});
-      await sleep(4_000);
-      hv.note = `You were signed out of ${shownOrigin(hv.origin)} if its sign-out page asked nothing more. Check there.`;
+      const contents = hv.tab.contents;
+      const before = contents.getURL();
+      // Whether the page opened, not whether it was asked for: a redirect after sign-out aborts the first load, which still counts when the tab ended up on the site.
+      const result = await Promise.race([contents.loadURL(url).then(() => true, () => false), sleep(15_000).then(() => false)]);
+      const after = contents.isDestroyed() ? before : contents.getURL();
+      const opened = result || (after !== before && originOf(after) === hv.origin);
+      if (opened) await sleep(3_000);
+      hv.approvedTarget = null;
+      hv.note = opened
+        ? `Sochen Board opened ${shownOrigin(hv.origin)}'s sign-out page. Whether it signed you out is up to the site: check there, and sign out yourself if it asked for another click.`
+        : `The sign-out page of ${shownOrigin(hv.origin)} did not open, so you were not signed out. Sign out of it yourself: the site keeps your session until you do.`;
     } else {
       hv.note = `Sign out of ${shownOrigin(hv.origin)} yourself: the site keeps your session until you do.`;
     }
@@ -545,9 +602,19 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
 
   function startTimers(hv) {
     // The pause after a time without the person, and the hard cap, are checked here and again on every call.
+    // The cap counts from the first arming in every state (signed in, armed, paused); a handover never armed ends the same time after it started.
     const t = setInterval(() => {
-      if (hv.state === "armed" && now() - hv.lastPerson >= strict().idleMs) pause(hv, "nobody was here for a while");
-      if (hv.state === "armed" && hv.capAt && now() >= hv.capAt) void end(hv, "cap", { offer: true });
+      const times = strict();
+      const over = hv.capAt ? now() >= hv.capAt : now() - hv.startedAt >= times.capMs;
+      if (over && (hv.state === "armed" || hv.state === "paused" || hv.state === "signin")) {
+        void end(hv, "cap", { offer: Boolean(hv.armedAt) });
+        return;
+      }
+      if (hv.state === "armed" && now() - hv.lastPerson >= times.idleMs) pause(hv, "nobody was here for a while");
+      if (hv.state === "armed") {
+        const here = presence({ idleMs: times.idleMs });
+        if (!here.ok && here.pause) pause(hv, here.why ?? "the person is away");
+      }
     }, 5_000);
     t.unref?.();
     hv.timers.add(t);
@@ -557,6 +624,8 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
 
   /** A key or mouse event in the handover tab that this process did not send: the person. Returns "stop" when it is Stop. */
   function personInput(hv, input) {
+    // Only what a person does counts: Chromium makes mouseMove and mouseLeave itself when a page loads under a resting pointer.
+    if (!PERSON_EVENTS.has(String(input?.type))) return null;
     hv.lastPerson = now();
     hv.personAt = now();
     if (hv.state === "armed" && input?.type === "keyDown" && input.key === "Escape" && input.isAutoRepeat !== true) return "stop";
@@ -580,6 +649,10 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
   /** Every call goes through here first: why it may not go on, or null. Pauses by itself for a sign-in. */
   async function gate(hv, sid, tabId) {
     if (!live(hv)) return "No tab has been handed to this task.";
+    if (hv.capAt && now() >= hv.capAt && hv.state !== "ending") {
+      void end(hv, "cap", { offer: true });
+      return "The time for this handover is up.";
+    }
     if (hv.state === "signin") return "The person has not armed the tab yet. Nothing is available until they do.";
     if (hv.state === "paused") return `The handover is paused (${hv.pauseReason ?? "paused"}). Nothing is available until the person arms it again.`;
     if (hv.state !== "armed") return "The handover is over.";
@@ -594,7 +667,11 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
       pause(hv, "nobody was here for a while");
       return "The handover paused: the person has not been here for a while. They must arm it again.";
     }
-    const here = presence();
+    const here = presence({ idleMs: times.idleMs });
+    if (!here.ok && here.pause) {
+      pause(hv, here.why ?? "the person is away");
+      return `The handover paused: ${here.why ?? "the person is away"}. They must arm it again.`;
+    }
     if (!here.ok) return `Nothing is read or done now: ${here.why ?? "the window is hidden or the screen is locked"}. It goes on when the person is back.`;
     if (now() - hv.personAt < PERSON_QUIET_MS) return "The person is using the tab. Wait a few seconds and try again.";
     return null;
@@ -728,6 +805,10 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
     if (op !== "select" && f.covered) return fail(`Something else (a ${f.coveredBy ?? "layer"}) covers that element. Read the tab again to see what is on top.`);
     const pageUrl = tab.contents.getURL() || tab.url;
     const q = actionQuestion({ taskName: name(hv), op, pageUrl, origin: hv.origin, target: { role: f.role || f.tag, name: f.name }, href: f.href ?? null, form: f.form ?? null, text: op === "type" ? a.text : op === "select" ? f.chose ?? a.value : null });
+    for (const target of [f.href, f.form]) {
+      const barred = target ? neverPage({ url: target }) : null;
+      if (barred) return fail(`That ${target === f.href ? "link" : "form"} goes to a page this handover does not use: ${barred.why}`);
+    }
     if (f.href && originOf(f.href) !== hv.origin) q.command += `\nLook twice: This link leaves ${shownOrigin(hv.origin)}.`;
     const yes = await askPerson(hv, { ...q, kind: "hv-act", op });
     if (!yes) {
@@ -754,15 +835,15 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
       }
       if (!done || done.error) return fail(kit.whyNot(done ?? {}));
     } else if (op === "click") {
-      refused = await kit.perform(tab, a.ref, [() => kit.send(tab, kit.clickEvents(g.x, g.y))]);
+      refused = await kit.perform(tab, a.ref, [() => kit.send(tab, kit.clickEvents(g.x, g.y))], { alive: mine });
     } else if (op === "type") {
       refused = await kit.perform(tab, a.ref, [
         () => kit.send(tab, kit.clickEvents(g.x, g.y)),
         () => kit.inWorld(tab, selectContents(a.ref, tab.snap)).catch(() => {}),
         () => kit.send(tab, kit.keyEvents(a.text)),
-      ]);
+      ], { alive: mine });
     } else {
-      refused = await kit.perform(tab, a.ref, [() => kit.send(tab, kit.clickEvents(g.x, g.y)), () => kit.send(tab, kit.keyEvents("\n"))]);
+      refused = await kit.perform(tab, a.ref, [() => kit.send(tab, kit.clickEvents(g.x, g.y)), () => kit.send(tab, kit.keyEvents("\n"))], { alive: mine });
     }
     if (refused) {
       note(hv, { op, target: label(f), url: pageUrl.split(/[?#]/)[0], ok: false, approvedBy: "you, but the page changed" });
@@ -877,7 +958,10 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
     close,
     pause,
     connectionGone,
-    reconnected,
+    connectionRefused,
+    holds,
+    boundSid,
+    isMarked: (taskId) => markedTasks.has(String(taskId)),
     personInput,
     forTab: (tab) => tab?.hv ?? null,
     of: (taskId) => byTask.get(String(taskId)) ?? null,

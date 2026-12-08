@@ -94,7 +94,9 @@ import { TaskUiState } from "./ui-state.mjs";
 import { OLD_BUILD_DAYS, buildAgeDays, builtAt } from "./build-age.mjs";
 import { createBrowser } from "./browser.mjs";
 import { createAgentBrowser } from "./agent-browser.mjs";
-import { parsePtraceScope } from "./handover-policy.mjs";
+import { parsePtraceScope, presenceVerdict } from "./handover-policy.mjs";
+import { createPeerCheck } from "./peer-process.mjs";
+import { claudeSettingsRefusal } from "./claude-settings.mjs";
 import { createBrowserSessions } from "./browser-sessions.mjs";
 import { debugSwitchIn } from "./debug-switches.mjs";
 import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport, versionFromReleaseUrl } from "./updates.mjs";
@@ -544,7 +546,9 @@ function needsNow(sessions, runs) {
     ...(testTrust?.pending().map(testCommandItem) ?? []),
     ...(agentBrowser?.pending().map(browserFormItem) ?? []),
     ...(sochenBrowser?.pending() ?? []),
-  ].map((item) => (item.source === "task" && inbox?.steered(item.id) ? { ...item, windowOnly: true } : item)).sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
+  ].map((item) => (item.source === "task" && inbox?.steered(item.id) ? { ...item, windowOnly: true } : item))
+    // A task that holds text from a handed-over tab: its command and edit prompts are what keep it in check, so they are answered in the window, by a click, never from the tray, a notification or a key.
+    .map((item) => (item.source === "task" && fleet.get(item.id)?.marked ? { ...item, windowOnly: true, guarded: true } : item)).sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
 }
 
 const workingCount = (sessions) => sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
@@ -1329,6 +1333,7 @@ async function act(key, actionId, { text = null, proof = null, option = null, fr
   if ((source === "team" || source === "inbox" || source === "slack") && !fromWindow) throw new Error("answer this in Sochen Board's window");
   // An approval raised by a turn that carries a Slack message is answered in the window too.
   if (source === "task" && !fromWindow && ["approve", "deny", "answer"].includes(actionId) && inbox?.steered(id)) throw new Error("this turn carries a Slack message: answer it in Sochen Board's window");
+  if (source === "task" && !fromWindow && ["approve", "deny", "answer"].includes(actionId) && fleet.get(id)?.marked) throw new Error("this task holds text from a tab you handed over: answer it in Sochen Board's window");
   if (source === "slack") {
     if (actionId === "slackDismiss") return slackMentions?.dismiss(id);
     throw new Error("start it from its own form");
@@ -1692,12 +1697,25 @@ function ptraceScopeNow() {
   }
 }
 
-/** Whether the person's window is shown. On Linux Electron reports no screen lock, so the idle pause is the backstop for that. */
+/**
+ * Whether the person is here: their window shown, and the computer neither locked nor idle for `idleMs`. Electron's
+ * `lock-screen` event does not exist on Linux, so the lock and the idle time come from the system's own idle state
+ * (powerMonitor.getSystemIdleState and getSystemIdleTime), which a desktop session reports through its screensaver
+ * or session service; where the desktop reports nothing ("unknown", as some Wayland sessions do) only the window and the
+ * handover's own timers are left. `pause` says the handover should pause, not just wait.
+ */
 let screenLocked = false;
-function presenceNow() {
-  if (!full || full.isDestroyed() || !full.isVisible() || full.isMinimized()) return { ok: false, why: "the window is hidden or minimised" };
-  if (screenLocked) return { ok: false, why: "the screen is locked" };
-  return { ok: true };
+function presenceNow({ idleMs = 5 * 60_000 } = {}) {
+  const windowShown = Boolean(full && !full.isDestroyed() && full.isVisible() && !full.isMinimized());
+  let idleState = "unknown";
+  let idleSeconds = null;
+  try {
+    idleState = powerMonitor.getSystemIdleState(Math.max(1, Math.round(idleMs / 1000)));
+    idleSeconds = powerMonitor.getSystemIdleTime();
+  } catch {
+    // no idle state on this desktop: the window and the handover's own timers are what is left
+  }
+  return presenceVerdict({ windowShown, locked: screenLocked, idleState, idleSeconds, idleMs });
 }
 
 const PERMISSIONS = new Set(["read-only", "ask", "edits"]);
@@ -1900,6 +1918,8 @@ function registerIpc() {
     if (!onOrigin(event.senderFrame?.url, pageOrigin())) return { error: "refused" };
     try {
       const fromWindow = Boolean(full && !full.isDestroyed() && event.sender === full.webContents);
+      // A question about a handed-over tab is answered from the main window's own top-level page, as the handover channels are.
+      if (String(key).startsWith("browserform:") && event.senderFrame !== event.sender.mainFrame) return { error: "refused" };
       const result = await act(key, actionId, { ...(payload ?? {}), fromWindow });
       pushState();
       return { ok: true, ...(result ?? {}) };
@@ -2430,7 +2450,7 @@ function watchPlanLimits() {
  * resume only on mains power when the setting says so, and the computer
  * stays awake only while one is working.
  */
-/** Where Electron reports it, a locked screen or a suspend pauses a handover's reads; the idle pause covers where it does not. */
+/** Where Electron reports it (not on Linux), a locked screen or a suspend pauses a handover's reads; presenceNow's idle state covers the rest. */
 function watchScreenLock() {
   for (const name of ["lock-screen", "suspend"]) powerMonitor.on(name, () => {
     screenLocked = true;
@@ -2775,13 +2795,15 @@ if (refusedSwitch) {
         taskFacts: (id) => {
           const s = fleet.get(id);
           const facts = inboxMcp?.facts(id);
-          return s ? { agent: s.agent, permission: s.permission, by: facts?.by ?? "other" } : null;
+          return s ? { agent: s.agent, permission: s.permission, by: facts?.by ?? "other", cwd: s.cwd, repo: s.worktree?.repo ?? null, settingSources: s.launchWith?.settingSources ?? null } : null;
         },
         confirm: (proof, purpose, opts) => passkeys.confirm(proof, purpose, opts),
         keyCount: () => passkeys.registered().length,
         // The task is marked from the first arming until it ends (the engine keeps it; it cannot be unset).
         mark: (id, why) => fleet.get(id)?.mark(why),
         liveSessions: (id) => inboxMcp?.liveSessions(id) ?? [],
+        settingsCheck: (facts) => (facts.cwd ? claudeSettingsRefusal({ cwd: facts.cwd, repo: facts.repo, settingSources: facts.settingSources }) : null),
+        sessionsOf: (id) => inboxMcp?.sessionsOf(id) ?? { live: [], issued: 0, peer: null },
         presence: presenceNow,
         ptraceScope: ptraceScopeNow,
         offers: () => fleet.list().filter((s) => s.agent === "claude" && !["done", "error"].includes(s.status) && inboxMcp?.facts(s.id)?.by === "person").map((s) => ({ taskId: s.id, name: s.name })),
@@ -2832,7 +2854,7 @@ if (refusedSwitch) {
           openExternal: (url) => shell.openExternal(url),
           onChange: () => pushState(),
         });
-        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, log });
+        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
         // A task's tokens, and everything its agent holds in the browser, end together.
         fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
       } catch (err) {
@@ -2862,7 +2884,7 @@ if (refusedSwitch) {
           openTarget({ runId });
         }
       },
-      windowOnly: (id) => Boolean(inbox?.steered(id)),
+      windowOnly: (id) => Boolean(inbox?.steered(id) || fleet.get(id)?.marked),
       icon: existsSync(ICON) ? ICON : null,
       log,
     });

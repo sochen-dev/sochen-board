@@ -37,7 +37,7 @@ import { sessionViolation } from "./browser-session.mjs";
 import { shownOrigin } from "./browser-policy.mjs";
 import { loadFailure, tabPreferences } from "./browser.mjs";
 import { createHandover } from "./handover.mjs";
-import { HANDOVER_BUILT_IN_DENY, MIN_READ_MS, handoverDenied } from "./handover-policy.mjs";
+import { HANDOVER_BUILT_IN_DENY, MIN_READ_MS, handoverDenied, ownTabQuestion } from "./handover-policy.mjs";
 
 /** How long a held form waits for the person before it counts as a no. */
 const FORM_MS = 3 * 60_000;
@@ -121,6 +121,8 @@ export const BROWSER_TOOL_NAMES = BROWSER_TOOLS.map((t) => t.name);
  */
 export function createAgentBrowser({ electron, sessions = null, onRecord = () => {}, getWindow, getSettings, saveSettings, getBrowserSettings = () => ({}), boardPorts = () => [], taskInfo = () => null, isMarked = () => false, handover: handoverOptions = null, dataDir, packaged = false, onChange = () => {}, onNeeds = () => {}, log = () => {}, now = Date.now }) {
   const { WebContentsView, session: electronSession, webContents: webContentsApi } = electron;
+  /** Whether a task holds text from a handed-over tab: the engine's mark, or a first arming this run has just made. */
+  const markedNow = (taskId) => isMarked(taskId) === true || handover?.isMarked?.(taskId) === true;
 
   /** task id → { id, ses, tabs: Map, stopped, shots, folder } */
   const tasks = new Map();
@@ -219,7 +221,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
         settings,
         allowedOrigins: () => task.allowed,
         live: () => !task.stopped && toolsOn(settings()),
-        marked: () => isMarked(task.id) === true,
+        marked: () => markedNow(task.id),
         resolve: async (name) => {
           const r = await ses.resolveHost(name, { cacheUsage: "allowed" });
           return (r?.endpoints ?? []).map((e) => e.address);
@@ -268,8 +270,10 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
 
   function askForm(task, tab, details, kind = "form") {
     const info = taskInfo(task.id);
+    const markedTask = markedNow(task.id);
     let q;
-    if (kind === "navigate") q = navigateQuestion({ taskName: info?.name ?? "A task", url: details.url });
+    // A marked task's navigation shows the whole address, cleaned and flagged, as a handed-over tab's own prompts do.
+    if (kind === "navigate") q = markedTask ? ownTabQuestion({ taskName: info?.name ?? "A task", url: details.url }) : navigateQuestion({ taskName: info?.name ?? "A task", url: details.url });
     else if (kind === "type") q = typeQuestion({ taskName: info?.name ?? "A task", url: details.url, field: details.field, text: details.text, submit: details.submit });
     else {
       const body = (details.uploadData ?? []).map((d) => (d.bytes ? Buffer.from(d.bytes).toString("utf8").slice(0, 20_000) : d.file ? "(a file)" : "")).join("");
@@ -284,10 +288,10 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     }
     return new Promise((resolve) => {
       const id = `f${++formSeq}`;
-      const timer = setTimeout(() => decide(id, false), FORM_MS);
+      const timer = setTimeout(() => decide(id, false, true), FORM_MS);
       timer.unref?.();
       // A task that holds handed-over text is never let off asking: a yes opens or types this once and is not remembered.
-      forms.set(id, { id, kind, origin, taskId: task.id, tabId: tab.id, since: new Date(now()).toISOString(), ...q, agent: info?.agent ?? null, once: isMarked(task.id) === true, resolve, timer });
+      forms.set(id, { id, kind, origin, taskId: task.id, tabId: tab.id, since: new Date(now()).toISOString(), atMs: now(), ...q, agent: info?.agent ?? null, once: markedTask, resolve, timer });
       tab.waitingForm = id;
       onNeeds();
       push();
@@ -295,11 +299,11 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
   }
 
   /** The person's answer to a held form. True when there was one. */
-  function decide(id, allow) {
+  function decide(id, allow, timedOut = false) {
     const f = forms.get(id);
     if (!f) return false;
-    // A handover question is answered by a person who has had time to read it: a yes that comes sooner is ignored (a stray key press, a script's click).
-    if (f.handover && allow === true && now() - f.atMs < MIN_READ_MS) return false;
+    // A question about a handed-over tab, or from a task that holds its text, is answered by a person who has had time to read it: a yes that comes sooner is ignored (a stray key press, a script's click).
+    if ((f.handover || f.once) && allow === true && now() - f.atMs < MIN_READ_MS) return false;
     forms.delete(id);
     clearTimeout(f.timer);
     const tab = allTabs.get(f.tabId);
@@ -307,14 +311,14 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     // A yes to a new site allows that exact origin for this task, until it ends.
     if (allow && f.kind === "navigate" && f.origin && !f.once) tasks.get(f.taskId)?.allowed.add(f.origin);
     if (tab && !f.handover) note(tab, f.kind === "navigate" ? (allow ? `The person allowed ${f.host} to be opened.` : `The person did not allow ${f.host} to be opened; nothing was loaded.`) : f.kind === "type" ? (allow ? "The person allowed that text to be typed." : "The person did not allow that text to be typed; nothing was typed.") : allow ? `The person allowed the form to ${f.host} to be sent.` : `The person did not allow the form to ${f.host}; nothing was sent.`);
-    f.resolve(allow === true);
+    f.resolve(allow === true, !timedOut);
     onNeeds();
     push();
     return true;
   }
 
   const dropFormsOf = (match) => {
-    for (const f of [...forms.values()]) if (match(f)) decide(f.id, false);
+    for (const f of [...forms.values()]) if (match(f)) decide(f.id, false, true);
   };
 
   // ── Tabs ───────────────────────────────────────────────────────────
@@ -826,12 +830,18 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
    * between the read and the event, the check inside the event stops it and says so; nothing is done.
    * Returns null when the events went through, else the sentence to give the agent.
    */
-  async function perform(tab, ref, steps) {
+  async function perform(tab, ref, steps, { alive = null } = {}) {
     const armed = await inWorld(tab, arm(ref, tab.snap)).catch(() => false);
     if (!armed) return "The page changed since it was read. Call browser_read again.";
     let why = null;
+    let revoked = false;
     try {
       for (const step of steps) {
+        // A handed-over tab's grant is looked at before every step: a pause or a take-back between two of them stops the rest.
+        if (alive && !alive()) {
+          revoked = true;
+          break;
+        }
         step();
         // The events reach the page a moment after they are sent; look before going on to the next kind.
         await sleep(120);
@@ -842,6 +852,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
       const last = await inWorld(tab, DISARM, { within: 1_500 }).catch(() => null);
       why = why ?? last;
     }
+    if (revoked) return "The handover was stopped, paused or ended while this ran, so the steps after that point were not done.";
     return why ? `Nothing was done: ${why}. The page changed after you read it. Call browser_read again.` : null;
   }
 
@@ -863,7 +874,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     if (problem) return problem;
     if (found.covered) return fail(`Something else (a ${found.coveredBy ?? "layer"}) covers that field. Read the tab again to see what is on top.`);
     // A task that holds handed-over text shows the person every text it types, exactly, before it is typed.
-    if (isMarked(task.id) && !(await askForm(task, tab, { url: tab.contents.getURL() || tab.url, field: { role: found.role, tag: found.tag, name: found.name }, text, submit }, "type"))) {
+    if (markedNow(task.id) && !(await askForm(task, tab, { url: tab.contents.getURL() || tab.url, field: { role: found.role, tag: found.tag, name: found.name }, text, submit }, "type"))) {
       return fail("The person did not allow that text to be typed. Nothing was typed.");
     }
     const before = tab.contents.getURL();
@@ -1027,6 +1038,8 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     if (!checked.ok) return fail(checked.error);
     const info = taskInfo(taskId);
     if (!info) return fail("This task is gone.");
+    // A task that holds text from a handed-over tab opens no tabs of its own: a page it chose is a way out for that text.
+    if (name === "browser_open" && markedNow(taskId)) return fail("This task holds text from a tab the person handed over, so it opens no tabs of its own until it ends.");
     const task = taskState(taskId, { create: true });
     const refused = gate(task);
     if (refused) return fail(refused);
@@ -1120,6 +1133,16 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     return {};
   }
 
+  /** A task that was just marked: its own tabs close and what they held goes, so nothing a page of its own chose stays open beside the handed-over text. */
+  async function closeOwnTabs(taskId) {
+    const task = taskState(taskId);
+    if (!task) return;
+    for (const tab of [...task.tabs.values()]) closeTab(task, tab);
+    for (const g of grants.values()) if (g.taskId === task.id) g.tabs?.clear?.();
+    dropFormsOf((f) => f.taskId === task.id && !f.handover);
+    await wipeSession(task);
+  }
+
   /** The task is over: its tabs, session data, pictures and held forms all go. */
   async function endTask(taskId) {
     await handover?.endTask(taskId);
@@ -1205,9 +1228,11 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
 
   /** A question held for the person, drawn by the board in Needs you. Resolves true only on their yes. */
   function hold(taskId, tab, q, { handover: hvId, ms }) {
-    return new Promise((resolve) => {
+    // Resolves { yes, answered }: `answered` is false for a question nobody answered (the time ran out), which is no sign the person is here.
+    return new Promise((done) => {
+      const resolve = (yes, answered = true) => done({ yes, answered });
       const id = `f${++formSeq}`;
-      const timer = setTimeout(() => decide(id, false), ms);
+      const timer = setTimeout(() => decide(id, false, true), ms);
       timer.unref?.();
       const info = taskInfo(taskId);
       forms.set(id, { id, kind: q.kind, op: q.op, origin: "", taskId: String(taskId), tabId: tab.id, since: new Date(now()).toISOString(), atMs: now(), title: q.title, command: q.command, host: q.host, flags: q.flags ?? [], agent: info?.agent ?? null, once: true, handover: hvId, resolve, timer });
@@ -1376,6 +1401,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     keyEvents,
     find,
     perform,
+    closeOwnTabs,
     whyNot,
     settle,
   };
@@ -1420,7 +1446,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     handover,
     async close() {
       await handover?.close();
-      for (const f of [...forms.values()]) decide(f.id, false);
+      for (const f of [...forms.values()]) decide(f.id, false, true);
       for (const id of [...tasks.keys()]) {
         const task = tasks.get(id);
         for (const tab of [...task.tabs.values()]) destroyView(tab);

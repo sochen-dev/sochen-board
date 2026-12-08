@@ -101,6 +101,7 @@ function fakeElectron(world) {
 
 function build({ marked = false, autoYes = true } = {}) {
   const world = fakeWorld();
+  const flags = { marked };
   const fake = fakeElectron(world);
   const sessions = createBrowserSessions({ defaultSession: fake.defaultSession });
   const personSession = fake.session.fromPartition("sochen-browser");
@@ -114,7 +115,7 @@ function build({ marked = false, autoYes = true } = {}) {
     getSettings: () => AGENT_BROWSER_DEFAULTS,
     saveSettings: async () => {},
     taskInfo: (id) => (names[id] ? { name: names[id], agent: "Claude Code", run: null } : null),
-    isMarked: () => marked,
+    isMarked: () => flags.marked,
     dataDir: mkdtempSync(join(tmpdir(), "agent-browser-test-")),
     onRecord: (r) => records.push(r),
   });
@@ -122,7 +123,7 @@ function build({ marked = false, autoYes = true } = {}) {
   const answerYes = setInterval(() => autoYes && ab.pending().forEach((f) => ab.decide(f.id, true)), 20);
   answerYes.unref();
   const connect = (task, sid) => assert.ok(ab.grant(task, sid));
-  return { ab, world, fake, sessions, personSession, records, connect, stopAnswering: () => clearInterval(answerYes) };
+  return { ab, world, fake, sessions, personSession, records, flags, connect, stopAnswering: () => clearInterval(answerYes) };
 }
 
 const tabOf = (r) => Number(/^tab (\d+)/m.exec(r.content[0].text)?.[1]);
@@ -245,12 +246,13 @@ test("an element that changed between the read and the event is refused inside t
 });
 
 test("a task that holds handed-over text: typing waits for the person with the exact text; a no types nothing and a yes is not remembered", async () => {
-  const t = build({ marked: true, autoYes: false });
+  const t = build({ autoYes: false });
   t.connect("A", "sa");
-  // The first page asks (every navigation does for a marked task, in the real network layer; here the fake session never asks).
   const open = await t.ab.call("A", "sa", "browser_open", { url: "https://pub.test/" });
   const id = tabOf(open);
   await t.ab.call("A", "sa", "browser_read", { tabId: id });
+  // The task reads a handed-over tab (the tab it had stays here only because this test marks it by hand: arming closes it, see handover.test.mjs).
+  t.flags.marked = true;
   t.world.page.locate = { ok: true, x: 10, y: 10, covered: false, tag: "input", role: "", name: "Message" };
   const typing = t.ab.call("A", "sa", "browser_type", { tabId: id, ref: 0, text: "meet at six" });
   await new Promise((r) => setTimeout(r, 60));
@@ -268,6 +270,10 @@ test("a task that holds handed-over text: typing waits for the person with the e
   // A yes types it, and asks again next time.
   const again = t.ab.call("A", "sa", "browser_type", { tabId: id, ref: 0, text: "meet at six" });
   await new Promise((r) => setTimeout(r, 60));
+  // A yes before the person could have read it is ignored (a stray key, a script's click); one after a moment is theirs.
+  assert.equal(t.ab.decide(t.ab.pending()[0].id, true), false, "too early");
+  assert.equal(t.ab.pending().length, 1, "still waiting");
+  await new Promise((r) => setTimeout(r, 900));
   t.ab.decide(t.ab.pending()[0].id, true);
   assert.ok(!(await again).isError);
   assert.ok(t.fake.made[0].sent.length > 0);

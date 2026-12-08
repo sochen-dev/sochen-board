@@ -112,7 +112,7 @@ export async function callTool(inbox, taskId, name, args = {}) {
 /** MCP sessions one task may hold at once; reconnects past this drop the oldest that holds no browser. */
 const SESSIONS_PER_TASK = 4;
 
-export function startInboxMcp({ inbox, browser = null, sochen = null, log = () => {}, host = "127.0.0.1" }) {
+export function startInboxMcp({ inbox, browser = null, sochen = null, peer = null, log = () => {}, host = "127.0.0.1" }) {
   const tokens = new Map(); // sha256(token) → task id
   const byTask = new Map(); // task id → sha256(token)
   // MCP sessions: an id the server gives at `initialize`, in memory on both sides, never in a file or an
@@ -120,15 +120,23 @@ export function startInboxMcp({ inbox, browser = null, sochen = null, log = () =
   // the bearer token, which every agent on this computer can read from files and process environments.
   const sessions = new Map(); // session id → task id
   const waiting = new Map(); // session id → the calls in flight on it, to stop them when it ends
+  // How many MCP sessions each task's token has opened since `open` (not how many are live now), and what the peer check made of each:
+  // a handed-over tab binds only to a task that has had exactly one, so a program that read the token cannot take the agent's place.
+  const issuedCount = new Map(); // task id → number
+  const peers = new Map(); // session id → "ok" | "foreign" | "unknown"
   // Tasks a person started: only these are offered the browser tools. A task started by a workflow, a factory, a schedule,
   // a queue, a handoff, a message, a teammate or an automatic restart is not (nobody is watching its tabs).
   const browserTasks = new Set();
   // What each of those tasks is: its agent and mode when it started. A handed-over tab's tools are offered only to a Claude Code task in
   // "ask" or "read-only" (handoverRefusal's rule, without the parts that are the computer's: those are checked when a tab is handed over).
   const taskKinds = new Map();
-  const handoverOffered = (taskId) => browserTasks.has(taskId) && Boolean(browser?.handover) && handoverRefusal({ platform: "linux", ptraceScope: 1, by: "person", ...(taskKinds.get(taskId) ?? {}) }) === null;
+  const handoverOffered = (taskId) => browserTasks.has(taskId) && Boolean(browser?.handover) && handoverRefusal({ platform: process.platform, ptraceScope: 1, by: "person", ...(taskKinds.get(taskId) ?? {}) }) === null;
   const forget = (taskId) => {
-    for (const [sid, t] of sessions) if (t === taskId) sessions.delete(sid);
+    for (const [sid, t] of sessions) if (t === taskId) {
+      sessions.delete(sid);
+      peers.delete(sid);
+    }
+    issuedCount.delete(taskId);
     browser?.handover?.connectionGone(taskId, null, "the agent's connection ended");
     browser?.revokeTask(taskId);
     sochen?.endTask(taskId);
@@ -254,19 +262,36 @@ export function startInboxMcp({ inbox, browser = null, sochen = null, log = () =
       let mine = sid;
       if (m && typeof m === "object" && m.method === "initialize") {
         // A client that reconnects again and again keeps at most a few sessions per task: the oldest that holds no browser goes.
+        // While a tab is handed over (or waiting to be) for this task, no other connection may start with its token. It is refused, logged,
+        // and the handover pauses; the agent's own connection is kept untouched, and arming again binds only to it.
+        if (browserTasks.has(taskId) && browser?.handover?.holds?.(taskId)) {
+          browser.handover.connectionRefused(taskId);
+          log(`inbox tools: a second connection for task ${taskId} tried to start while a tab is handed over; refused`);
+          return send(409, { jsonrpc: "2.0", id: m.id ?? null, error: { code: -32002, message: "this task has a handed-over tab, so no other connection may start with its token" } });
+        }
+        // A client that reconnects again and again keeps at most a few sessions per task: the oldest that holds no browser goes
+        // (never the one a handed-over tab is bound to).
         const mineNow = [...sessions].filter(([, t]) => t === taskId).map(([s]) => s);
+        const bound = browser?.handover?.boundSid?.(taskId) ?? null;
         for (const old of mineNow.slice(0, Math.max(0, mineNow.length - (SESSIONS_PER_TASK - 1)))) {
-          if (browser?.grantState(taskId, old) !== "held") sessions.delete(old);
+          if (old !== bound && browser?.grantState(taskId, old) !== "held") {
+            sessions.delete(old);
+            peers.delete(old);
+          }
         }
         mine = issued = randomBytes(16).toString("hex");
-        // A handed-over tab is bound to one connection. A new one for the same task does not inherit it: the old grant is gone and the person arms again.
-        const dropped = browser?.handover?.reconnected(taskId, mine);
-        if (dropped) {
-          sessions.delete(dropped);
-          for (const c of waiting.get(dropped) ?? []) c.abort();
-          waiting.delete(dropped);
-        }
         sessions.set(mine, taskId);
+        issuedCount.set(taskId, (issuedCount.get(taskId) ?? 0) + 1);
+        // Where the connection comes from, for a task that may be handed a tab: it must be the agent the board started, not a program that read the token.
+        if (peer && handoverOffered(taskId)) {
+          let verdict = "unknown";
+          try {
+            verdict = (await peer({ socket: req.socket, taskId })) ?? "unknown";
+          } catch {
+            // unknown
+          }
+          peers.set(mine, verdict);
+        }
         // The first connection with this task's token gets its browser; a second while that one is live gets none, and it is logged.
         if (browser && browserTasks.has(taskId) && !browser.grant(taskId, mine)) log(`inbox tools: a second connection for task ${taskId} asked for its browser; refused`);
       }
@@ -328,6 +353,12 @@ export function startInboxMcp({ inbox, browser = null, sochen = null, log = () =
         },
         /** Who started a task and what it is, as the server holds it: `by` is "person" only for a task a person started. */
         facts: (taskId) => (browserTasks.has(String(taskId)) ? { by: "person", ...(taskKinds.get(String(taskId)) ?? {}) } : { by: "other" }),
+        /** The MCP connections of a task now, how many its token has opened since it was issued, and what the peer check made of the live one. */
+        sessionsOf(taskId) {
+          const id = String(taskId);
+          const live = [...sessions].filter(([, t]) => t === id).map(([sid]) => sid);
+          return { live, issued: issuedCount.get(id) ?? 0, peer: peer && live.length === 1 ? (peers.get(live[0]) ?? "unknown") : null };
+        },
         /** The MCP connections that hold this task's tools now. */
         liveSessions: (taskId) => [...sessions].filter(([, t]) => t === String(taskId)).map(([sid]) => sid),
         tokens: () => tokens.size,

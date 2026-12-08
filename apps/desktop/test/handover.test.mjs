@@ -6,164 +6,11 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createAgentBrowser } from "../main/agent-browser.mjs";
 import { AGENT_BROWSER_DEFAULTS } from "../main/agent-browser-policy.mjs";
 import { DISARM, HANDOVER_STATE, PEEK, SIGN_OUT_LINKS, SNAPSHOT } from "../main/agent-browser-page.mjs";
-import { createBrowserSessions } from "../main/browser-sessions.mjs";
+import { OK, build, text, tool } from "./support/handover-world.mjs";
 import { HANDOVER_TOOL_NAMES } from "../main/handover-policy.mjs";
 import { HANDOVER_TOOLS as DRIVER_TOOLS } from "../../../packages/engine/src/drivers/claude.mjs";
-
-const OK = { agent: "claude", permission: "ask", by: "person" };
-
-function build(over = {}) {
-  const clock = { t: Date.parse("2026-12-08T10:00:00Z") };
-  const page = {
-    snap: { snap: 1, url: "https://app.test/inbox", title: "Inbox", text: "Hello", hidden: 0, cut: false, frames: 0, passwords: [], elements: [{ ref: 0, role: "button", name: "Archive" }, { ref: 1, role: "textbox", name: "Note" }] },
-    state: { url: "https://app.test/inbox", title: "Inbox", text: "Hello", passwordField: false, maskedFocus: false },
-    locate: { ok: true, x: 10, y: 10, covered: false, name: "Archive", role: "button", tag: "button", href: null, form: null, masked: false },
-    violation: null,
-    onSnapshot: null,
-  };
-  const world = (expression) => {
-    if (expression === SNAPSHOT) {
-      page.onSnapshot?.();
-      return page.snap;
-    }
-    if (expression === HANDOVER_STATE) return page.state;
-    if (expression === SIGN_OUT_LINKS) return [];
-    if (expression === PEEK || expression === DISARM) return page.violation;
-    if (expression.includes("S.armed = {")) return true;
-    if (expression.includes("mode ===")) return page.locate;
-    return null;
-  };
-  const cookies = [{ domain: ".app.test", name: "sid", secure: true, path: "/" }, { domain: "other.test", name: "t", secure: true, path: "/" }];
-  const removed = [];
-  const cleared = [];
-  const sessionObjs = new Map();
-  const sessionOf = (name) => {
-    const ses = {
-      name,
-      wiped: 0,
-      webRequest: { onBeforeRequest() {} },
-      cookies: { get: async () => cookies, remove: async (url, n) => void removed.push(`${url}|${n}`) },
-      on() {},
-      resolveHost: async () => ({ endpoints: [] }),
-      clearStorageData: async (o) => void (o ? cleared.push(o.origin) : ses.wiped++),
-      clearCache: async () => {},
-      clearAuthCache: async () => {},
-      closeAllConnections: async () => {},
-    };
-    for (const m of ["setPermissionRequestHandler", "setPermissionCheckHandler", "setDevicePermissionHandler", "setDisplayMediaRequestHandler", "setBluetoothPairingHandler", "setUSBProtectedClassesHandler", "setCertificateVerifyProc"]) ses[m] = () => {};
-    return ses;
-  };
-  const defaultSession = sessionOf("default");
-  const partitions = [];
-  const session = {
-    defaultSession,
-    fromPartition(name) {
-      partitions.push(name);
-      if (!sessionObjs.has(name)) sessionObjs.set(name, sessionOf(name));
-      return sessionObjs.get(name);
-    },
-  };
-  let ids = 100;
-  const made = [];
-  class WebContentsView {
-    constructor({ webPreferences }) {
-      const handlers = [];
-      let url = "";
-      this.webContents = {
-        id: ++ids,
-        session: webPreferences.session,
-        sent: [],
-        closed: false,
-        on() {},
-        setWindowOpenHandler() {},
-        setWebRTCIPHandlingPolicy() {},
-        setBackgroundThrottling() {},
-        isDestroyed() {
-          return this.closed;
-        },
-        isLoading: () => false,
-        getURL: () => url,
-        getTitle: () => "t",
-        loadURL: async (u) => void (url = u),
-        close() {
-          this.closed = true;
-        },
-        sendInputEvent(e) {
-          this.sent.push(e);
-        },
-        debugger: {
-          attach() {},
-          on: (_n, fn) => handlers.push(fn),
-          async sendCommand(method, params) {
-            if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F" } } };
-            if (method === "Runtime.enable") handlers.forEach((h) => h({}, "Runtime.executionContextCreated", { context: { name: "sochen-agent", id: 7, auxData: { isDefault: false, frameId: "F" } } }));
-            if (method === "Runtime.evaluate") return { result: { value: world(params.expression) } };
-            return {};
-          },
-        },
-      };
-      this.setBounds = () => {};
-      this.setVisible = () => {};
-      made.push(this.webContents);
-    }
-  }
-  const sessions = createBrowserSessions({ defaultSession });
-  const records = [];
-  const marks = [];
-  const purposes = [];
-  const state = { facts: { ...OK, ...over.facts }, sids: ["s1"], presence: { ok: true }, ptrace: 1, keys: 1 };
-  const ab = createAgentBrowser({
-    electron: { WebContentsView, session, webContents: {} },
-    sessions,
-    getWindow: () => null,
-    getSettings: () => ({ ...AGENT_BROWSER_DEFAULTS, ...(over.settings ?? {}) }),
-    saveSettings: async () => {},
-    taskInfo: (id) => (id === "T" ? { name: "Task T", agent: "Claude Code", run: null } : null),
-    dataDir: mkdtempSync(join(tmpdir(), "handover-test-")),
-    now: () => clock.t,
-    onRecord: (r) => records.push(r),
-    handover: {
-      platform: over.platform ?? "linux",
-      taskFacts: (id) => (id === "T" ? state.facts : null),
-      confirm: (proof, purpose) => {
-        if (proof?.bad) throw new Error("the key did not match");
-        purposes.push(purpose);
-      },
-      keyCount: () => state.keys,
-      mark: (id, why) => marks.push([id, why]),
-      liveSessions: () => state.sids,
-      presence: () => state.presence,
-      ptraceScope: () => state.ptrace,
-      offers: () => [{ taskId: "T", name: "Task T" }],
-    },
-  });
-  const hv = ab.handover;
-  const answer = async (yes, { advance = 2000 } = {}) => {
-    for (let i = 0; i < 100 && !ab.pending().length; i++) await new Promise((r) => setTimeout(r, 5));
-    const f = ab.pending()[0];
-    assert.ok(f, "a question was held");
-    clock.t += advance;
-    ab.decide(f.id, yes);
-    return f;
-  };
-  const assertProof = { kind: "assert" };
-  const started = async (url = "https://app.test/") => (await hv.start({ taskId: "T", url }, assertProof)).handover;
-  const armed = async () => {
-    const h = await started();
-    await hv.arm(h.id, assertProof);
-    return h;
-  };
-  return { ab, hv, page, clock, state, made, partitions, records, marks, purposes, removed, cleared, answer, started, armed, assertProof, sessionObjs, sessions };
-}
-
-const text = (r) => r.content.map((c) => c.text ?? "").join("\n");
-const tool = (t, name, input = {}, sid = "s1") => t.ab.call("T", sid, name, input);
 
 test("the tools the driver pre-approves are exactly the tools the board offers", () => {
   assert.deepEqual([...DRIVER_TOOLS].sort(), [...HANDOVER_TOOL_NAMES].sort());
@@ -520,17 +367,17 @@ test("Esc in the tab is Stop, but only while armed", async () => {
   assert.equal(t.hv.personInput(hvx, { type: "keyDown", key: "Escape" }), "stop");
 });
 
-test("a reconnect of the agent drops the grant: the new connection is not armed and the person arms again", async () => {
+test("another connection trying to start for the task pauses the handover and is refused; the agent's own connection is kept and is the only one that can be armed again", async () => {
   const t = build();
   const h = await t.armed();
-  const dropped = t.hv.reconnected("T", "s2");
-  assert.equal(dropped, "s1");
+  assert.equal(t.hv.holds("T"), true);
+  assert.equal(t.hv.boundSid("T"), "s1");
+  assert.equal(t.hv.connectionRefused("T"), true);
   assert.equal(t.hv.of("T").state, "paused");
-  t.state.sids = ["s2"];
-  assert.ok((await tool(t, "handover_read", { tabId: t.hv.of("T").tab.id }, "s2")).isError);
+  assert.ok((await tool(t, "handover_read", { tabId: t.hv.of("T").tab.id })).isError);
   await t.hv.arm(h.id, t.assertProof);
-  assert.ok(!(await tool(t, "handover_read", { tabId: t.hv.of("T").tab.id }, "s2")).isError);
-  assert.ok((await tool(t, "handover_read", { tabId: t.hv.of("T").tab.id }, "s1")).isError);
+  assert.ok(!(await tool(t, "handover_read", { tabId: t.hv.of("T").tab.id })).isError);
+  assert.ok((await tool(t, "handover_read", { tabId: t.hv.of("T").tab.id }, "s2")).isError, "another connection's session is not the grant");
 });
 
 test("the task ending closes the tab and clears the session; the record stays", async () => {

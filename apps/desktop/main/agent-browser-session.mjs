@@ -36,6 +36,9 @@ export const REQUIRED_SETUP = [
 /** Events a device chooser raises on the session; each is cancelled. */
 export const REFUSED_EVENTS = ["select-hid-device", "select-serial-port", "select-usb-device"];
 
+/** How many addresses a marked task's own tab may ask the person about in a minute. */
+export const MARKED_NAV_ASKS_PER_MINUTE = 6;
+
 /** How long a name's address is remembered, so a page with many requests asks the resolver once. */
 const RESOLVE_TTL_MS = 30_000;
 
@@ -78,6 +81,17 @@ export function configureAgentSession(ses, host, { log = () => {}, now = Date.no
   ses.setCertificateVerifyProc((_request, callback) => callback(-3));
 
   const resolved = new Map();
+  // A marked task's own tab may ask the person about this many addresses a minute; more are cancelled without asking.
+  const navAsk = (() => {
+    const at = [];
+    return { take() {
+      const t = now();
+      while (at.length && t - at[0] > 60_000) at.shift();
+      if (at.length >= MARKED_NAV_ASKS_PER_MINUTE) return false;
+      at.push(t);
+      return true;
+    } };
+  })();
   /** What kind of address a name is, asking the resolver for names (a name that points at 127.0.0.1, or at the person's router). */
   async function classOf(hostname) {
     const literal = addressClass(hostname);
@@ -128,16 +142,40 @@ export function configureAgentSession(ses, host, { log = () => {}, now = Date.no
     const devOrigins = host.devOrigins();
     // Names are looked up only when the answer could matter: not for the dev server's own origin, which is matched by name.
     const needsLookup = addressClass(hostname) === "public" && /^https?:|^wss?:/i.test(url);
-    const targetClass = needsLookup ? await classOf(hostname) : null;
     const top = details.resourceType === "mainFrame" ? url : tab.url;
-    let verdict = agentRequest({ url, method: details.method, resourceType: details.resourceType, top, devOrigins, allowedOrigins: host.allowedOrigins?.() ?? null, boardPorts: ports, targetClass, settings: host.settings(), marked: host.marked?.() === true });
+    const marked = host.marked?.() === true;
+    const mainFrame = details.resourceType === "mainFrame";
+    const judgeWith = (targetClass) => agentRequest({ url, method: details.method, resourceType: details.resourceType, top, devOrigins, allowedOrigins: host.allowedOrigins?.() ?? null, boardPorts: ports, targetClass, settings: host.settings(), marked });
+    // A marked task's own tab: the name in an address the agent chose is not looked up until the person has said yes, because
+    // the lookup itself reaches that name's server, and what is in the name is what a hidden message would look like.
+    let asked = false;
+    let targetClass = null;
+    let lookup = needsLookup;
+    if (marked && mainFrame && needsLookup) {
+      const first = judgeWith(null);
+      // An address that is refused on its face (a site that is off, plain http) is refused with no lookup and no question.
+      if (first.action === "block") lookup = false;
+      if (first.action === "ask") {
+        if (!navAsk.take()) {
+          host.blocked?.(tab, { why: "marked", reason: "too many addresses asked about in a minute; this task holds handed-over text, so each one waits for you and they are limited", url, resourceType: details.resourceType });
+          return { cancel: true, reason: "too many navigation questions in a minute" };
+        }
+        if (!(await host.askForm(details, tab, first.kind))) {
+          host.blocked?.(tab, { why: first.kind, reason: "the person did not allow this address to be opened", url, resourceType: details.resourceType });
+          return { cancel: true, reason: `${first.kind} not allowed` };
+        }
+        asked = true;
+      }
+    }
+    if (lookup) targetClass = await classOf(hostname);
+    let verdict = judgeWith(targetClass);
     // A handed-over tab's session refines the verdict with where its handover is (signing in, armed, paused); a block stands.
     if (verdict.action !== "block" && host.refine) verdict = host.refine(verdict, { details, url, tab });
     if (verdict.action === "block") {
       host.blocked?.(tab, { ...verdict, url, resourceType: details.resourceType });
       return { cancel: true, reason: verdict.reason };
     }
-    if (verdict.action === "ask") {
+    if (verdict.action === "ask" && !(asked && verdict.kind === "navigate")) {
       const send = await host.askForm(details, tab, verdict.kind);
       if (!send) {
         host.blocked?.(tab, { why: verdict.kind, reason: verdict.kind === "navigate" ? "the person did not allow this address to be opened" : "the person did not allow this form to be sent", url, resourceType: details.resourceType });

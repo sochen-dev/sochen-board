@@ -563,6 +563,15 @@ export class AgentSession extends EventEmitter {
     this.useAgent(this.makeAgent(agent, opts));
   }
 
+  /** The agent process's id, or null (the desktop checks a connection to its tools comes from this process or one under it). */
+  get agentPid() {
+    try {
+      return this.driver?.pid?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   get sessionId() {
     return this.driver.sessionId ?? null;
   }

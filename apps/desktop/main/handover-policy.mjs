@@ -61,6 +61,21 @@ export function parsePtraceScope(text) {
   return Number.isInteger(n) && n >= 0 && n <= 3 ? n : null;
 }
 
+// ── Is the person here ───────────────────────────────────────────────
+
+/**
+ * Whether the person is here, from what the computer reports: their window shown, the screen not locked, the computer not
+ * idle for `idleMs`. A locked or idle computer says `pause`: the handover pauses and the person arms it again. Electron's
+ * `lock-screen` event does not exist on Linux, so the system's idle state ("active", "idle", "locked", "unknown") and idle
+ * time are what is read there; a desktop that reports "unknown" leaves only the window and the handover's own timers.
+ */
+export function presenceVerdict({ windowShown, locked = false, idleState = "unknown", idleSeconds = null, idleMs = IDLE_PAUSE_MS }) {
+  if (!windowShown) return { ok: false, why: "the window is hidden or minimised" };
+  if (locked || idleState === "locked") return { ok: false, why: "the screen is locked", pause: true };
+  if (idleState === "idle" || (Number.isFinite(idleSeconds) && idleSeconds * 1000 >= idleMs)) return { ok: false, why: `nobody has used this computer for ${Math.max(1, Math.round(idleMs / 60_000))} minutes`, pause: true };
+  return { ok: true };
+}
+
 // ── Settings: only stricter ──────────────────────────────────────────
 
 /** Sites that stay off for handovers, in code. The settings file adds to this and cannot take from it. */
@@ -276,6 +291,9 @@ const OPS = {
 /** The in-page address as shown: the whole address, cleaned, so the person sees what the agent would send. */
 const fullUrl = (url) => cleanPageText(url).slice(0, MAX_URL);
 
+/** An address longer than this is flagged to the person: a long one can carry a lot of text out. */
+const LONG_URL = 200;
+
 /** Address flags: a query or a fragment can carry text out. */
 export function urlFlags(url) {
   try {
@@ -284,6 +302,7 @@ export function urlFlags(url) {
     if (u.search) out.push("The address has a query (?...): text can ride in it.");
     if (u.hash) out.push("The address has a fragment (#...): text can ride in it.");
     if (u.username || u.password) out.push("The address has a user name or password in it.");
+    if (String(url).length > LONG_URL) out.push(`The address is long (${String(url).length} characters): text can ride in it.`);
     return out;
   } catch {
     return ["That is not a web address."];
@@ -324,6 +343,22 @@ export function leaveQuestion({ taskName, from, to }) {
     host: shownOrigin(to),
     flags: urlFlags(to),
   };
+}
+
+/**
+ * The prompt for an address a marked task's own agent tab is asked to open (a task that holds handed-over text). The
+ * whole address (up to the 2,000 an address may be), cleaned of characters that cannot be seen or that reorder text,
+ * and flagged when it carries a query, a fragment or is long: what is asked is what would be sent to the site.
+ */
+export function ownTabQuestion({ taskName, url }) {
+  let host = "";
+  try {
+    host = new URL(url).host;
+  } catch {
+    host = shownOrigin(url);
+  }
+  const flags = urlFlags(url);
+  return { title: `"${taskName}" wants to open ${host}`, command: [`Go to, exactly: ${showTyped(String(url ?? "").slice(0, MAX_URL))}`, ...flags.map((f) => `Look twice: ${f}`)].join("\n"), host, flags };
 }
 
 // ── What is counted for the record ───────────────────────────────────
@@ -414,6 +449,7 @@ export function handoverToolArgs(name, input) {
       if (typeof a.text !== "string" || !a.text) return bad("text must be a non-empty string");
       if (a.text.length > MAX_TYPED) return bad(`text must be at most ${MAX_TYPED} characters`);
       if (/[\r\n\u2028\u2029]/.test(a.text)) return bad("text must be one line: a line break is an Enter key press, which is its own request (handover_enter)");
+      if (/[\u0000-\u001f\u007f-\u009f]/.test(a.text)) return bad("text may not hold control characters (a tab moves focus; a key press is its own request)");
       return { ok: true, args: { tabId, ref: a.ref, text: a.text } };
     case "handover_select":
       if (!refOk(a.ref)) return bad("ref must be a number from the last handover_read");

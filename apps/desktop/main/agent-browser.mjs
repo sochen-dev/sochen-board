@@ -1167,6 +1167,13 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
 
   // ── What the page draws ────────────────────────────────────────────
 
+  /** Tasks the browser panel lists: those with tabs, those stopped, and those holding a handed-over tab. */
+  function taskIdsShown() {
+    const ids = new Set([...tasks.values()].filter((t) => t.tabs.size > 0 || t.stopped).map((t) => t.id));
+    for (const h of handover?.handovers() ?? []) if (h.tab) ids.add(h.taskId);
+    return [...ids];
+  }
+
   function view() {
     const s = settings();
     return {
@@ -1174,18 +1181,22 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
       builtIn: BUILT_IN_DENY,
       handover: handover ? handover.view(handoverOptions?.offers?.() ?? []) : null,
       records: Object.fromEntries([...ledger].map(([id, l]) => [id, { reads: l.reads, actions: l.actions, pictures: l.pictures, textChars: l.textChars }])),
-      tasks: [...tasks.values()]
-        .filter((t) => t.tabs.size > 0 || t.stopped)
-        .map((t) => ({
-          taskId: t.id,
-          name: taskInfo(t.id)?.name ?? "A task",
-          agent: taskInfo(t.id)?.agent ?? null,
-          stopped: t.stopped,
-          tabs: [...t.tabs.values()].map((tab) => {
+      tasks: taskIdsShown().map((id) => {
+        const t = tasks.get(id);
+        const tabs = [...(t?.tabs.values() ?? [])];
+        const hvTab = handover?.of(id)?.tab;
+        if (hvTab) tabs.push(hvTab);
+        return {
+          taskId: id,
+          name: taskInfo(id)?.name ?? "A task",
+          agent: taskInfo(id)?.agent ?? null,
+          stopped: t?.stopped ?? false,
+          tabs: tabs.map((tab) => {
             const url = tab.contents?.getURL?.() || tab.url;
-            return { id: tab.id, title: tab.title, url, origin: shownOrigin(url), secure: /^https:/.test(url), loading: tab.loading, discarded: tab.discarded, popup: tab.popupOf !== null, waiting: Boolean(tab.waitingForm) };
+            return { id: tab.id, title: tab.title, url, origin: shownOrigin(url), secure: /^https:/.test(url), loading: tab.loading, discarded: tab.discarded, popup: tab.popupOf !== null, waiting: Boolean(tab.waitingForm), ...(tab.hv ? { handover: true } : {}) };
           }),
-        })),
+        };
+      }),
     };
   }
 

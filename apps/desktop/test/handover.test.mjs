@@ -567,3 +567,20 @@ test("an agent that was never offered a handover cannot call one", async () => {
   const r = await t.ab.call("T", "s1", "handover_read", { tabId: 1 });
   assert.ok(r.isError);
 });
+
+test("the settings can switch handovers off or shorten them, and a file cannot make them longer", async () => {
+  const off = build({ settings: { handover: { off: true, minutes: 30, idleMinutes: 5 } } });
+  await assert.rejects(off.hv.start({ taskId: "T", url: "https://app.test/" }, off.assertProof), /turned off/);
+  const noPublic = build({ settings: { publicSites: false } });
+  await assert.rejects(noPublic.hv.start({ taskId: "T", url: "https://app.test/" }, noPublic.assertProof), /turned off/);
+  const longer = build({ settings: { handover: { off: false, minutes: 600, idleMinutes: 600 } } });
+  await longer.armed();
+  const v = longer.hv.view().live[0];
+  assert.equal(new Date(v.endsAt).getTime() - longer.clock.t, 30 * 60_000);
+  const shorter = build({ settings: { handover: { off: false, minutes: 10, idleMinutes: 2 } } });
+  await shorter.armed();
+  const id = shorter.hv.of("T").tab.id;
+  shorter.clock.t += 2 * 60_000 + 1;
+  assert.ok((await tool(shorter, "handover_read", { tabId: id })).isError);
+  assert.equal(shorter.hv.of("T").state, "paused");
+});

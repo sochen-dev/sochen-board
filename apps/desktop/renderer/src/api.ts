@@ -576,6 +576,8 @@ export interface PatchStats {
 export interface HandoffDraft {
   title: string;
   summary: string;
+  /** Why the summary is blank: the task read a handed-over tab, so its own words are left out. */
+  held?: string;
   prompt: string | null;
   diff: PatchStats;
   repo: { name: string; base: string } | null;
@@ -1218,6 +1220,8 @@ export interface AgentTab {
   discarded: boolean;
   popup: boolean;
   waiting: boolean;
+  /** A tab the person handed to the task: they sign in there and can type in it. */
+  handover?: boolean;
 }
 export interface AgentTask {
   taskId: string;
@@ -1231,6 +1235,47 @@ export interface AgentBrowserSettings {
   devServer: boolean;
   publicSites: boolean;
   deniedSites: string[];
+  /** Handovers can only be made stricter here: switched off, or a shorter cap or pause (never longer than 30 and 5 minutes). */
+  handover: { off: boolean; minutes: number; idleMinutes: number };
+}
+/** A tab the person handed to one task. `state`: signin (not armed), armed, paused, ending (sign-out offer), ended. */
+export interface HandoverInfo {
+  id: string;
+  taskId: string;
+  state: "starting" | "signin" | "armed" | "paused" | "ending" | "ended";
+  origin: string | null;
+  startUrl: string;
+  tabId: number | null;
+  pauseReason: string | null;
+  armedAt: string | null;
+  endsAt: string | null;
+  idleAt: string | null;
+  arms: number;
+  reads: number;
+  chars: number;
+  charsCap: number;
+  signOut: { url: string; via: string; until: string } | null;
+  note: string | null;
+  endReason: string | null;
+}
+export interface HandoverView {
+  /** False on a system where handovers are not offered (or switched off). */
+  available: boolean;
+  /** The one sentence a system that cannot do it shows, and nothing else. */
+  refusal: string | null;
+  keys: number;
+  offers: { taskId: string; name: string; refusal: string | null }[];
+  live: HandoverInfo[];
+  ended: HandoverInfo[];
+  cap: string[];
+}
+/** "What was done in your name": every action in a handed-over tab, and what page text went to the agent's vendor. */
+export interface HandoverRecord {
+  empty: boolean;
+  entries?: { at: string; handover: string; op: string; target?: string; url?: string; ok: boolean; approvedBy: string; chars?: number; typed?: number; why?: string }[];
+  reads?: number;
+  chars?: number;
+  vendor?: string;
 }
 /** What a task's browser handed its agent: sizes and places only. It goes on to the agent's vendor with the rest of the conversation. */
 export interface AgentRecord {
@@ -1248,6 +1293,7 @@ export interface AgentRecord {
 export interface AgentBrowserView {
   settings: AgentBrowserSettings;
   builtIn: string[];
+  handover: HandoverView | null;
   /** Per task, how much the browser has handed its agent (the page for it is the task's Browser tab). */
   records: Record<string, { reads: number; actions: number; pictures: number; textChars: number }>;
   tasks: AgentTask[];
@@ -1310,7 +1356,7 @@ export interface Bridge {
   threadOpen(id: string): Result<{ thread: ThreadLog }>;
   threadClose(id: string): Promise<unknown>;
   diff(id: string): Result<{ base: string; files: DiffFile[]; truncated: boolean }>;
-  confirmBegin(request: { action: "merge" | "runApprove"; id: string; step?: string }): Result<Challenge>;
+  confirmBegin(request: { action: "merge" | "runApprove" | "handoverStart" | "handoverArm"; id: string; step?: string; url?: string }): Result<Challenge>;
   passkeyAddBegin(): Result<Challenge>;
   passkeyAdd(proof: Proof): Result<{ next?: Challenge; added?: string }>;
   act(key: string, actionId: string, payload?: { text?: string; proof?: Proof; option?: string }): Result;
@@ -1446,6 +1492,10 @@ export interface Bridge {
   browserHistory(): Result<{ history: { url: string; title: string; at: string }[] }>;
   agentBrowserDo(spec: { action: "stop" | "resume" | "close"; taskId: string; tabId?: number }): Result;
   agentBrowserRecord(taskId: string): Result<{ record: AgentRecord }>;
+  handoverStart(spec: { taskId: string; url: string; proof: Proof }): Result<{ handover: HandoverInfo }>;
+  handoverArm(spec: { id: string; proof: Proof }): Result<{ handover: HandoverInfo }>;
+  handoverDo(spec: { action: "stop" | "takeBack" | "signOut" | "pause"; id: string; yes?: boolean }): Result;
+  handoverRecord(taskId: string): Result<{ record: HandoverRecord }>;
   agentBrowserBounds(rect: { x: number; y: number; width: number; height: number; visible: boolean; tabId?: number }): Result;
   agentBrowserSettings(patch: Partial<AgentBrowserSettings>): Result;
   panelHeight(height: number): void;

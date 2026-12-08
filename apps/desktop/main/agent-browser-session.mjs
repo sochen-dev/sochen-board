@@ -52,6 +52,7 @@ const RESOLVE_TTL_MS = 30_000;
  *   blocked(tab, info)     told when a request was cancelled, for the agent's next answer
  *   refused(tab, what)     told when a permission or download was refused
  *   live()                 whether this task may browse now (false once the person stopped it)
+ *   marked()               whether the task holds page text from a handed-over tab (agentRequest's `marked`)
  *   trace(details, verdict) optional: every request, for the recorded-requests check
  */
 export function configureAgentSession(ses, host, { log = () => {}, now = Date.now } = {}) {
@@ -128,7 +129,7 @@ export function configureAgentSession(ses, host, { log = () => {}, now = Date.no
     const needsLookup = addressClass(hostname) === "public" && /^https?:|^wss?:/i.test(url);
     const targetClass = needsLookup ? await classOf(hostname) : null;
     const top = details.resourceType === "mainFrame" ? url : tab.url;
-    const verdict = agentRequest({ url, method: details.method, resourceType: details.resourceType, top, devOrigins, allowedOrigins: host.allowedOrigins?.() ?? null, boardPorts: ports, targetClass, settings: host.settings() });
+    const verdict = agentRequest({ url, method: details.method, resourceType: details.resourceType, top, devOrigins, allowedOrigins: host.allowedOrigins?.() ?? null, boardPorts: ports, targetClass, settings: host.settings(), marked: host.marked?.() === true });
     if (verdict.action === "block") {
       host.blocked?.(tab, { ...verdict, url, resourceType: details.resourceType });
       return { cancel: true, reason: verdict.reason };
@@ -136,7 +137,7 @@ export function configureAgentSession(ses, host, { log = () => {}, now = Date.no
     if (verdict.action === "ask") {
       const send = await host.askForm(details, tab, verdict.kind);
       if (!send) {
-        host.blocked?.(tab, { why: verdict.kind, reason: verdict.kind === "navigate" ? "the person did not allow this site to be opened" : "the person did not allow this form to be sent", url, resourceType: details.resourceType });
+        host.blocked?.(tab, { why: verdict.kind, reason: verdict.kind === "navigate" ? "the person did not allow this address to be opened" : "the person did not allow this form to be sent", url, resourceType: details.resourceType });
         return { cancel: true, reason: `${verdict.kind} not allowed` };
       }
     }

@@ -29,7 +29,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  BUILT_IN_DENY, MAX_RECORDS_PER_TASK, MAX_TABS_PER_TASK, MAX_TABS_TOTAL, agentNavigation, agentPartition, cleanAgentBrowserSettings, devOriginsOf, fencePage, formFields, formQuestion, navigateQuestion, oneLine, readText, shownUrl, toolArgs, toolsOn,
+  BUILT_IN_DENY, MAX_RECORDS_PER_TASK, MAX_TABS_PER_TASK, MAX_TABS_TOTAL, agentNavigation, agentPartition, cleanAgentBrowserSettings, devOriginsOf, fencePage, formFields, formQuestion, navigateQuestion, oneLine, readText, shownUrl, toolArgs, toolsOn, typeQuestion,
 } from "./agent-browser-policy.mjs";
 import { DISARM, DOC_START, PEEK, SCROLL_STATE, SHOT_CHECK, SNAPSHOT, WORLD_NAME, arm, chooseOption, locate, scrollEdge, selectContents } from "./agent-browser-page.mjs";
 import { configureAgentSession } from "./agent-browser-session.mjs";
@@ -72,7 +72,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: "browser_type",
-    description: "Type text into the field with this ref, replacing what is there. Real key presses. With submit: true, press Enter afterwards. A form sent to a public site waits for the person's OK.",
+    description: "Type text into the field with this ref, replacing what is there. Real key presses. With submit: true, press Enter afterwards. A form sent to a public site waits for the person's OK. If you were handed a tab, every text you type waits for the person's OK first.",
     inputSchema: { type: "object", properties: { tabId: { type: "number" }, ref: { type: "number" }, text: { type: "string", description: "At most 1000 characters." }, submit: { type: "boolean" } }, required: ["tabId", "ref", "text"], additionalProperties: false },
   },
   {
@@ -113,8 +113,11 @@ export const BROWSER_TOOL_NAMES = BROWSER_TOOLS.map((t) => t.name);
  * `taskInfo(taskId)` says who a task is: `{ name, agent, run }` (run: its dev
  * server, `{ url, port }`), or null when the task is gone. `dataDir` is the
  * app's data folder, where each task's pictures go (never a repo).
+ * `isMarked(taskId)` says whether the task holds text from a handed-over tab (the engine's mark on its
+ * session): then its own tabs ask for every navigation and for every text typed, and a page's own posts,
+ * websockets and pings are cancelled. Unmarked tasks keep the rules above.
  */
-export function createAgentBrowser({ electron, sessions = null, onRecord = () => {}, getWindow, getSettings, saveSettings, getBrowserSettings = () => ({}), boardPorts = () => [], taskInfo = () => null, dataDir, packaged = false, onChange = () => {}, onNeeds = () => {}, log = () => {}, now = Date.now }) {
+export function createAgentBrowser({ electron, sessions = null, onRecord = () => {}, getWindow, getSettings, saveSettings, getBrowserSettings = () => ({}), boardPorts = () => [], taskInfo = () => null, isMarked = () => false, dataDir, packaged = false, onChange = () => {}, onNeeds = () => {}, log = () => {}, now = Date.now }) {
   const { WebContentsView, session: electronSession, webContents: webContentsApi } = electron;
 
   /** task id → { id, ses, tabs: Map, stopped, shots, folder } */
@@ -214,6 +217,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
         settings,
         allowedOrigins: () => task.allowed,
         live: () => !task.stopped && toolsOn(settings()),
+        marked: () => isMarked(task.id) === true,
         resolve: async (name) => {
           const r = await ses.resolveHost(name, { cacheUsage: "allowed" });
           return (r?.endpoints ?? []).map((e) => e.address);
@@ -264,6 +268,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     const info = taskInfo(task.id);
     let q;
     if (kind === "navigate") q = navigateQuestion({ taskName: info?.name ?? "A task", url: details.url });
+    else if (kind === "type") q = typeQuestion({ taskName: info?.name ?? "A task", url: details.url, field: details.field, text: details.text, submit: details.submit });
     else {
       const body = (details.uploadData ?? []).map((d) => (d.bytes ? Buffer.from(d.bytes).toString("utf8").slice(0, 20_000) : d.file ? "(a file)" : "")).join("");
       const bytes = (details.uploadData ?? []).reduce((n, d) => n + (d.bytes?.length ?? 0), 0);
@@ -279,7 +284,8 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
       const id = `f${++formSeq}`;
       const timer = setTimeout(() => decide(id, false), FORM_MS);
       timer.unref?.();
-      forms.set(id, { id, kind, origin, taskId: task.id, tabId: tab.id, since: new Date(now()).toISOString(), ...q, agent: info?.agent ?? null, resolve, timer });
+      // A task that holds handed-over text is never let off asking: a yes opens or types this once and is not remembered.
+      forms.set(id, { id, kind, origin, taskId: task.id, tabId: tab.id, since: new Date(now()).toISOString(), ...q, agent: info?.agent ?? null, once: isMarked(task.id) === true, resolve, timer });
       tab.waitingForm = id;
       onNeeds();
       push();
@@ -295,8 +301,8 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     const tab = allTabs.get(f.tabId);
     if (tab?.waitingForm === id) tab.waitingForm = null;
     // A yes to a new site allows that exact origin for this task, until it ends.
-    if (allow && f.kind === "navigate" && f.origin) tasks.get(f.taskId)?.allowed.add(f.origin);
-    if (tab) note(tab, f.kind === "navigate" ? (allow ? `The person allowed ${f.host} to be opened.` : `The person did not allow ${f.host} to be opened; nothing was loaded.`) : allow ? `The person allowed the form to ${f.host} to be sent.` : `The person did not allow the form to ${f.host}; nothing was sent.`);
+    if (allow && f.kind === "navigate" && f.origin && !f.once) tasks.get(f.taskId)?.allowed.add(f.origin);
+    if (tab) note(tab, f.kind === "navigate" ? (allow ? `The person allowed ${f.host} to be opened.` : `The person did not allow ${f.host} to be opened; nothing was loaded.`) : f.kind === "type" ? (allow ? "The person allowed that text to be typed." : "The person did not allow that text to be typed; nothing was typed.") : allow ? `The person allowed the form to ${f.host} to be sent.` : `The person did not allow the form to ${f.host}; nothing was sent.`);
     f.resolve(allow === true);
     onNeeds();
     push();
@@ -852,6 +858,10 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     const { found, problem } = await find(tab, ref, "type");
     if (problem) return problem;
     if (found.covered) return fail(`Something else (a ${found.coveredBy ?? "layer"}) covers that field. Read the tab again to see what is on top.`);
+    // A task that holds handed-over text shows the person every text it types, exactly, before it is typed.
+    if (isMarked(task.id) && !(await askForm(task, tab, { url: tab.contents.getURL() || tab.url, field: { role: found.role, tag: found.tag, name: found.name }, text, submit }, "type"))) {
+      return fail("The person did not allow that text to be typed. Nothing was typed.");
+    }
     const before = tab.contents.getURL();
     const refused = await perform(tab, ref, [
       () => send(tab, clickEvents(found.x, found.y)),

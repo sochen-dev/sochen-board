@@ -57,6 +57,8 @@ import { createEffects } from "./effects.mjs";
 import { throttle } from "./throttle.mjs";
 import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations, localBases } from "./integrations.mjs";
+import { cloudConfig } from "./cloud-config.mjs";
+import { createCloud } from "./cloud.mjs";
 import { createSlackMentions, startPermissions, startRules } from "./slack-mentions.mjs";
 import { createSlackSocket } from "./slack-socket.mjs";
 import { createSlackStatus } from "./slack-status.mjs";
@@ -156,6 +158,7 @@ let agentSwitch = null; // moving a task to another agent, and the offers to (sw
 let slackThreads = null; // Slack threads attached to tasks, and the result posted back (slack-threads.mjs)
 let slackMentions = null; // @mentions of the app: offers to start a task, messages to a bound one, the owner's link (slack-mentions.mjs)
 let slackSocket = null; // the Socket Mode listener that hears them (slack-socket.mjs)
+let cloud = null; // Sochen Cloud: the connection and the terminal on the cloud coding computer (cloud.mjs); idle until Connect
 let slackStatus = null; // one edited status message per bound task, when its switch is on (slack-status.mjs)
 let team = null; // this computer's team, if any (team.mjs)
 let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
@@ -1920,6 +1923,53 @@ function registerIpc() {
     await settings.set({ slackMentions: { ...mentionSettings(), listen: false } });
     return { app: slackAppView() };
   });
+  // Sochen Cloud: connect (the person's click opens their browser), credits, the computer, and the terminal pane.
+  // The pane's bytes come back as "cloud-terminal" events, after the filter; tokens and the install key never leave cloud.mjs.
+  const inCloud = () => {
+    if (!cloud?.enabled()) throw new Error("Sochen Cloud isn't part of this build");
+    return cloud;
+  };
+  handle("cloud:view", () => ({ cloud: cloud?.view() ?? { enabled: false, connected: false, keyring: { ok: true, reason: null }, terminal: { open: false } } }));
+  mutation("cloud:connect", async () => {
+    await inCloud().connect();
+    return { cloud: cloud.view() };
+  });
+  mutation("cloud:disconnect", async () => {
+    await inCloud().disconnect();
+    return { cloud: cloud.view() };
+  });
+  handle("cloud:credits", async () => ({ credits: await inCloud().credits() }));
+  handle("cloud:computer", async () => ({ computer: await inCloud().computer() }));
+  mutation("cloud:start", async () => ({ computer: await inCloud().startComputer() }));
+  mutation("cloud:stop", async () => ({ computer: await inCloud().stopComputer() }));
+  handle("cloud:terminal:open", async (mode, cols, rows) => ({ terminal: await inCloud().openTerminal({ mode: mode === "control" ? "control" : "view", cols, rows }) }));
+  handle("cloud:terminal:input", (data) => ({ sent: inCloud().terminalInput(data) }));
+  handle("cloud:terminal:resize", (cols, rows) => ({ sent: inCloud().terminalResize(cols, rows) }));
+  handle("cloud:terminal:close", () => {
+    inCloud().closeTerminal("closed");
+    return {};
+  });
+  // A link in the terminal: its full address is shown and the person says yes, then it opens in their own browser (never in the app).
+  handle("cloud:openLink", async (url) => {
+    let target;
+    try {
+      target = new URL(String(url));
+    } catch {
+      throw new Error("not an address");
+    }
+    if ((target.protocol !== "https:" && target.protocol !== "http:") || target.href.length > 2000) throw new Error("only web addresses open");
+    const answer = await dialog.showMessageBox(full && !full.isDestroyed() ? full : undefined, {
+      type: "question",
+      buttons: ["Open in my browser", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      title: "Open this link?",
+      message: "A link in your cloud terminal",
+      detail: `The real address is:\n\n${target.href}\n\nIt came from a program on your Sochen computer, so only open it if you expect it.`,
+    });
+    if (answer.response === 0) await shell.openExternal(target.href);
+    return { opened: answer.response === 0 };
+  });
   // An offer to start a task, as the form shows it: the thread, the repos, and the agents that may be started from Slack.
   handle("slack:offer", (id) => ({
     offer: slackMentions.offer(String(id)),
@@ -2004,7 +2054,7 @@ function registerIpc() {
     // The approved test commands change only through the Needs-you answer (test-trust.mjs).
     // The browser's settings change only through browser:settings, which checks each value.
     // Slack mentions change only through the slack:* calls, which check the token and the person's code.
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, slackMentions: _mentions, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, browser: _browser, testApprovals: _approvals, ...patch } = input;
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, slackMentions: _mentions, cloud: _cloud, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, browser: _browser, testApprovals: _approvals, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
@@ -2543,6 +2593,18 @@ if (refusedSwitch) {
       log,
     });
     if (settings.get().slackMentions?.listen === true && integrations.slackApp.has()) slackSocket.start();
+    // Sochen Cloud (cloud.mjs): hidden unless this build carries a client id, and silent until the person clicks Connect.
+    cloud = createCloud({
+      secrets,
+      config: cloudConfig({ pkg: JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), env: process.env, packaged: app.isPackaged }),
+      getState: () => settings.get().cloud ?? {},
+      setState: (next) => settings.set({ cloud: { ...(settings.get().cloud ?? {}), ...next } }),
+      openExternal: (url) => shell.openExternal(url),
+      onTerminal: (event) => {
+        if (full && !full.isDestroyed()) full.webContents.send("cloud-terminal", event);
+      },
+      log,
+    });
     // CI of pushed task branches: read with the GitHub connection's token, pushed with the person's own git.
     ci = createCi({
       settings,
@@ -2758,6 +2820,7 @@ if (refusedSwitch) {
     // Takes the hook endpoint file away, so Claude Code's hooks go quiet.
     hookServer?.close();
     slackSocket?.stop();
+    cloud?.closeTerminal("closed");
     inboxMcp?.stop();
   });
   app.on("will-quit", () => store?.close());

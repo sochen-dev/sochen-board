@@ -59,3 +59,10 @@ How it is kept:
 - Copies in the field learn of a release through the daily update check;
   an install that cannot update itself, or has the check off, still shows
   how old its build is (Settings → Version) and says so after 60 days.
+
+## Sochen Cloud's client id
+
+`apps/desktop/package.json` has `sochenCloud.clientId`, empty in the repository. A release that offers Sochen
+Cloud sets it to the Sochen Board app's registered client id (Sochen's `SOCHEN_BOARD_CLIENT_ID`), for example
+with `electron-builder -c.extraMetadata.sochenCloud.clientId=…`. Empty, the Integrations card is hidden and the
+app never contacts Sochen. A packaged app only ever uses `https://sochen.dev`.

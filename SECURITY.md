@@ -28,7 +28,10 @@ release; please update before reporting.
   the app's main process, never a one-click button in a notification.
 - **Local only.** Everything the app listens on binds to `127.0.0.1`
   with a per-run secret. The windows load only the app's own pages
-  and a task's own local dev server, for its preview.
+  and a task's own local dev server, for its preview. The one addition is
+  the cloud terminal pane (only after you connect Sochen Cloud): a sandboxed
+  frame of the app's own page with no origin, no network and no access to
+  the app, which draws the text your cloud computer sends and loads nothing.
 - **Secrets at rest.** Integration tokens and team keys are encrypted
   with your system keyring (on Linux, where
   one is running; see [Teams](docs/guide/teams.md)).
@@ -56,10 +59,28 @@ release; please update before reporting.
   session, with no access to the app, to the board's own ports or (unless
   you allow a site) to your local network. Logins are forgotten when you
   quit, and agents cannot see or drive it. See [the browser](docs/guide/browser.md).
+  The cloud terminal is a separate pane and not the browser; no agent has
+  a way into either.
+- **Sochen Cloud.** Off until you click Connect: nothing is sent to Sochen
+  before that, and a build without a client id hides it. Connect is a
+  browser sign-in with PKCE, for Sochen's cloud address and three
+  permissions only (a terminal on your Sochen computer, your credit
+  balance, staying signed in). The tokens and the board's install key
+  (Ed25519, made at Connect, its private half never leaving the main
+  process) are kept with your keyring and never given to a window or an
+  agent; every terminal ticket request is signed with that key, so a copied
+  sign-in alone can't open a terminal. A ticket lasts 60 seconds and works
+  once, and goes in the first message of the connection, not in an address.
+  The terminal starts view only: view sockets forward no keystroke, here, at
+  Sochen's relay or on the machine, and control is your click. What your
+  cloud computer sends is untrusted: clipboard writes, titles and links that
+  hide their address are removed before a window sees them. The board can't
+  raise your daily limit, buy credits or approve anything. See
+  [Sochen Cloud](docs/guide/cloud.md).
 - **No telemetry.** The app makes one connection by default: the daily
   update check, a plain request to GitHub Releases that carries no ID
   (turn it off in Settings, or in the notice shown on first run). Every
-  other connection is one you turn on. See [Privacy](docs/guide/privacy.md).
+  other connection is one you turn on, Sochen Cloud included. See [Privacy](docs/guide/privacy.md).
 
 ## Known limits
 
@@ -92,5 +113,11 @@ release; please update before reporting.
   to one is your choice. A stolen app-level token (`xapp-`) lets someone
   receive a share of your Slack app's events, not forge one; rotate it as
   [the guide](docs/guide/slack-mentions.md#rotate-the-app-level-token) says.
+- Sochen Cloud's terminal passes through Sochen's relay, which can see what
+  you type in a terminal you took control of (it keeps none of it). Anyone
+  who can read this computer's files while it keeps secrets with the fixed
+  key (Linux without a keyring) could read the sign-in and the install key
+  and open a terminal on your Sochen computer, up to your daily limit; use a
+  keyring, and disconnect the app on sochen.dev if you think it leaked.
 - A command you set in place of an agent runs as you, with your
   environment: Sochen Board doesn't sandbox it.

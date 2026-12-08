@@ -19,6 +19,7 @@ Short pages for using Sochen Board, in the order you will need them.
    [Inbox](inbox.md): messages between you, your agents and teammates.
 9. [Context help](context-help.md)
 10. [The browser](browser.md): a small browser beside your task; logins are forgotten on quit.
+   [Sochen Cloud](cloud.md): a terminal on your Sochen computer; nothing connects until you click Connect.
 11. [Privacy](privacy.md): exactly what leaves your computer.
 12. [Troubleshooting](troubleshooting.md)
 

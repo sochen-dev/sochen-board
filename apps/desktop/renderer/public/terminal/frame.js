@@ -14,6 +14,14 @@
   var decoder = new TextDecoder("utf-8", { fatal: false });
   var mode = "view";
   var scheduled = false;
+  // A paste with a newline waits here until the person says yes (Enter) or no (anything else).
+  var pendingPaste = null;
+  // What the main process sent that has not been drawn yet. At most CHUNK characters are drawn at a time,
+  // so one burst of output (or one hostile sequence) can't hold this frame; the rest follows on the next turn.
+  var backlog = "";
+  var pumping = false;
+  var CHUNK = 32 * 1024;
+  var BACKLOG_MAX = 4 * 1024 * 1024;
   var URL_RE = /https?:\/\/[^\s<>"'`\\^{|}]+/g;
 
   function post(message) {
@@ -26,6 +34,7 @@
     statusEl.className = notice ? "notice" : "";
   }
   function idle() {
+    if (pendingPaste !== null) return;
     say(mode === "control" ? "You are in control: what you type goes to your Sochen computer." : "View only: nothing you type is sent.", false);
   }
 
@@ -84,6 +93,26 @@
     requestAnimationFrame(render);
   }
 
+  function pump() {
+    if (pumping) return;
+    pumping = true;
+    var turn = function () {
+      var piece = backlog.slice(0, CHUNK);
+      backlog = backlog.slice(piece.length);
+      // Don't cut a surrogate pair in two.
+      var last = piece.charCodeAt(piece.length - 1);
+      if (backlog.length > 0 && last >= 0xd800 && last <= 0xdbff) {
+        backlog = piece.slice(-1) + backlog;
+        piece = piece.slice(0, -1);
+      }
+      screen.write(piece);
+      later();
+      if (backlog.length > 0) setTimeout(turn, 0);
+      else pumping = false;
+    };
+    turn();
+  }
+
   function fit() {
     var box = probe.getBoundingClientRect();
     var cw = box.width / 10 || 8;
@@ -100,7 +129,21 @@
 
   var KEYS = { Enter: "\r", Backspace: "\x7f", Tab: "\t", Escape: "\x1b", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D", Home: "\x1b[H", End: "\x1b[F", Delete: "\x1b[3~", PageUp: "\x1b[5~", PageDown: "\x1b[6~" };
 
+  function cancelPaste() {
+    pendingPaste = null;
+    idle();
+  }
+
   screenEl.addEventListener("keydown", function (event) {
+    if (pendingPaste !== null) {
+      // The question is open: Enter says yes, anything else says no, and no key reaches the computer meanwhile.
+      event.preventDefault();
+      var text = pendingPaste;
+      pendingPaste = null;
+      idle();
+      if (event.key === "Enter" && mode === "control") post({ type: "input", data: text });
+      return;
+    }
     if (mode !== "control") return;
     var data = null;
     if (event.ctrlKey && !event.altKey && !event.metaKey && /^[a-zA-Z]$/.test(event.key)) data = String.fromCharCode(event.key.toUpperCase().charCodeAt(0) - 64);
@@ -113,8 +156,22 @@
   screenEl.addEventListener("paste", function (event) {
     event.preventDefault();
     if (mode !== "control") return;
-    var text = (event.clipboardData && event.clipboardData.getData("text/plain")) || "";
-    if (text) post({ type: "input", data: text.slice(0, 16000) });
+    var raw = (event.clipboardData && event.clipboardData.getData("text/plain")) || "";
+    // No escape or other control character goes to the shell from a paste, and a paste that would press
+    // Enter (a newline) is shown first and sent only when the person says yes.
+    var text = SochenScreen.cleanPaste(raw).slice(0, 16000);
+    if (!text) return;
+    if (text.indexOf("\n") >= 0) {
+      pendingPaste = text;
+      var lines = text.split("\n").length;
+      var first = text.split("\n")[0].slice(0, 40);
+      say("Paste " + lines + " lines, starting \u201c" + first + "\u201d, and run them? Enter pastes, anything else cancels.", true);
+      return;
+    }
+    post({ type: "input", data: text });
+  });
+  screenEl.addEventListener("blur", function () {
+    if (pendingPaste !== null) cancelPaste();
   });
   screenEl.addEventListener("click", function (event) {
     var target = event.target;
@@ -137,13 +194,22 @@
     var m = event.data;
     if (!m || m.sochenTerminal !== true) return;
     if (m.type === "data" && m.bytes instanceof ArrayBuffer) {
-      screen.write(decoder.decode(m.bytes, { stream: true }));
-      later();
+      backlog += decoder.decode(m.bytes, { stream: true });
+      if (backlog.length > BACKLOG_MAX) {
+        // Far behind: skip to the newest output rather than fall further back.
+        backlog = backlog.slice(backlog.length - CHUNK);
+        screen.state = "ground";
+        screen.params = "";
+      }
+      pump();
     } else if (m.type === "mode" && (m.mode === "view" || m.mode === "control")) {
       mode = m.mode;
+      pendingPaste = null;
       idle();
       if (mode === "control") screenEl.focus();
     } else if (m.type === "reset") {
+      backlog = "";
+      pendingPaste = null;
       screen = new SochenScreen(screen.cols, screen.rows, 2000);
       decoder = new TextDecoder("utf-8", { fatal: false });
       later();

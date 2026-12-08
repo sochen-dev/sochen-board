@@ -1608,6 +1608,10 @@ function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     // Only the app's own pages may call in.
     if (!onOrigin(event.senderFrame?.url, pageOrigin())) return { error: "refused" };
+    // Sochen Cloud opens a shell on the person's computer and spends their credits. Its channels answer the
+    // main window's own top-level page only: not a sub-frame (the terminal screen shares the page's address
+    // but is a different frame), and not another app window. The address alone says nothing about which frame asks.
+    if (channel.startsWith("cloud:") && !(event.senderFrame && event.senderFrame === event.sender.mainFrame && full && !full.isDestroyed() && event.sender === full.webContents)) return { error: "refused" };
     try {
       const result = await fn(...args);
       return { ok: true, ...(result ?? {}) };
@@ -1970,6 +1974,8 @@ function registerIpc() {
       throw new Error("not an address");
     }
     if ((target.protocol !== "https:" && target.protocol !== "http:") || target.href.length > 2000) throw new Error("only web addresses open");
+    // https://github.com@evil.example/ shows "github.com" and goes to evil.example: an address with a user part never opens.
+    if (target.username || target.password) throw new Error("addresses with a user name or password don't open");
     const answer = await dialog.showMessageBox(full && !full.isDestroyed() ? full : undefined, {
       type: "question",
       buttons: ["Open in my browser", "Cancel"],
@@ -1977,7 +1983,7 @@ function registerIpc() {
       cancelId: 1,
       title: "Open this link?",
       message: "A link in your cloud terminal",
-      detail: `The real address is:\n\n${target.href}\n\nIt came from a program on your Sochen computer, so only open it if you expect it.`,
+      detail: `The site is:\n\n${target.host}\n\nThe full address is:\n\n${target.href}\n\nIt came from a program on your Sochen computer, so only open it if you expect it.`,
     });
     if (answer.response === 0) await shell.openExternal(target.href);
     return { opened: answer.response === 0 };

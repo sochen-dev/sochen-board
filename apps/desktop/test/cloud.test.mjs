@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
-import { createCloud, relayAddress, signingString } from "../main/cloud.mjs";
+import { createCloud, helloSigningString, relayAddress, signingString } from "../main/cloud.mjs";
 import { cloudConfig } from "../main/cloud-config.mjs";
 import { createStreamFilter, MAX_STRING } from "../main/cloud-stream.mjs";
 import { SecretBox } from "../main/secrets.mjs";
@@ -49,6 +49,32 @@ describe("the stream filter", () => {
   });
 });
 
+describe("the stream filter, after the security review", () => {
+  it("drops an 8-bit control wherever it follows an escape (L1)", () => {
+    const run = (...bytes) => text(createStreamFilter().push(Uint8Array.from(bytes)));
+    assert.equal(run(0x1b, 0xc2, 0x9d, 0x35, 0x41), "\x1b5A");
+    assert.equal(run(0x1b, 0x5b, 0xc2, 0x9d, 0x41), "A");
+    assert.equal(run(0x1b, 0x28, 0xc2, 0x9b, 0x42), "\x1b(B");
+    assert.equal(run(0x61, 0xc2, 0xa9, 0x62), "a\xc2\xa9b");
+    // Split across reads too.
+    const f = createStreamFilter();
+    assert.equal(text(f.push(Uint8Array.from([0x1b, 0xc2]))) + text(f.push(Uint8Array.from([0x9d, 0x41]))), "\x1bA");
+  });
+
+  it("ends a string where a terminal does, and hides little when one never ends (L2)", () => {
+    const f = () => createStreamFilter();
+    assert.equal(text(f().push(bytes("\x1b]0;title\x18after"))), "after");
+    assert.equal(text(f().push(bytes("\x1b]0;title\x1aafter"))), "after");
+    assert.equal(text(f().push(Uint8Array.from([0x1b, 0x50, 0x41, 0xc2, 0x9c, 0x76]))), "v");
+    assert.equal(text(f().push(bytes("\x1b]0;unfinished\nnext line"))), "\nnext line");
+    const lines = "line\n".repeat(2_000);
+    assert.ok(text(f().push(bytes(`\x1b]${lines}`))).length > lines.length - 10, "an OSC with no end hides only to the end of its line");
+    assert.ok(MAX_STRING <= 4096);
+    const long = text(f().push(bytes(`\x1bP${"x".repeat(MAX_STRING * 2)}shown`)));
+    assert.ok(long.endsWith("shown") && long.length >= MAX_STRING - 10, "after the cap the output shows again");
+  });
+});
+
 describe("the screen", () => {
   const load = () => {
     const ctx = {};
@@ -61,6 +87,36 @@ describe("the screen", () => {
     s.write("hi\r\n\x1b[31mred\x1b[0m\x1b]52;c;ZXZpbA==\x07 \x1b]0;pwned\x07done\x1b[1;1H>");
     assert.deepEqual(JSON.parse(JSON.stringify(s.text().slice(0, 2))), [">i", "red done"]);
     assert.equal(s.grid[1][0].a.fg, "#cd3131");
+  });
+});
+
+describe("the screen, after the security review", () => {
+  const load = () => {
+    const ctx = {};
+    runInNewContext(readFileSync(new URL("../renderer/public/terminal/screen.js", import.meta.url), "utf8"), ctx);
+    return ctx.SochenScreen;
+  };
+  it("clamps every count, so one sequence can't hold it (M7)", () => {
+    const Screen = load();
+    const s = new Screen(80, 24, 2000);
+    const started = Date.now();
+    for (const seq of ["S", "T", "L", "M", "P", "@", "X", "A", "B", "C", "D", "E", "F", "G", "d"]) s.write(`\x1b[99999999999999${seq}`);
+    s.write(`\x1b[${"9".repeat(60)}S`);
+    assert.ok(Date.now() - started < 200, `took ${Date.now() - started} ms`);
+    s.write("\x1b[1;1Hok");
+    assert.equal(s.text()[0], "ok");
+  });
+  it("ends its strings where the filter does, so the two agree (L2)", () => {
+    const Screen = load();
+    const s = new Screen(40, 3, 10);
+    s.write("\x1b]0;title\x18one\r\n\x1b]0;open\ntwo\r\n\x1bPdcs\x07three");
+    assert.deepEqual(JSON.parse(JSON.stringify(s.text())), ["one", "two", ""]);
+    s.write(`\x1b]${"z".repeat(5_000)}visible`);
+    assert.match(s.text().join(""), /visible/);
+  });
+  it("cleans a paste: no escape or other control but tab and newline (L3)", () => {
+    const Screen = load();
+    assert.equal(Screen.cleanPaste("a\x1b[31mb\x07\tc\r\nd\x7fe\u009bf\u2028g"), "a[31mb\tc\nd" + "efg");
   });
 });
 
@@ -202,7 +258,13 @@ describe("Sochen Cloud", () => {
     const socket = FakeSocket.last;
     assert.equal(socket.url, "ws://127.0.0.1:9/terminal");
     assert.ok(!socket.url.includes("st_") && !socket.url.includes("?"));
-    assert.deepEqual(JSON.parse(socket.sent[0]), { type: "hello", ticket: "st_view", cols: 100, rows: 30 });
+    const hello = JSON.parse(socket.sent[0]);
+    assert.deepEqual({ ...hello, ts: undefined, sig: undefined }, { type: "hello", ticket: "st_view", cols: 100, rows: 30, mode: "view", ts: undefined, sig: undefined });
+    // The hello is signed by the install key over the ticket, the time and the mode: what the relay checks.
+    const raw = Buffer.from(registered.key, "base64url");
+    const proof = verify(null, Buffer.from(helloSigningString({ ticket: hello.ticket, timestamp: hello.ts, mode: hello.mode })), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: raw.toString("base64url") }, format: "jwk" }), Buffer.from(hello.sig, "base64url"));
+    assert.equal(proof, true);
+    assert.equal(verify(null, Buffer.from(helloSigningString({ ticket: hello.ticket, timestamp: hello.ts, mode: "control" })), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: raw.toString("base64url") }, format: "jwk" }), Buffer.from(hello.sig, "base64url")), false);
     socket.onmessage({ data: JSON.stringify({ type: "ready", mode: "view" }) });
     assert.equal(cloud.terminalInput("rm -rf ~\n"), false);
     assert.equal(cloud.terminalResize(10, 10), false);
@@ -221,6 +283,18 @@ describe("Sochen Cloud", () => {
     assert.equal(cloud.terminalInput("ls\n"), true);
     assert.deepEqual(JSON.parse(socket.sent[1]), { type: "input", data: "ls\n" });
     assert.equal(cloud.terminalInput("x".repeat(20_000)), false);
+  });
+
+  it("keeps the mode it asked for: a relay that answers with another one is closed on", async () => {
+    process.env.TEST_RELAY = "ws://127.0.0.1:9/terminal";
+    const { cloud, events } = make();
+    await cloud.openTerminal({ mode: "view" });
+    const socket = FakeSocket.last;
+    socket.onmessage({ data: JSON.stringify({ type: "ready", mode: "control" }) });
+    assert.equal(socket.closed, true);
+    assert.equal(cloud.terminalInput("rm -rf ~\n"), false);
+    assert.equal(cloud.view().terminal.open, false);
+    assert.match(events.at(-1).terminal.note, /different mode/);
   });
 
   it("won't open a relay address that isn't wss (or this computer)", async () => {

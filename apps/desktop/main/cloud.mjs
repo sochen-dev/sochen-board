@@ -7,7 +7,8 @@
  *     board's install key (Ed25519), both kept with the secrets module (secrets.mjs), never in settings,
  *     never sent to a window, never given to an agent;
  *   - the signature on each ticket request, so a copied refresh token alone can't get a ticket;
- *   - the terminal socket, whose ticket is sent as its first message and never in the address.
+ *   - the terminal socket, whose ticket is sent as its first message and never in the address, in a hello
+ *     signed with the install key (ticket, time, mode), so a ticket someone else saw is useless to them.
  * A window sees only what `view()` returns and the screen's bytes, after the stream filter
  * (cloud-stream.mjs) has taken out clipboard writes, titles and hidden links.
  *
@@ -33,6 +34,11 @@ const sha256Hex = (text) => createHash("sha256").update(text).digest("hex");
 /** The lines a ticket request is signed over (lib/computer/install-key.ts on Sochen checks the same ones). */
 export function signingString({ method, path, timestamp, nonce, body }) {
   return ["SOCHEN-BOARD-1", method.toUpperCase(), path, String(timestamp), nonce, sha256Hex(body)].join("\n");
+}
+
+/** The lines the hello to the relay is signed over: the ticket, a timestamp (Unix ms) and the mode (lib/computer/install-key.ts on Sochen checks the same ones). */
+export function helloSigningString({ ticket, timestamp, mode }) {
+  return ["SOCHEN-BOARD-HELLO-1", ticket, String(timestamp), mode].join("\n");
 }
 
 /** A relay address the board will open: wss, or ws to this computer for a run from source. */
@@ -149,11 +155,16 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
     return refreshing;
   }
 
-  /** The install key's signature headers for a request. */
-  function signature(method, path, body) {
+  /** The install key, or the error that says there is none. */
+  function installPrivateKey() {
     const k = installKey();
     if (!k) throw new CloudError("This board has no install key. Disconnect and connect Sochen Cloud again.", { status: 403, reason: "no_install_key" });
-    const privateKey = createPrivateKey({ key: Buffer.from(k.pkcs8, "base64"), format: "der", type: "pkcs8" });
+    return { k, privateKey: createPrivateKey({ key: Buffer.from(k.pkcs8, "base64"), format: "der", type: "pkcs8" }) };
+  }
+
+  /** The install key's signature headers for a request. */
+  function signature(method, path, body) {
+    const { k, privateKey } = installPrivateKey();
     const timestamp = now();
     const nonce = b64u(randomBytes(16));
     const text = signingString({ method, path, timestamp, nonce, body });
@@ -200,7 +211,9 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
       try {
         const redirect = `http://127.0.0.1:${port}/callback`;
         const url = new URL(`${authBase}/authorize`);
-        url.search = new URLSearchParams({ response_type: "code", client_id: config.clientId, redirect_uri: redirect, scope: SCOPES.join(" "), state, code_challenge: challenge, code_challenge_method: "S256", resource }).toString();
+        // prompt=consent: Sochen shows its consent page on every Connect, even when the app was allowed before. Sochen accepts
+        // the board's install key only within minutes of that approval, so a reconnect without it could not register a new key.
+        url.search = new URLSearchParams({ prompt: "consent", response_type: "code", client_id: config.clientId, redirect_uri: redirect, scope: SCOPES.join(" "), state, code_challenge: challenge, code_challenge_method: "S256", resource }).toString();
         await openExternal(url.href);
         const granted = await code;
         const t = await tokenRequest({ grant_type: "authorization_code", code: granted, redirect_uri: redirect, code_verifier: verifier });
@@ -309,7 +322,12 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
     const filter = createStreamFilter();
     const me = { socket, mode, status: "connecting", note: null };
     terminal = me;
-    socket.onopen = () => socket.send(JSON.stringify({ type: "hello", ticket: ticket.ticket, cols: size(cols, 80), rows: size(rows, 24) }));
+    socket.onopen = () => {
+      // The hello proves this board holds the install key the ticket was issued under.
+      const timestamp = now();
+      const proof = sign(null, Buffer.from(helloSigningString({ ticket: ticket.ticket, timestamp, mode })), installPrivateKey().privateKey);
+      socket.send(JSON.stringify({ type: "hello", ticket: ticket.ticket, cols: size(cols, 80), rows: size(rows, 24), mode, ts: String(timestamp), sig: b64u(proof) }));
+    };
     socket.onmessage = (event) => {
       if (terminal !== me) return;
       if (typeof event.data === "string") {
@@ -320,8 +338,13 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
           return;
         }
         if (m.type === "ready") {
+          // The mode is the one this board asked for. A relay that says another one is not trusted: closed, not believed.
+          if (m.mode !== mode) {
+            me.note = "The relay opened the terminal in a different mode than asked, so it was closed.";
+            closeTerminal(me.note);
+            return;
+          }
           me.status = "open";
-          me.mode = m.mode === "control" ? "control" : "view";
           announce();
         } else if (m.type === "cut" || m.type === "error") {
           me.status = "cut";

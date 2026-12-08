@@ -52,6 +52,12 @@ test("handle() itself never pushes state; mutation() does, after the change", ()
   assert.match(body("mutation"), /await fn\(\.\.\.args\);\s*pushState\(\);/);
 });
 
+test("Sochen Cloud channels answer only the main window's top-level page, and a link with a user part never opens", () => {
+  assert.match(body("handle"), /channel\.startsWith\("cloud:"\)[\s\S]{0,200}event\.senderFrame === event\.sender\.mainFrame[\s\S]{0,120}event\.sender === full\.webContents/);
+  assert.match(source, /handle\("cloud:openLink"[\s\S]{0,900}target\.username \|\| target\.password/);
+  assert.match(source, /handle\("cloud:openLink"[\s\S]{0,1800}\$\{target\.host\}/);
+});
+
 test("ipcMain itself is only ever given handle and on", () => {
   assert.deepEqual([...new Set([...source.matchAll(/ipcMain\.(\w+)\(/g)].map((m) => m[1]))].sort(), ["handle", "on"]);
 });

@@ -93,13 +93,21 @@ release; please update before reporting.
   (Ed25519, made at Connect, its private half never leaving the main
   process) are kept with your keyring and never given to a window or an
   agent; every terminal ticket request is signed with that key, so a copied
-  sign-in alone can't open a terminal. A ticket lasts 60 seconds and works
-  once, and goes in the first message of the connection, not in an address.
+  sign-in alone can't open a terminal, and the key can be registered only
+  by the sign-in you just approved (disconnecting the app on sochen.dev
+  removes it). A ticket lasts 60 seconds and works once, and goes in the
+  first message of the connection, signed with the same key (ticket, time
+  and mode), never in an address, so a ticket someone else saw is useless to
+  them. A terminal only counts as activity (keeping your computer awake)
+  when you type in control mode; a view-only terminal doesn't.
   The terminal starts view only: view sockets forward no keystroke, here, at
   Sochen's relay or on the machine, and control is your click. What your
   cloud computer sends is untrusted: clipboard writes, titles and links that
-  hide their address are removed before a window sees them. The board can't
-  raise your daily limit, buy credits or approve anything. See
+  hide their address are removed before a window sees them, one escape
+  sequence can't hold the screen, a paste has its control characters removed
+  and a paste with a line break asks first, and only the main window's own
+  page (not the terminal frame, not another app window) can use Sochen
+  Cloud's channels. The board can't raise your daily limit, buy credits or approve anything. See
   [Sochen Cloud](docs/guide/cloud.md).
 - **No telemetry.** The app makes one connection by default: the daily
   update check, a plain request to GitHub Releases that carries no ID
@@ -153,7 +161,10 @@ release; please update before reporting.
   receive a share of your Slack app's events, not forge one; rotate it as
   [the guide](docs/guide/slack-mentions.md#rotate-the-app-level-token) says.
 - Sochen Cloud's terminal passes through Sochen's relay, which can see what
-  you type in a terminal you took control of (it keeps none of it). Anyone
+  you type in a terminal you took control of (it keeps none of it). The relay
+  holds no Agent37 key: Sochen's website gives it a short link and a token
+  for your one computer in each ticket, sealed so only the relay can open
+  them. The board's own sign-in and key are the only things that start one. Anyone
   who can read this computer's files while it keeps secrets with the fixed
   key (Linux without a keyring) could read the sign-in and the install key
   and open a terminal on your Sochen computer, up to your daily limit; use a

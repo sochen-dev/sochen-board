@@ -626,9 +626,13 @@ export class Team extends EventEmitter {
     const t = this.data.team;
     if (!t || t.joining || !this.teamKey()) return;
     const listed = new Set((t.members ?? []).map((x) => x.key));
-    t.vouching = (t.vouching ?? []).filter((v) => this.now() - v.since < REVOUCH_MS && listed.has(v.key) && t.roster[v.key]);
+    // A record ends only for good reasons: a day has passed, or the member is gone from the roster.
+    // Not being in the member list held here is not one: that list can be older than the join (a
+    // heartbeat can fall between letting someone in and the next look at the relay), and dropping the
+    // record then would end the repeats for good. Until it is listed, nothing is said, and it waits.
+    t.vouching = (t.vouching ?? []).filter((v) => this.now() - v.since < REVOUCH_MS && t.roster[v.key]);
     for (const v of t.vouching) {
-      if (this.now() < v.next) continue;
+      if (this.now() < v.next || !listed.has(v.key)) continue;
       const { since: _s, gap: _g, next: _n, ...record } = v;
       await this.send(record);
       v.gap *= 2;

@@ -413,11 +413,14 @@ function firstPrompt(taskId) {
 async function handoffDraft(taskId) {
   const s = ownTask(taskId);
   const patch = s.worktree ? await worktreePatch(s.worktree) : "";
-  const summary = defaultSummary(s.snapshot());
+  // A task that read a handed-over tab keeps its own words (what the agent said, its plan) out of the draft: they may carry that page's text. The person writes the summary, or pastes what they have looked at.
+  const marked = Boolean(s.marked);
+  const summary = marked ? "" : defaultSummary(s.snapshot());
   const prompt = firstPrompt(taskId);
   return {
     title: s.name,
     summary,
+    ...(marked ? { held: "This task read a tab you handed over, so the agent's own summary is left out: it may hold that page's text. Write the summary yourself." } : {}),
     prompt,
     diff: patchStats(patch),
     repo: s.worktree ? { name: basename(s.worktree.repo), base: s.worktree.base } : null,
@@ -2706,6 +2709,8 @@ if (refusedSwitch) {
         const s = fleet.get(id);
         return s ? { name: s.name, agent: s.agentLabel ?? null, run: { url: s.devRun?.url ?? null, port: s.devRun?.port ?? s.ports?.base ?? null } } : null;
       },
+      // A task that read a tab the person handed over is marked (the engine's session says so): its own tabs ask for every navigation and typed text.
+      isMarked: (id) => Boolean(fleet.get(id)?.marked),
       dataDir: app.getPath("userData"),
       packaged: app.isPackaged,
       // What an agent read or did, in the task's journal: where, and how much; never the page's words or what was typed.

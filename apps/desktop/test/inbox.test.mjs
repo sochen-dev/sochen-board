@@ -413,3 +413,39 @@ test("with the person's own message and an agent's both queued for an agent the 
   assert.equal(inbox.get(mine.id).state, "delivered");
   assert.equal(inbox.get(theirs.id).state, "refused");
 });
+
+test("a marked task's messages to other tasks and teammates always wait for the person, even with auto-deliver on; nothing reaches it on its own", async () => {
+  const { inbox, tasks } = setup();
+  inbox.setAuto("t2", true);
+  const before = await inbox.send({ from: { kind: "agent", taskId: "t1" }, to: "task:t2", text: "free" });
+  assert.ok(["queued", "delivered"].includes(before.state), "unmarked: auto lets it through");
+  tasks.tasks.get("t1").marked = true;
+  const held = await inbox.send({ from: { kind: "agent", taskId: "t1" }, to: "task:t2", text: "now held" });
+  assert.equal(held.state, "held");
+  assert.match(held.reason, /handed over/);
+  const mate = await inbox.send({ from: { kind: "agent", taskId: "t1" }, to: mateAddress(MATE), text: "to a teammate" });
+  assert.equal(mate.state, "held", "nothing leaves the computer");
+  // To a marked task: an agent's message waits, auto or not, and auto cannot be turned on for it.
+  inbox.setAuto("t1", false);
+  assert.throws(() => inbox.setAuto("t1", true), /cannot take messages on its own/);
+  const to = await inbox.send({ from: { kind: "agent", taskId: "t2" }, to: "task:t1", text: "hello" });
+  assert.equal(to.state, "held");
+  // The person's own words still reach it.
+  const mine = await inbox.send({ from: { kind: "person" }, to: "task:t1", text: "carry on" });
+  assert.equal(mine.state, "delivered");
+});
+
+test("a message queued before the task was marked waits for the person again; one the person let through still goes", async () => {
+  const { inbox, tasks } = setup();
+  tasks.tasks.get("t1").status = "working";
+  inbox.setAuto("t1", true);
+  const queued = await inbox.send({ from: { kind: "agent", taskId: "t2" }, to: "task:t1", text: "queued early" });
+  assert.equal(queued.state, "queued");
+  tasks.tasks.get("t1").marked = true;
+  tasks.tasks.get("t1").status = "done";
+  assert.equal(inbox.deliver("t1"), false);
+  assert.equal(inbox.get(queued.id).state, "held");
+  assert.equal(tasks.prompts.length, 0);
+  await inbox.approve(queued.id);
+  assert.equal(tasks.prompts.length, 1, "the person's OK delivers it");
+});

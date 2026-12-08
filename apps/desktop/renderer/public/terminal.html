@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The cloud terminal's screen. Loaded in a sandboxed frame with no origin: it has no network, no
+         frames and no form, and can only talk to the page around it (frame.js). -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta name="color-scheme" content="dark" />
+    <title>Terminal</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0f0d0b; color: #e5e5e5; overflow: hidden; }
+      #wrap { display: flex; flex-direction: column; height: 100%; }
+      #screen { flex: 1; margin: 0; padding: 6px 8px; overflow: hidden; font: 13px/1.25 ui-monospace, "Geist Mono", Menlo, Consolas, monospace; white-space: pre; outline: none; cursor: text; }
+      #status { flex: none; min-height: 18px; padding: 2px 8px; font: 11px ui-monospace, Menlo, Consolas, monospace; color: #9a948a; border-top: 1px solid #2a2622; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #status.notice { color: #e7c07a; }
+      a.link { color: #6cb4ff; text-decoration: underline; cursor: pointer; }
+      .cur { background: #e5e5e5; color: #0f0d0b; }
+      #probe { position: absolute; visibility: hidden; white-space: pre; font: 13px/1.25 ui-monospace, "Geist Mono", Menlo, Consolas, monospace; }
+    </style>
+  </head>
+  <body>
+    <div id="wrap">
+      <pre id="screen" tabindex="0" aria-label="Cloud terminal"></pre>
+      <div id="status"></div>
+    </div>
+    <span id="probe">MMMMMMMMMM</span>
+    <script src="./terminal/screen.js"></script>
+    <script src="./terminal/frame.js"></script>
+  </body>
+</html>

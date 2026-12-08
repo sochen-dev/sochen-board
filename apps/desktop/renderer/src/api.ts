@@ -1127,6 +1127,35 @@ export interface SlackStatusView {
 
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
 
+/** Sochen Cloud (main/cloud.mjs): the connection, the cloud computer and the terminal. No token ever reaches a window. */
+export interface CloudTerminal {
+  open: boolean;
+  mode: "view" | "control" | null;
+  status: "connecting" | "open" | "cut" | "closed";
+  note: string | null;
+}
+export interface CloudView {
+  enabled: boolean;
+  connected: boolean;
+  connectedAt: string | null;
+  keyring: { ok: boolean; weak?: boolean; fallback?: boolean; reason: string | null };
+  terminal: CloudTerminal;
+}
+export interface CloudCredits {
+  credits: number;
+  plan: string;
+  spent_today: number;
+  spent_today_with_running: number;
+  daily_cap: number;
+}
+export interface CloudComputer {
+  exists: boolean;
+  /** none, creating, running, sleeping, stopped. */
+  state: string;
+  idle_stop_minutes: number;
+}
+export type CloudTerminalEvent = { type: "data"; bytes: Uint8Array } | { type: "state"; terminal: CloudTerminal };
+
 /** The in-app browser (main/browser.mjs). Main owns the tabs; the page draws the interface and sends what the person did. */
 export interface BrowserTab {
   id: number;
@@ -1348,6 +1377,20 @@ export interface Bridge {
   slackPostResult(id: string): Result<{ text: string }>;
   slackPostSummary(id: string, text: string): Result<{ text: string }>;
   slackAuto(id: string, on: boolean): Result;
+  cloud(): Result<{ cloud: CloudView }>;
+  cloudConnect(): Result<{ cloud: CloudView }>;
+  cloudDisconnect(): Result<{ cloud: CloudView }>;
+  cloudCredits(): Result<{ credits: CloudCredits }>;
+  cloudComputer(): Result<{ computer: CloudComputer }>;
+  cloudStart(): Result<{ computer: object }>;
+  cloudStop(): Result<{ computer: object }>;
+  /** Opens the terminal: "view" first; "control" only from the person's click. */
+  cloudTerminalOpen(mode: "view" | "control", cols: number, rows: number): Result<{ terminal: CloudTerminal }>;
+  cloudTerminalInput(data: string): Result<{ sent: boolean }>;
+  cloudTerminalResize(cols: number, rows: number): Result<{ sent: boolean }>;
+  cloudTerminalClose(): Result;
+  cloudOpenLink(url: string): Result<{ opened: boolean }>;
+  onCloudTerminal(fn: (event: CloudTerminalEvent) => void): () => void;
   slackApp(): Result<{ app: SlackApp }>;
   slackAppToken(token: string): Result<{ app: SlackApp }>;
   slackAppListen(on: boolean): Result<{ app: SlackApp }>;

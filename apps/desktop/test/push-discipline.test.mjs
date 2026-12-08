@@ -27,6 +27,8 @@ const READS = new Set([
   "team:savePatch", "team:copyResult", "agents:describe", "agents:openDocs", "copy", "hooks:plan", "needs:all", "task:copyFileDiff",
   "app:openLicences", "app:openReleases", "git:openInstall", "workflows:example", "handoff:draft", "handoff:get",
   "ci:task", "ci:repo", "ci:openLink", "slack:preview", "slack:confirm", "slack:task", "task:switchPreview", "slack:app", "slack:offer", "slack:status",
+  // Sochen Cloud: reads, and a terminal that streams to its own channel (cloud-terminal), never the board's state.
+  "cloud:view", "cloud:credits", "cloud:computer", "cloud:terminal:open", "cloud:terminal:input", "cloud:terminal:resize", "cloud:terminal:close", "cloud:openLink",
   // The browser pushes its own state to its own page (browser.mjs), never the board's.
   "browser:state", "browser:open", "browser:do", "browser:bounds", "browser:answer", "browser:settings", "browser:history",
   "agentbrowser:do", "agentbrowser:bounds", "agentbrowser:settings", "agentbrowser:record",

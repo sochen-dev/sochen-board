@@ -59,6 +59,9 @@ export const DEFAULTS = {
   // ({ userId, teamId, at }), confirmed with a one-time code. Never a token: the app-level token is in the keyring.
   // Changed only through the slack:* calls.
   slackMentions: { listen: false, link: null },
+  // Sochen Cloud (cloud.mjs): whether the board is connected, and when. Never a token or the install key: those are in the keyring.
+  // Changed only through the cloud:* calls.
+  cloud: { connected: false, connectedAt: null, keyRegistered: false },
   // Repos whose tasks teammates see (title, status, files touched...). Off for every repo until chosen.
   teamSharedRepos: [],
   // Linux without a keyring: keep team secrets with a fixed key, only once the person chose that.

@@ -92,6 +92,38 @@ test("requests: a form to a public site is asked about, anywhere else it is free
   assert.equal(judge({ url: "http://localhost:5173/form", method: "POST", resourceType: "mainFrame" }).action, "allow");
 });
 
+test("requests: a page of a public origin the person has not allowed for this task is asked about, once per exact origin; pieces of pages are not", () => {
+  const allowed = new Set(["https://ok.example"]);
+  const j = (url, over = {}) => judge({ url, resourceType: "mainFrame", allowedOrigins: allowed, ...over });
+  assert.deepEqual(j("https://new.example/a"), { action: "ask", kind: "navigate" });
+  assert.equal(j("https://ok.example/a?q=1").action, "allow");
+  assert.equal(j("https://www.ok.example/").action, "ask", "a sibling name is another origin");
+  assert.equal(j("https://ok.example:8443/").action, "ask", "so is another port");
+  assert.equal(j("https://ok.example/buy", { method: "POST" }).kind, "form", "a form still asks, even on an allowed origin");
+  assert.equal(j("https://cdn.example/lib.js", { resourceType: "script" }).action, "allow");
+  assert.equal(j("https://embed.example/", { resourceType: "subFrame" }).action, "allow");
+  assert.equal(j("http://localhost:5173/").action, "allow", "the task's own dev server is never asked about");
+  assert.equal(j("https://x.com/").action, "block", "a site that is off is refused, not asked about");
+  assert.equal(j("https://192.168.0.2/").action, "block");
+});
+
+test("the network layer: a new site is held for the person; a yes allows that origin, a no loads nothing", async () => {
+  const allowed = new Set();
+  const asked = [];
+  const make = (answer) => {
+    const ses = fakeSession();
+    configureAgentSession(ses, fakeHost({ allowedOrigins: () => allowed, askForm: async (d, _t, kind) => (asked.push([kind, d.url]), answer) }));
+    return ses;
+  };
+  const nav = { url: "https://new.example/x", resourceType: "mainFrame" };
+  assert.equal((await request(make(false), nav)).cancel, true);
+  assert.deepEqual(asked, [["navigate", "https://new.example/x"]]);
+  assert.equal((await request(make(true), nav)).cancel, false);
+  allowed.add("https://new.example");
+  assert.equal((await request(make(false), nav)).cancel, false, "an allowed origin is not asked again");
+  assert.equal(asked.length, 2);
+});
+
 test("requests: with public sites off, only the dev server's own page may pull pieces from elsewhere", () => {
   const off = { ...AGENT_BROWSER_DEFAULTS, publicSites: false };
   assert.equal(judge({ url: "https://cdn.example/lib.js", resourceType: "script", top: "http://localhost:5173/", settings: off }).action, "allow");

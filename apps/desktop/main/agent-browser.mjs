@@ -24,13 +24,14 @@
  *
  * Electron is passed in (`electron`), so the module reads like plain code.
  */
+import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  BUILT_IN_DENY, MAX_RECORDS_PER_TASK, MAX_TABS_PER_TASK, MAX_TABS_TOTAL, agentNavigation, agentPartition, cleanAgentBrowserSettings, devOriginsOf, fencePage, formFields, formQuestion, oneLine, readText, shownUrl, toolArgs, toolsOn,
+  BUILT_IN_DENY, MAX_RECORDS_PER_TASK, MAX_TABS_PER_TASK, MAX_TABS_TOTAL, agentNavigation, agentPartition, cleanAgentBrowserSettings, devOriginsOf, fencePage, formFields, formQuestion, navigateQuestion, oneLine, readText, shownUrl, toolArgs, toolsOn,
 } from "./agent-browser-policy.mjs";
-import { DISARM, DOC_START, PEEK, SCROLL_STATE, SNAPSHOT, WORLD_NAME, arm, locate, scrollEdge, selectContents } from "./agent-browser-page.mjs";
+import { DISARM, DOC_START, PEEK, SCROLL_STATE, SHOT_CHECK, SNAPSHOT, WORLD_NAME, arm, chooseOption, locate, scrollEdge, selectContents } from "./agent-browser-page.mjs";
 import { configureAgentSession } from "./agent-browser-session.mjs";
 import { sessionViolation } from "./browser-session.mjs";
 import { shownOrigin } from "./browser-policy.mjs";
@@ -190,7 +191,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     const id = String(taskId);
     let t = tasks.get(id);
     if (!t && create) {
-      t = { id, ses: null, tabs: new Map(), stopped: false, shots: 0, folder: join(dataDir, "agent-browser", id.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 64))};
+      t = { id, ses: null, nonce: randomBytes(6).toString("hex"), allowed: new Set(), tabs: new Map(), stopped: false, shots: 0, folder: join(dataDir, "agent-browser", id.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 64))};
       tasks.set(id, t);
     }
     return t ?? null;
@@ -199,7 +200,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
   /** The task's session, made once, with every handler set before any tab loads. */
   function sessionOf(task) {
     if (task.ses) return task.ses;
-    const ses = electronSession.fromPartition(agentPartition(task.id));
+    const ses = electronSession.fromPartition(agentPartition(task.id, task.nonce));
     configureAgentSession(
       ses,
       {
@@ -211,12 +212,13 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
         devOrigins: () => devOriginsOf(taskInfo(task.id)?.run),
         boardPorts,
         settings,
+        allowedOrigins: () => task.allowed,
         live: () => !task.stopped && toolsOn(settings()),
         resolve: async (name) => {
           const r = await ses.resolveHost(name, { cacheUsage: "allowed" });
           return (r?.endpoints ?? []).map((e) => e.address);
         },
-        askForm: (details, tab) => askForm(task, tab, details),
+        askForm: (details, tab, kind) => askForm(task, tab, details, kind),
         blocked: (tab, info) => noteBlocked(tab, info),
         refused: (tab, what) => note(tab, `Refused: ${what}.`),
         trace: process.env.SOCHEN_BROWSER_TRACE && !packaged ? (d, verdict) => log(`agent browser request ${d.method} ${String(d.url).slice(0, 120)} [${d.resourceType}] tab=${d.webContentsId ?? "none"} ${verdict}`) : undefined,
@@ -258,16 +260,26 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
 
   // ── Forms that wait for the person ─────────────────────────────────
 
-  function askForm(task, tab, details) {
-    const body = (details.uploadData ?? []).map((d) => (d.bytes ? Buffer.from(d.bytes).toString("utf8").slice(0, 20_000) : d.file ? "(a file)" : "")).join("");
-    const bytes = (details.uploadData ?? []).reduce((n, d) => n + (d.bytes?.length ?? 0), 0);
+  function askForm(task, tab, details, kind = "form") {
     const info = taskInfo(task.id);
-    const q = formQuestion({ taskName: info?.name ?? "A task", url: details.url, fields: formFields(body, { secretNames: tab.secretNames }), bytes });
+    let q;
+    if (kind === "navigate") q = navigateQuestion({ taskName: info?.name ?? "A task", url: details.url });
+    else {
+      const body = (details.uploadData ?? []).map((d) => (d.bytes ? Buffer.from(d.bytes).toString("utf8").slice(0, 20_000) : d.file ? "(a file)" : "")).join("");
+      const bytes = (details.uploadData ?? []).reduce((n, d) => n + (d.bytes?.length ?? 0), 0);
+      q = formQuestion({ taskName: info?.name ?? "A task", url: details.url, fields: formFields(body, { secretNames: tab.secretNames }), bytes });
+    }
+    let origin = "";
+    try {
+      origin = new URL(details.url).origin;
+    } catch {
+      // not an address: a refusal, below
+    }
     return new Promise((resolve) => {
       const id = `f${++formSeq}`;
       const timer = setTimeout(() => decide(id, false), FORM_MS);
       timer.unref?.();
-      forms.set(id, { id, taskId: task.id, tabId: tab.id, since: new Date(now()).toISOString(), ...q, agent: info?.agent ?? null, resolve, timer });
+      forms.set(id, { id, kind, origin, taskId: task.id, tabId: tab.id, since: new Date(now()).toISOString(), ...q, agent: info?.agent ?? null, resolve, timer });
       tab.waitingForm = id;
       onNeeds();
       push();
@@ -282,7 +294,9 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     clearTimeout(f.timer);
     const tab = allTabs.get(f.tabId);
     if (tab?.waitingForm === id) tab.waitingForm = null;
-    if (tab) note(tab, allow ? `The person allowed the form to ${f.host} to be sent.` : `The person did not allow the form to ${f.host}; nothing was sent.`);
+    // A yes to a new site allows that exact origin for this task, until it ends.
+    if (allow && f.kind === "navigate" && f.origin) tasks.get(f.taskId)?.allowed.add(f.origin);
+    if (tab) note(tab, f.kind === "navigate" ? (allow ? `The person allowed ${f.host} to be opened.` : `The person did not allow ${f.host} to be opened; nothing was loaded.`) : allow ? `The person allowed the form to ${f.host} to be sent.` : `The person did not allow the form to ${f.host}; nothing was sent.`);
     f.resolve(allow === true);
     onNeeds();
     push();
@@ -625,7 +639,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
   async function inWorld(tab, expression, { within = 8_000 } = {}) {
     let timer;
     const late = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(tab.waitingForm ? "a form this page is sending waits for the person's OK" : "the page did not answer in time")), within);
+      timer = setTimeout(() => reject(new Error(tab.waitingForm ? "something this page is doing waits for the person's OK" : "the page did not answer in time")), within);
       timer.unref?.();
     });
     try {
@@ -662,7 +676,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     const facts = { url: shownUrl(tab.contents?.getURL?.() || tab.url), title: oneLine(tab.title, 200), ...extra };
     const lines = [`tab ${tab.id}`];
     if (failure) lines.push(`The page did not load: ${failure.title}. ${failure.message}`);
-    if (tab.waitingForm) lines.push("A form this page is sending waits for the person's OK in Needs you. Nothing was sent. Finish the turn, or read the tab again later.");
+    if (tab.waitingForm) lines.push(forms.get(tab.waitingForm)?.kind === "navigate" ? "This tab waits for the person's OK in Needs you to open a site that is new for this task. Nothing was loaded. Finish the turn, or read the tab again later." : "A form this page is sending waits for the person's OK in Needs you. Nothing was sent. Finish the turn, or read the tab again later.");
     for (const n of notes) lines.push(n);
     lines.push("", fencePage(JSON.stringify(facts, null, 2)));
     return plain(lines.join("\n"));
@@ -852,10 +866,18 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
 
   async function select(task, tab, { ref, value }) {
     await wake(task, tab);
-    const { found, problem } = await find(tab, ref, "select", value);
+    // PROPOSE: the script that finds the box checks it can be used and has the option. PERFORM: a second step re-checks the box as it is now, and only then chooses.
+    const { problem } = await find(tab, ref, "select", value);
     if (problem) return problem;
+    let done;
+    try {
+      done = await inWorld(tab, chooseOption(ref, tab.snap, value));
+    } catch (err) {
+      return fail(`The page could not be used: ${err.message}`);
+    }
+    if (!done || done.error) return fail(whyNot(done ?? {}));
     await settle(tab, 1_500);
-    return report(tab, { chose: found.chose });
+    return report(tab, { chose: done.chose });
   }
 
   async function scroll(task, tab, { direction }) {
@@ -887,6 +909,14 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
 
   async function screenshot(task, tab) {
     await wake(task, tab);
+    // No picture while something that must not be pictured is in view: the picture would show it whatever the page's text says.
+    let check = null;
+    try {
+      check = await inWorld(tab, SHOT_CHECK);
+    } catch (err) {
+      return fail(`The picture could not be checked first, so none was taken: ${err.message}`);
+    }
+    if (!check || check.masked > 0 || check.frames > 0) return fail(check?.masked > 0 ? "No picture: a password, code or card field is in view. Agents are never shown those. Scroll it out of view, or use browser_read." : check?.frames > 0 ? "No picture: a frame from another site (a payment box, an embed) is in view, and its contents cannot be checked. Scroll it out of view, or use browser_read." : "No picture: the page could not be checked first.");
     let image;
     try {
       image = await tab.contents.capturePage(undefined, { stayHidden: true, stayAwake: true });
@@ -914,21 +944,60 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     return plain(`${rows.length} tab(s)\n\n${fencePage(JSON.stringify(rows, null, 2))}`);
   }
 
-  /** The size and place of an answer, for the task's record: never the page's words, and never what was typed. */
+  /**
+   * The read record: for each task, what the browser handed back to its agent, which goes on to the agent's vendor with
+   * the rest of the conversation. Sizes and places only, never the page's words or what was typed. Kept for the task's
+   * page while the app runs (and in the journal, through onRecord); it outlives the task's tabs.
+   */
+  const ledger = new Map();
+  const ledgerOf = (taskId) => {
+    const id = String(taskId);
+    let l = ledger.get(id);
+    if (!l) {
+      if (ledger.size >= 200) ledger.delete(ledger.keys().next().value);
+      l = { reads: 0, actions: 0, pictures: 0, textChars: 0, pictureBytes: 0, refused: 0, sites: new Map(), recent: [] };
+      ledger.set(id, l);
+    }
+    return l;
+  };
+
   function recorded(taskId, name, input, result, tab) {
     try {
-      const size = (result.content ?? []).reduce((n, c) => n + (c.type === "text" ? c.text.length : (c.data?.length ?? 0)), 0);
+      const text = (result.content ?? []).reduce((n, c) => n + (c.type === "text" ? c.text.length : 0), 0);
+      const picture = (result.content ?? []).reduce((n, c) => n + (c.type === "image" ? (c.data?.length ?? 0) : 0), 0);
+      const size = text + picture;
       let url = tab?.contents?.getURL?.() || tab?.url || input?.url || "";
+      let origin = "";
       try {
         const u = new URL(url);
         url = `${u.origin}${u.pathname}`;
+        origin = u.origin;
       } catch {
         // no address
       }
-      onRecord({ taskId: String(taskId), op: name.replace(/^browser_/, ""), tabId: tab?.id ?? input?.tabId ?? null, url: String(url).slice(0, 300), size, ok: !result.isError });
+      const op = name.replace(/^browser_/, "");
+      const l = ledgerOf(taskId);
+      if (op === "read") l.reads += 1;
+      else if (op === "screenshot" && picture) l.pictures += 1;
+      else if (op !== "tabs" && op !== "close") l.actions += 1;
+      if (result.isError) l.refused += 1;
+      l.textChars += text;
+      l.pictureBytes += picture;
+      if (origin) l.sites.set(origin, (l.sites.get(origin) ?? 0) + 1);
+      if (l.sites.size > 50) l.sites.delete(l.sites.keys().next().value);
+      l.recent.push({ at: new Date(now()).toISOString(), op, url: String(url).slice(0, 300), chars: text, pictureBytes: picture, ok: !result.isError });
+      if (l.recent.length > 60) l.recent.shift();
+      onRecord({ taskId: String(taskId), op, tabId: tab?.id ?? input?.tabId ?? null, url: String(url).slice(0, 300), size, ok: !result.isError });
     } catch {
       // a record that cannot be made never stops a tool
     }
+  }
+
+  /** What one task's browser handed its agent so far: for the task's page. */
+  function record(taskId) {
+    const l = ledger.get(String(taskId));
+    if (!l) return { empty: true, agent: taskInfo(taskId)?.agent ?? null };
+    return { empty: false, agent: taskInfo(taskId)?.agent ?? null, reads: l.reads, actions: l.actions, pictures: l.pictures, refused: l.refused, textChars: l.textChars, pictureBytes: l.pictureBytes, sites: [...l.sites].map(([origin, n]) => ({ origin, n })), recent: [...l.recent].reverse() };
   }
 
   /**
@@ -999,16 +1068,31 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
 
   // ── The person's calls ─────────────────────────────────────────────
 
-  /** Close a task's tabs and make its tools refuse, until the person lets it browse again. */
-  function stop(taskId) {
+  /** Everything the task's session holds goes: cookies, storage, cache, saved auth, open connections. */
+  async function wipeSession(task) {
+    if (!task.ses) return;
+    try {
+      await task.ses.clearStorageData();
+      await task.ses.clearCache();
+      await task.ses.clearAuthCache();
+      await task.ses.closeAllConnections();
+    } catch (err) {
+      log(`agent browser: clearing a task's session: ${err.message}`);
+    }
+  }
+
+  /** Close a task's tabs, clear its session and make its tools refuse, until the person lets it browse again. */
+  async function stop(taskId) {
     const task = taskState(taskId, { create: true });
     task.stopped = true;
     // Revoking comes first: a read in flight returns nothing, and the connection must start again.
     revokeTask(task.id);
     dropFormsOf((f) => f.taskId === task.id);
     for (const tab of [...task.tabs.values()]) closeTab(task, tab);
+    task.allowed.clear();
     onNeeds();
     push();
+    await wipeSession(task);
     return {};
   }
 
@@ -1033,16 +1117,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     }
     task.tabs.clear();
     rmSync(task.folder, { recursive: true, force: true });
-    if (task.ses) {
-      try {
-        await task.ses.clearStorageData();
-        await task.ses.clearCache();
-        await task.ses.clearAuthCache();
-        await task.ses.closeAllConnections();
-      } catch (err) {
-        log(`agent browser: clearing a task's session: ${err.message}`);
-      }
-    }
+    await wipeSession(task);
     layout();
     onNeeds();
     push();
@@ -1079,6 +1154,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     return {
       settings: s,
       builtIn: BUILT_IN_DENY,
+      records: Object.fromEntries([...ledger].map(([id, l]) => [id, { reads: l.reads, actions: l.actions, pictures: l.pictures, textChars: l.textChars }])),
       tasks: [...tasks.values()]
         .filter((t) => t.tabs.size > 0 || t.stopped)
         .map((t) => ({
@@ -1114,6 +1190,7 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     saveSettings: saveAgentSettings,
     pending,
     decide,
+    record,
     endTask,
     settings,
     /** For checks: every live agent tab's contents id and the task it belongs to. */

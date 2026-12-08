@@ -55,24 +55,32 @@ release; please update before reporting.
 - **The browser.** Tabs are sandboxed pages in a separate in-memory
   session, with no access to the app, to the board's own ports or (unless
   you allow a site) to your local network. Logins are forgotten when you
-  quit, and agents cannot see or drive it. See [the browser](docs/guide/browser.md).
+  quit, and agents cannot see or drive your tabs or your logins. See [the browser](docs/guide/browser.md).
 - **Agents browsing on their own.** An agent can open pages through ten
   tools on the same per-task MCP server as the inbox, and only in tabs of
-  its own: a private in-memory session for each task, with none of your
-  logins, thrown away when the task ends. At the network layer it is held
+  its own, in tasks you started yourself (not workflow steps, factories,
+  schedules, queues, handoffs, messages, teammates or restarts): a private
+  in-memory session for each task under a fresh random name, with none of
+  your logins, cleared when the task ends or you press Stop. At the network layer it is held
   to https on public sites and the task's own dev server; the board's ports,
   other loopback services and private ranges are refused (even behind a
   public name), certificate errors cannot be bypassed, downloads, external
   app links and every permission are refused, and sites whose terms forbid
   automated use (x.com, twitter.com, linkedin.com, facebook.com,
-  instagram.com, and any you add) are never opened. A form sent to any
-  other origin waits for your OK in Needs you. What the agent reads is
-  fenced as information; passwords, codes, card fields and cross-origin
-  frames are never read or typed into; there is no tool for cookies,
+  instagram.com, and any you add) are never opened. A public site that is new
+  for the task, and any form sent to a public site, wait for your OK in Needs
+  you, with no setting to turn that off. What the agent reads is fenced as
+  information; passwords, codes, card fields and cross-origin frames are never
+  read (a masked field is reported only as filled or empty) or typed into, and
+  no picture is taken while one is in view; every click and key is checked
+  again inside the page's own event against the element that was read; there is no tool for cookies,
   storage, raw HTML, script or developer tools, and no control port. Each
   connection to the tools holds the task's browser by a session the server
-  issued to the first holder of the task's token, and Stop, the task's end
-  or an agent restart ends it. See
+  issued to the first holder of the task's token (it is kept in memory, never
+  in a file), each call names one tab of its own task, and Stop, the task's
+  end or an agent restart ends it. What the browser handed the agent (page
+  text, pictures, sites) is shown on the task and goes on to the agent's
+  vendor. See
   [Agents browsing on their own](docs/guide/browser.md#agents-browsing-on-their-own).
 - **No telemetry.** The app makes one connection by default: the daily
   update check, a plain request to GitHub Releases that carries no ID
@@ -88,7 +96,14 @@ release; please update before reporting.
   changes its answer in between is a gap that remains. An agent's tab runs
   as you on your computer, so the same-user limit of the browser applies. A
   page's popup is made into a tab inside the cap, but its first scripts may
-  run before the board's checks are in place in it.
+  run before the board's checks are in place in it. The check inside a click
+  proves which element was clicked and what it was labelled, not what the
+  page does next; masking and the token scrubber go by field names, types and
+  well-known secret shapes and will miss some. Agents run as you: another
+  process of yours (including an agent in another task) can be able to read
+  this app's memory on some systems, and files and environments you can read.
+  The browser's per-task session id keeps a stolen token from working; it is
+  not a defence against that.
 - The packaged app is built with Electron's hardening fuses (encrypted
   cookie store, no `NODE_OPTIONS`, no `--inspect`, nothing loaded outside
   the app archive, archive integrity check on Windows). One stays off:

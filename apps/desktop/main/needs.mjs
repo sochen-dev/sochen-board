@@ -291,13 +291,18 @@ export function testCommandItem(p) {
   };
 }
 
-/** A form an agent's page wants to send to a public site: what it would send, and nothing sent until the person says. */
+/**
+ * Something an agent's browser holds for the person: a form its page wants to send to a public site, or a first visit to a
+ * site that is new for the task. Nothing is sent or loaded until the person says. Built by the board, from what the page
+ * is about to do; no agent-written text is in it.
+ */
 export function browserFormItem(f) {
+  const nav = f.kind === "navigate";
   return {
     key: `browserform:${f.id}`,
     source: "browserform",
     id: f.id,
-    name: `Form to ${f.host}`,
+    name: nav ? `Open ${f.host}` : `Form to ${f.host}`,
     tier: 0,
     since: f.since,
     kind: "browserform",
@@ -306,16 +311,18 @@ export function browserFormItem(f) {
     agentLabel: f.agent ?? "Agent",
     project: null,
     command: f.command,
-    detail: "Nothing has been sent. The page is waiting, and the form is dropped if you do not answer in a few minutes. Passwords and anything named like a secret are not shown. This browser holds no sign-ins, so what is sent is anonymous: what you see here, and your computer's address.",
-    state: "send?",
-    chips: [{ text: "nothing sent until you answer", tone: "plain" }],
+    detail: nav
+      ? "Nothing has been loaded. The tab waits, and the request is dropped if you do not answer in a few minutes. Yes opens this one site (its exact address, scheme and port) for this task until the task ends; a link or redirect to any other site asks again. This browser holds no sign-ins, so the site sees an anonymous visitor from your computer's address."
+      : "Nothing has been sent. The page is waiting, and the form is dropped if you do not answer in a few minutes. Passwords and anything named like a secret are not shown. This browser holds no sign-ins, so what is sent is anonymous: what you see here, and your computer's address.",
+    state: nav ? "open?" : "send?",
+    chips: [{ text: nav ? "nothing loaded until you answer" : "nothing sent until you answer", tone: "plain" }],
     reply: false,
     note: null,
     failing: [],
     queue: [],
     actions: [
-      { id: "formDeny", label: "Don't send" },
-      { id: "formSend", label: "Send it" },
+      { id: "formDeny", label: nav ? "Don't open it" : "Don't send" },
+      { id: "formSend", label: nav ? "Open it" : "Send it" },
     ],
   };
 }

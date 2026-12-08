@@ -47,7 +47,8 @@ const RESOLVE_TTL_MS = 30_000;
  *   boardPorts()           ports the board listens on
  *   settings()             the agent browser's settings now
  *   resolve(host)          addresses a name points at, or null
- *   askForm(details, tab)  holds a form submission for the person; resolves true to send it
+ *   allowedOrigins()      Set of public origins the person allowed for this task (a page of another origin waits for them)
+ *   askForm(details, tab, kind)  holds a form submission ("form") or a first visit to a new site ("navigate") for the person; resolves true to go on
  *   blocked(tab, info)     told when a request was cancelled, for the agent's next answer
  *   refused(tab, what)     told when a permission or download was refused
  *   live()                 whether this task may browse now (false once the person stopped it)
@@ -127,16 +128,16 @@ export function configureAgentSession(ses, host, { log = () => {}, now = Date.no
     const needsLookup = addressClass(hostname) === "public" && /^https?:|^wss?:/i.test(url);
     const targetClass = needsLookup ? await classOf(hostname) : null;
     const top = details.resourceType === "mainFrame" ? url : tab.url;
-    const verdict = agentRequest({ url, method: details.method, resourceType: details.resourceType, top, devOrigins, boardPorts: ports, targetClass, settings: host.settings() });
+    const verdict = agentRequest({ url, method: details.method, resourceType: details.resourceType, top, devOrigins, allowedOrigins: host.allowedOrigins?.() ?? null, boardPorts: ports, targetClass, settings: host.settings() });
     if (verdict.action === "block") {
       host.blocked?.(tab, { ...verdict, url, resourceType: details.resourceType });
       return { cancel: true, reason: verdict.reason };
     }
     if (verdict.action === "ask") {
-      const send = await host.askForm(details, tab);
+      const send = await host.askForm(details, tab, verdict.kind);
       if (!send) {
-        host.blocked?.(tab, { why: "form", reason: "the person did not allow this form to be sent", url, resourceType: details.resourceType });
-        return { cancel: true, reason: "form not allowed" };
+        host.blocked?.(tab, { why: verdict.kind, reason: verdict.kind === "navigate" ? "the person did not allow this site to be opened" : "the person did not allow this form to be sent", url, resourceType: details.resourceType });
+        return { cancel: true, reason: `${verdict.kind} not allowed` };
       }
     }
     return { cancel: false };

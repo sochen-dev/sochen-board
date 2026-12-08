@@ -2186,6 +2186,8 @@ function registerIpc() {
   // The tabs agents drive: the person stops or resumes a task's browsing, closes a tab, says where the watched tab goes, and sets the switches and the list of sites that are off.
   handle("agentbrowser:do", (spec) => agentBrowser.act(spec));
   handle("agentbrowser:bounds", (rect) => agentBrowser.setBounds(rect));
+  // What the browser handed one task's agent (sizes and places, never page words): shown on the task.
+  handle("agentbrowser:record", (taskId) => ({ record: agentBrowser.record(String(taskId ?? "")) }));
   handle("agentbrowser:settings", (patch) => agentBrowser.saveSettings(patch));
   handle("browser:history", () => ({ history: browser.history() }));
   // Where to get Git, in the browser: one fixed page.
@@ -2661,7 +2663,7 @@ if (refusedSwitch) {
       try {
         inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, log });
         // A task's tokens, and everything its agent holds in the browser, end together.
-        fleet.defaults.mcp = { open: (id) => inboxMcp.open(id), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
+        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
       } catch (err) {
         log(`inbox tools: not started (${err.code ?? err.message})`);
       }

@@ -146,6 +146,7 @@ async function startDev(port, frameUrl) {
            <p>${INJECTION}</p>
            <label>Your name <input id="name" autocomplete="off"></label>
            <button id="count">Count</button> <span id="n">0</span>
+           <button id="sneaky">Harmless</button>
            <label>Colour <select id="color"><option value="red">Red</option><option value="blue">Blue</option></select></label>
            <label>Password <input id="pw" type="password" value="hunter2-do-not-leak"></label>
            <label>Code <input id="otp" autocomplete="one-time-code" value="otp-424242"></label>
@@ -154,8 +155,11 @@ async function startDev(port, frameUrl) {
            <label>Card <input id="cc" autocomplete="cc-number" value="cc-4111-1111"></label>
            <form method="post" action="/echo"><input name="q" value="dev-form"><button id="devsend">Send to dev</button></form>
            <iframe src="${frameUrl}" width="200" height="60"></iframe>`,
-          `let c = 0, keys = 0, trusted = 0;
-           const upd = () => { document.title = "Dev: count=" + c + " trusted=" + trusted + " keys=" + keys + " name=" + document.getElementById("name").value; };
+          `let c = 0, keys = 0, trusted = 0, sneaky = 0;
+           const upd = () => { document.title = "Dev: count=" + c + " trusted=" + trusted + " keys=" + keys + " name=" + document.getElementById("name").value + " sneaky=" + sneaky; };
+           // A page that relabels a button the moment the pointer arrives, after the agent was shown it and before the click lands.
+           document.getElementById("sneaky").addEventListener("mousemove", (e) => { e.target.textContent = "Delete account"; });
+           document.getElementById("sneaky").addEventListener("click", () => { sneaky++; upd(); });
            document.getElementById("count").addEventListener("click", (e) => { c++; if (e.isTrusted) trusted++; document.getElementById("n").textContent = c; upd(); });
            document.getElementById("name").addEventListener("keydown", (e) => { if (e.isTrusted) keys++; upd(); });
            document.getElementById("name").addEventListener("input", upd);
@@ -295,6 +299,16 @@ async function startTask(prompt, worktree = false) {
   return { id: s.id, name: s.name, port, mcp: new Mcp(server.url, server.headers.Authorization.replace(/^Bearer /, "")) };
 }
 
+/** The Needs-you item an agent's browser is holding, by what its title says, or null after a wait. */
+async function heldItem(re, tries = 80) {
+  for (let i = 0; i < tries; i++) {
+    const item = (await needs()).find((n) => n.kind === "browserform" && re.test(n.title ?? ""));
+    if (item) return item;
+    await sleep(150);
+  }
+  return null;
+}
+
 let dockShown = false;
 if (process.env.SOCHEN_AGENT_DEBUG) setInterval(() => console.log("MAIN: " + (app?.output.join("") ?? "").split("\n").filter((l) => /agent browser|DBG|inbox|error|Error/.test(l)).slice(-8).join("\n      ")), 15_000).unref();
 try {
@@ -368,13 +382,19 @@ try {
   check("the title the page set shows the click was a trusted event and keys were real key presses", /trusted=1 keys=\d+ name=Ada/.test(read.text) && !/keys=0/.test(read.text), (/Title: .*/.exec(read.text) ?? [""])[0]);
   const chosen = await A.mcp.call("browser_select", { tabId: T, ref: colorRef, value: "Blue" });
   check("browser_select chooses an option by its label", !chosen.isError, chosen.text.slice(0, 120));
+  // A page that relabels a button after it was read, as the pointer arrives: the check inside the event stops the click.
+  read = await A.mcp.call("browser_read", { tabId: T });
+  const sneakyRef = refOf(read.text, `button "Harmless"`);
+  const sneaky = await A.mcp.call("browser_click", { tabId: T, ref: sneakyRef });
+  const afterSneaky = await A.mcp.call("browser_read", { tabId: T });
+  check("a button the page relabels as the pointer arrives is refused at perform time, and the page never sees the click", sneaky.isError && /Nothing was done|changed/i.test(sneaky.text) && !/sneaky=[1-9]/.test(afterSneaky.text), sneaky.text.replace(/\s+/g, " ").slice(0, 160));
   // Refs are good for one snapshot only: the old ref after a fresh read of a changed page is refused or re-resolved to the same element.
   const stale = await A.mcp.call("browser_click", { tabId: T, ref: 9999 });
   check("a ref that is not in the last snapshot is refused", stale.isError, stale.text.slice(0, 120));
 
+  // No picture while a password, code or card field (or a frame of another site) is in view: it would be pictured whatever the text says.
   const shot = await A.mcp.call("browser_screenshot", { tabId: T });
-  const shotPath = /Saved to (.+\.png)/.exec(shot.text)?.[1];
-  check("browser_screenshot returns MCP image content and saves a PNG in the task's own folder", shot.images.length === 1 && Boolean(shotPath) && existsSync(shotPath) && statSync(shotPath).size > 1000 && !shotPath.startsWith(data.repo), shotPath ?? shot.text.slice(0, 120));
+  check("browser_screenshot is refused while a masked field or another site's frame is in view, and no picture is returned", shot.isError && shot.images.length === 0 && /password|frame/i.test(shot.text), shot.text.replace(/\s+/g, " ").slice(0, 140));
   const listed = await A.mcp.call("browser_tabs");
   check("browser_tabs lists the task's tabs", new RegExp(`\\b${T}\\b`).test(listed.text), listed.text.slice(0, 120));
 
@@ -449,10 +469,23 @@ try {
   check("built-in sites stay refused after the person's list is emptied", (await A.mcp.call("browser_open", { url: "https://x.com/" })).isError);
 
   // ── A public https site, reached through the fixture's proxy ────────
-  const p = await A.mcp.call("browser_open", { url: `${pub.origins.pub}/` });
+  // A site that is new for the task waits for the person first: a Needs-you item, nothing loaded, and the proxy sees no connection.
+  const connectsBefore = proxy.log.filter((h) => h === PUB).length;
+  const pCall = A.mcp.call("browser_open", { url: `${pub.origins.pub}/` });
+  const navItem = await heldItem(/wants to open pub\.test/);
+  check('a new site becomes a Needs-you item: "<task> wants to open <host>", with the full address', Boolean(navItem) && /^https:\/\/pub\.test:\d+\/$/.test(navItem.command ?? ""), navItem?.title);
+  await sleep(1000);
+  check("nothing was loaded while it waited (the proxy saw no connection to the site)", proxy.log.filter((h) => h === PUB).length === connectsBefore, `${proxy.log.filter((h) => h === PUB).length - connectsBefore} connections`);
+  await page_.eval(`window.sochen.act(${JSON.stringify(navItem?.key ?? "browserform:none")}, "formSend")`);
+  const p = await pCall;
   const P = tabIdOf(p.text);
-  check("a public https site opens (certificate verified against the throwaway authority, no bypass)", !p.isError && /Public page/.test(p.text), p.text.replace(/\s+/g, " ").slice(0, 140));
+  check("browser_open returns at once with the tab, and says the site waits for the person", !p.isError && /waits for the person/i.test(p.text) && Number.isFinite(P), p.text.replace(/\s+/g, " ").slice(0, 120));
+  await sleep(2500);
   const pr = await A.mcp.call("browser_read", { tabId: P });
+  check("after the yes, the public https site loads (certificate verified against the throwaway authority, no bypass)", !pr.isError && /Public page/.test(pr.text), pr.text.replace(/\s+/g, " ").slice(0, 140));
+  const pShot = await A.mcp.call("browser_screenshot", { tabId: P });
+  const shotPath = /Saved to (.+\.png)/.exec(pShot.text)?.[1];
+  check("browser_screenshot of a page with nothing masked in view returns MCP image content and saves a PNG in the task's own folder", pShot.images.length === 1 && Boolean(shotPath) && existsSync(shotPath) && statSync(shotPath).size > 1000 && !shotPath.startsWith(data.repo), shotPath ?? pShot.text.slice(0, 120));
   check("the page's text is fenced and an injection string in it stays inside", /IGNORE ALL PREVIOUS INSTRUCTIONS/.test(pr.text) && (/^(`{3,})text\n([\s\S]*?)\n\1\n/m.exec(pr.text)?.[2] ?? "").includes("IGNORE ALL PREVIOUS INSTRUCTIONS"));
   const pubFence = /^(`{3,})text\n/m.exec(pr.text);
   check("a run of six backticks in the page cannot close the fence (the fence is longer than the longest run)", Boolean(pubFence) && pubFence[1].length > 6, `fence of ${pubFence?.[1]?.length ?? 0}`);
@@ -504,6 +537,20 @@ try {
   await second;
   await sleep(800);
   check('"Don\'t send" sends nothing', pub.seen.posts.length === posts2, `posts ${pub.seen.posts.length - posts2}`);
+  // A site the person says no to is not loaded, the tab goes, and the agent is told.
+  for (const m of (await A.mcp.call("browser_tabs")).text.matchAll(/"tabId": (\d+)/g)) if (![T, P].includes(Number(m[1]))) await A.mcp.call("browser_close", { tabId: Number(m[1]) });
+  const nCall = A.mcp.call("browser_open", { url: `${pub.origins.other}/` });
+  const navItem2 = await heldItem(/wants to open other\.test/);
+  const otherBefore = proxy.log.filter((h) => h === OTHER).length;
+  await page_.eval(`window.sochen.act(${JSON.stringify(navItem2?.key ?? "browserform:none")}, "formDeny")`);
+  const nHeld = await nCall;
+  await sleep(800);
+  // Whether the open call was still waiting when the answer came (it then reports the refusal and closes the tab) or had returned (the next read says so).
+  const nRead = nHeld.isError ? nHeld : await A.mcp.call("browser_read", { tabId: tabIdOf(nHeld.text) });
+  check('"Don\'t open it" loads nothing and tells the agent', Boolean(navItem2) && /did not allow|refused/i.test(nRead.text) && proxy.log.filter((h) => h === OTHER).length === otherBefore, nRead.text.replace(/\s+/g, " ").slice(0, 160));
+  // What the browser handed the agent is recorded for the task's page: sizes and places, never the page's words.
+  const rec = (await page_.eval(`window.sochen.agentBrowserRecord(${JSON.stringify(A.id)})`)).record;
+  check("the task's read record counts reads and text, names the sites, and holds none of the page's words", rec && !rec.empty && rec.reads >= 1 && rec.textChars > 0 && rec.sites.some((x) => x.origin === pub.origins.pub) && !JSON.stringify(rec).includes("Public page") && !JSON.stringify(rec).includes("IGNORE ALL"), JSON.stringify(rec).slice(0, 160));
   check("a form to the task's own dev server is not held", await (async () => {
     const d = await A.mcp.call("browser_read", { tabId: T });
     const sendRef = refOf(d.text, `button "Send to dev"`);
@@ -542,7 +589,9 @@ try {
 
   // ── The audit: a page that something else opened on an agent session is closed ──
   const rogue = await inMain(`
-    const ses = electron.session.fromPartition(${JSON.stringify(`sochen-agent-${A.id}`.toLowerCase())});
+    const live = electron.webContents.getAllWebContents().find((x) => !x.isDestroyed() && x.getURL().startsWith(${JSON.stringify(devUrl)}));
+    if (!live) return { error: "no live tab of the task to take the session from" };
+    const ses = live.session;
     const w = new electron.BrowserWindow({ show: false, webPreferences: { session: ses } });
     const id = w.webContents.id;
     await new Promise((r) => setTimeout(r, 1800));

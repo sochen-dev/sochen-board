@@ -157,6 +157,7 @@ contextBridge.exposeInMainWorld("sochen", {
   browserHistory: call("browser:history"),
   agentBrowserDo: call("agentbrowser:do"),
   agentBrowserBounds: call("agentbrowser:bounds"),
+  agentBrowserRecord: call("agentbrowser:record"),
   agentBrowserSettings: call("agentbrowser:settings"),
   panelHeight: (height) => ipcRenderer.send("panel:height", height),
   openFull: (go) => ipcRenderer.send("view:full", go ?? null),

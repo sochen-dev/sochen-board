@@ -77,10 +77,14 @@ computer because of it: the sites the agent opens see your computer's
 address and the browser's name, like any browser, but none of your logins,
 cookies or history, because the session is private to the task, in memory,
 and thrown away when the task ends. A form sent to a site that is not the
-task's own dev server waits for your OK first. Pages an agent reads reach
-the agent's own service as part of its conversation, as anything it reads
-does. The task's journal keeps only the address, time, size and kind of what
-it read or did, never the page's words or what was typed. It is on by
+task's own dev server waits for your OK first, and so does a first visit to a
+public site that is new for the task. Pages an agent reads, and pictures of
+them, reach the agent's own service as part of its conversation, as anything
+it reads does: the task's **Browser** tab lists how many pages, how much text
+and how many pictures went that way, and from which sites. The journal keeps
+only the address, time, size and kind of what it read or did, never the page's
+words or what was typed. A task you did not start yourself (a workflow step,
+a schedule, a handoff) gets no browser. It is on by
 default and has two switches in the browser's settings (the task's own dev
 server, and public sites); both off, no tool is offered.
 

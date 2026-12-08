@@ -21,7 +21,7 @@ import { MAX_URL, addressClass, shownOrigin, tabNavigation } from "./browser-pol
 export const AGENT_PARTITION_PREFIX = "sochen-agent-";
 
 /** The session name for a task's tabs: letters, digits, dashes only, so a task id cannot reach for another name. */
-export const agentPartition = (taskId) => `${AGENT_PARTITION_PREFIX}${String(taskId).toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, 64)}`;
+export const agentPartition = (taskId, nonce = "") => `${AGENT_PARTITION_PREFIX}${String(taskId).toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, 64)}${nonce ? `-${String(nonce).replace(/[^a-z0-9]/gi, "").slice(0, 16)}` : ""}`;
 
 /** True for a partition name made by agentPartition. */
 export const isAgentPartition = (name) => String(name ?? "").startsWith(AGENT_PARTITION_PREFIX) && !String(name).startsWith("persist:");
@@ -179,10 +179,13 @@ export function agentNavigation(url, { devOrigins = new Set(), settings = AGENT_
  *
  *  - "allow";
  *  - "block", with `why` ("board" | "private" | "scheme" | "https" | "denied" | "off") and a plain `reason`;
- *  - "ask": a form sent to a site that is not the task's dev server. The
- *    person decides; nothing is sent first.
+ *  - "ask", with `kind`: "form" (a form sent to a public site) or
+ *    "navigate" (a page of a public origin the person has not yet allowed
+ *    for this task, which `allowedOrigins` lists; null means none are held
+ *    back, for callers that do not track it). The person decides; nothing
+ *    is sent first.
  */
-export function agentRequest({ url, method = "GET", resourceType = "other", top = null, devOrigins = new Set(), boardPorts = [], targetClass = null, settings = AGENT_BROWSER_DEFAULTS }) {
+export function agentRequest({ url, method = "GET", resourceType = "other", top = null, devOrigins = new Set(), allowedOrigins = null, boardPorts = [], targetClass = null, settings = AGENT_BROWSER_DEFAULTS }) {
   let u;
   try {
     u = new URL(String(url));
@@ -207,7 +210,9 @@ export function agentRequest({ url, method = "GET", resourceType = "other", top 
     if (!frame && topOrigin && devOrigins.has(topOrigin) && settings.devServer) return { action: "allow" };
     return { action: "block", why: "off", reason: "the person turned off agents browsing public sites" };
   }
-  if (frame && String(method).toUpperCase() !== "GET") return { action: "ask" };
+  if (frame && String(method).toUpperCase() !== "GET") return { action: "ask", kind: "form" };
+  // A new site, whatever led to it (an address the agent gave, a link, a redirect): the person says yes first. Pieces of a page (images, scripts, frames inside it) are not navigations.
+  if (resourceType === "mainFrame" && allowedOrigins && !allowedOrigins.has(u.origin)) return { action: "ask", kind: "navigate" };
   return { action: "allow" };
 }
 
@@ -273,6 +278,17 @@ export function formQuestion({ taskName, url, fields, bytes = 0 }) {
   return { title: `"${taskName}" wants to submit a form to ${host}`, command: `${shown}\n${lines}`, host };
 }
 
+/** The Needs-you wording for a new site: the full address, and what saying yes allows. */
+export function navigateQuestion({ taskName, url }) {
+  let host = "";
+  try {
+    host = new URL(url).host;
+  } catch {
+    host = shownOrigin(url);
+  }
+  return { title: `"${taskName}" wants to open ${host}`, command: String(url ?? "").slice(0, 500), host };
+}
+
 // ── What an agent is told ────────────────────────────────────────────
 
 /** Characters a person cannot see, and the ones that reorder text: dropped from anything a page gives an agent. */
@@ -325,7 +341,7 @@ export function elementLine(e) {
   if (e.checked !== undefined && e.checked !== null) bits.push(e.checked ? "checked" : "unchecked");
   if (e.options?.length) bits.push(`options: ${e.options.map((o) => JSON.stringify(oneLine(o, 40))).join(", ")}`);
   if (e.disabled) bits.push("disabled");
-  if (e.masked) bits.push("masked: a password, code or card number; its value is not shown and it cannot be typed into");
+  if (e.masked) bits.push(`masked: a password, code or card number (${e.filled ? "filled" : "empty"}); its value is never shown and it cannot be typed into`);
   return `[${e.ref}] ${oneLine(e.role, 20)} ${JSON.stringify(oneLine(e.name, 100))}${bits.length ? ` ${bits.join(" ")}` : ""}`;
 }
 

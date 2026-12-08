@@ -1538,9 +1538,10 @@ export class Fleet extends EventEmitter {
     const parked = handoff ? this.parked.get(handoff) : null;
     const client = opts.context ?? null;
     const resumes = Boolean(opts.resume);
-    // Only tasks get the inbox tools: a workflow step's agent answers to its run.
+    // Only tasks get the inbox tools: a workflow step's agent answers to its run. `by` goes along so the browser tools
+    // are offered only to a task a person started.
     // A session that fails to construct leaves a token for no task, which the inbox refuses.
-    const inbox = step ? null : (opts.mcp?.open?.(id) ?? null);
+    const inbox = step ? null : (opts.mcp?.open?.(id, { by }) ?? null);
     const s = new AgentSession({
       id,
       name: name?.trim() || nameFromPrompt(prompt) || `${basename(worktree?.repo ?? cwd) || "agent"}-${++this.counter}`,

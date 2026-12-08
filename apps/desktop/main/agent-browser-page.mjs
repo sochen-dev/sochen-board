@@ -174,7 +174,7 @@ export const SNAPSHOT = `(() => {
     const name = S.nameOf(el);
     S.meta.push({ name, href: el.tagName === "A" ? el.href : undefined });
     const item = { ref, role: roleOf(el), name, disabled: Boolean(el.disabled || el.getAttribute("aria-disabled") === "true") };
-    if (masked) item.masked = true;
+    if (masked) { item.masked = true; item.filled = String(el.value ?? el.textContent ?? "").length > 0; }
     if (el.tagName === "A") item.href = el.href;
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
       item.type = el.tagName === "TEXTAREA" ? "textarea" : el.type;
@@ -192,7 +192,7 @@ export const SNAPSHOT = `(() => {
  * reports where it is, whether anything covers it, and whether it may be
  * used for `mode` ("click" | "type" | "select"). Takes only numbers, the
  * mode, and for "select" the option asked for. It changes nothing but the
- * scroll (and, for select, the box's value).
+ * scroll. (A select box is changed by chooseOption, after this.)
  */
 export const locate = (ref, snap, mode, value = "") => `((ref, snap, mode, value) => {
   const S = globalThis.__sochen;
@@ -209,10 +209,6 @@ export const locate = (ref, snap, mode, value = "") => `((ref, snap, mode, value
     const opts = [...el.options];
     const hit = opts.find((o) => o.value.toLowerCase() === want) || opts.find((o) => (o.label || o.textContent).trim().toLowerCase() === want);
     if (!hit) return { error: "nooption", options: opts.slice(0, 30).map((o) => (o.label || o.textContent).trim().slice(0, 60)) };
-    el.focus();
-    el.value = hit.value;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
     return { ok: true, chose: (hit.label || hit.textContent).trim().slice(0, 60) };
   }
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
@@ -228,6 +224,50 @@ export const locate = (ref, snap, mode, value = "") => `((ref, snap, mode, value
   }
   return { ok: true, x, y, covered, coveredBy: covered && top ? top.tagName.toLowerCase() : null, tag: el.tagName.toLowerCase() };
 })(${Number(ref)}, ${Number(snap)}, ${JSON.stringify(String(mode))}, ${JSON.stringify(String(value))})`;
+
+/**
+ * PERFORM for a select box: in one step of the page's thread, check again that this is the element that was read (same
+ * snapshot, still on the page, same label, enabled, not masked, still has the option), and only then choose it.
+ * Returns { ok, chose } or { error } with the same words locate uses.
+ */
+export const chooseOption = (ref, snap, value) => `((ref, snap, value) => {
+  const S = globalThis.__sochen;
+  if (!S || S.snap !== snap) return { error: "stale" };
+  const el = S.els[ref];
+  if (!el || !el.isConnected) return { error: "gone" };
+  if (S.nameOf(el) !== (S.meta[ref] || {}).name) return { error: "changed" };
+  if (el.disabled || el.getAttribute("aria-disabled") === "true") return { error: "disabled" };
+  if (el.tagName !== "SELECT") return { error: "notselect" };
+  const want = String(value).trim().toLowerCase();
+  const opts = [...el.options];
+  const hit = opts.find((o) => o.value.toLowerCase() === want) || opts.find((o) => (o.label || o.textContent).trim().toLowerCase() === want);
+  if (!hit) return { error: "nooption", options: opts.slice(0, 30).map((o) => (o.label || o.textContent).trim().slice(0, 60)) };
+  el.focus();
+  el.value = hit.value;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return { ok: true, chose: (hit.label || hit.textContent).trim().slice(0, 60) };
+})(${Number(ref)}, ${Number(snap)}, ${JSON.stringify(String(value))})`;
+
+/**
+ * Before a picture of the page: whether anything in view must not be pictured. A masked field in view
+ * (a password, a code, a card number, whatever its value) or a frame of another origin in view (payment
+ * boxes usually live in one; the page cannot read into it and neither can this) means no picture.
+ */
+export const SHOT_CHECK = `(() => {
+  const S = globalThis.__sochen;
+  if (!S) return { masked: 0, frames: 0 };
+  const inView = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+  let masked = 0, frames = 0;
+  for (const el of document.querySelectorAll("input, textarea, [contenteditable]")) if (S.masked(el) && inView(el)) masked += 1;
+  for (const f of document.querySelectorAll("iframe, frame, object, embed")) {
+    if (!inView(f)) continue;
+    let same = false;
+    try { same = Boolean(f.contentDocument); } catch { same = false; }
+    if (!same) frames += 1;
+  }
+  return { masked, frames };
+})()`;
 
 /** PERFORM, step one: arm the check inside the page's input events for this one element, for a few seconds. */
 export const arm = (ref, snap) => `(() => { const S = globalThis.__sochen; if (!S || S.snap !== ${Number(snap)}) return false; S.violation = null; S.armed = { ref: ${Number(ref)}, snap: ${Number(snap)}, until: Date.now() + 5000 }; return true; })()`;

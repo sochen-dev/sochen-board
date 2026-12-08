@@ -1201,9 +1201,24 @@ export interface AgentBrowserSettings {
   publicSites: boolean;
   deniedSites: string[];
 }
+/** What a task's browser handed its agent: sizes and places only. It goes on to the agent's vendor with the rest of the conversation. */
+export interface AgentRecord {
+  empty: boolean;
+  agent: string | null;
+  reads?: number;
+  actions?: number;
+  pictures?: number;
+  refused?: number;
+  textChars?: number;
+  pictureBytes?: number;
+  sites?: { origin: string; n: number }[];
+  recent?: { at: string; op: string; url: string; chars: number; pictureBytes: number; ok: boolean }[];
+}
 export interface AgentBrowserView {
   settings: AgentBrowserSettings;
   builtIn: string[];
+  /** Per task, how much the browser has handed its agent (the page for it is the task's Browser tab). */
+  records: Record<string, { reads: number; actions: number; pictures: number; textChars: number }>;
   tasks: AgentTask[];
 }
 export interface BrowserView {
@@ -1385,6 +1400,7 @@ export interface Bridge {
   browserSettings(patch: Partial<BrowserSettings>): Result;
   browserHistory(): Result<{ history: { url: string; title: string; at: string }[] }>;
   agentBrowserDo(spec: { action: "stop" | "resume" | "close"; taskId: string; tabId?: number }): Result;
+  agentBrowserRecord(taskId: string): Result<{ record: AgentRecord }>;
   agentBrowserBounds(rect: { x: number; y: number; width: number; height: number; visible: boolean; tabId?: number }): Result;
   agentBrowserSettings(patch: Partial<AgentBrowserSettings>): Result;
   panelHeight(height: number): void;

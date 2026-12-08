@@ -68,12 +68,34 @@ mode gets its own key only in that mode: among agents with a plan sign-in,
 only whether `GEMINI_API_KEY` is set, never its value. Tools that run on your own keys (OpenCode, Goose, Cline, Hermes, OpenClaw) get your pay-per-use API keys, never another agent's sign-in token. A command you name
 yourself starts with the environment as it is, all but `GEMINI_API_KEY`.
 
+## What an agent's own browser sends
+
+An agent can open web pages in tabs of its own (see
+[Agents browsing on their own](browser.md#agents-browsing-on-their-own)).
+Such a tab loads what the page asks for and nothing else leaves your
+computer because of it: the sites the agent opens see your computer's
+address and the browser's name, like any browser, but none of your logins,
+cookies or history, because the session is private to the task, in memory,
+and thrown away when the task ends. A form sent to a site that is not the
+task's own dev server waits for your OK first, and so does a first visit to a
+public site that is new for the task. Pages an agent reads, and pictures of
+them, reach the agent's own service as part of its conversation, as anything
+it reads does: the task's **Browser** tab lists how many pages, how much text
+and how many pictures went that way, and from which sites. The journal keeps
+only the address, time, size and kind of what it read or did, never the page's
+words or what was typed. A task you did not start yourself (a workflow step,
+a schedule, a handoff) gets no browser. It is on by
+default and has two switches in the browser's settings (the task's own dev
+server, and public sites); both off, no tool is offered.
+
 ## What listens on your computer
 
 Only on `127.0.0.1`, each with its own secret: the permission relay agents
 ask through, the window's own pages, the context help server once you turn it on,
-the inbox's tools for the agents the app starts, and, only if you turn
-on terminal sessions, a hook listener on a random port.
+the inbox's tools (and, unless you turn it off, an agent's browser tools,
+which are served on the same port) for the agents the app starts, and, only
+if you turn on terminal sessions, a hook listener on a random port. No port
+is opened for a browser, and none exposes the browser's developer protocol.
 
 The inbox's tools are a small MCP server (Streamable HTTP) on a random
 port, for as long as the app runs. Each task the app starts gets its own

@@ -20,7 +20,7 @@ function PopupItem({ item }: { item: NeedItem }) {
   // Anything risky is answered in the app, with a passkey: only Open here.
   // A teammate's request is read in full in Needs you before anything runs or is sent.
   // A teammate's request and the inbox are answered in the window only.
-  const quick = item.actions.some((a) => a.risky) || item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "slack" || item.windowOnly ? [] :item.actions.filter((a) => !a.needsText && a.id !== "close" && a.id !== "seen").slice(0, 2);
+  const quick = item.actions.some((a) => a.risky) || item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "slack" || item.source === "browserform" || item.windowOnly ? [] :item.actions.filter((a) => !a.needsText && a.id !== "close" && a.id !== "seen").slice(0, 2);
   const open = () => api().openFull(item.source === "run" ? { runId: item.id } : item.source === "task" ? { taskId: item.id } : { route: "needs" });
   const agent = item.agentLabel ?? item.meta.split(" · ")[0];
   const why =
@@ -167,7 +167,7 @@ export function Pill({ state }: { state: AppState }) {
       api().pillExpand(false);
     }, 350);
   };
-  const quick = !top || top.actions.some((a) => a.risky) || top.source === "team" || top.source === "inbox" || top.source === "testcmd" || top.source === "slack" || top.windowOnly ? [] :top.actions.filter((a) => !a.needsText && a.id !== "close").slice(0, 2);
+  const quick = !top || top.actions.some((a) => a.risky) || top.source === "team" || top.source === "inbox" || top.source === "testcmd" || top.source === "slack" || top.source === "browserform" || top.windowOnly ? [] :top.actions.filter((a) => !a.needsText && a.id !== "close").slice(0, 2);
   return (
     <div className="pill-stage">
       <div onMouseEnter={enter} onMouseLeave={leave} style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 }}>

@@ -2,8 +2,11 @@
 
 Sochen Board has a small browser built in, so you can read the docs, a
 Slack thread or a video beside the task you are working on, without leaving
-the board. It is for you. **Your agents do not drive it and cannot see it**:
-no tool, no MCP server and no tab list reaches an agent.
+the board. It is for you. **Your agents do not drive your tabs and cannot
+see them or your logins**: no tool, no MCP server and no tab list of yours
+reaches an agent. (A task you started can browse on its own, in tabs of its
+own that have none of your logins; see
+[Agents browsing on their own](#agents-browsing-on-their-own).)
 
 Open it with `Ctrl B`, the **Browser** button in the title bar, or
 **Browser** in the sidebar. It sits beside the task you are looking at;
@@ -178,8 +181,131 @@ makes to its own servers.
   forgotten on quit.
 - **No site-specific disguise.** The browser says what it is. A few sites
   (some sign-in pages) refuse unfamiliar browsers; see Signing in.
-- **Not in this version:** passwords, sync, extensions, sharing a tab with an
-  agent, and anything an agent can do in it.
+- **Not in this version:** passwords, sync, extensions, and sharing one of
+  your tabs (or its logins) with an agent.
+
+## Agents browsing on their own
+
+An agent can open web pages itself: to read a library's docs, look at the
+page it just built, or check an error message. It does this with ten tools
+the board gives it, in a task **you started yourself** (a workflow step, a
+factory station, a scheduled or queued run, a handoff, a message from another
+agent, a teammate's request and an automatic restart get none, because nobody
+is watching their tabs). The tools are `browser_open`, `browser_read`, `browser_click`,
+`browser_type`, `browser_select`, `browser_scroll`, `browser_back`,
+`browser_close`, `browser_screenshot` and `browser_tabs`. There is no
+extension and nothing to install.
+
+**What it gets is a browser of its own, never yours.** Each task has a
+private session that lives in memory, under a fresh random name, and is
+cleared when the task ends or you press Stop (cookies, storage, cache and open
+connections). It has none of your logins, cookies, history or tabs, and your
+tabs and sign-ins are not reachable from it: a tab of an agent that ended up on
+your browser's session (or a window of yours on an agent's) is closed by the
+board. Each call names one tab of its own task, and a tab number that is not
+that task's does not exist as far as the agent is concerned. The agent holds
+its browser through a session id the tool server gives it at connection time,
+kept in memory only: another process that copies the task's token from a file
+does not get it. It can have at most 3 live
+tabs (12 across all tasks); extra ones sleep like yours do.
+
+**You can watch it.** The first time an agent opens a page, the browser opens
+beside the task. The agent's tabs are in a group of their own above your tabs,
+with a coloured border round the page and a bar that says "<task> is
+browsing <the real origin>". Your keys and mouse do not reach the page while
+you look (it would otherwise be two of you driving), so you can watch, not
+steer. **Stop agent browsing** in the bar, or `Esc`, closes that task's tabs at
+once and clears its session. After that, every call from that agent fails, and
+the answer tells it not to work around it, until you press **Let it browse again**.
+
+**Where it can go.**
+
+- Public sites over `https` only, with the same certificate checks as yours
+  and no way past a certificate error.
+- The task's own dev server (the address the Run button shows, and the
+  task's `PORT`), and nothing else on this computer or your network. Sochen
+  Board's own ports, other services on this computer, and private and
+  link-local addresses are refused at the network layer, including when a
+  public name points at one.
+- `file:`, `javascript:`, `data:` pages and other schemes are not opened, no
+  download is saved, no other app is opened from a link, and every
+  permission (camera, microphone, location, notifications, clipboard) is
+  refused without asking you.
+- **Sites that forbid automated use are off:** x.com, twitter.com,
+  linkedin.com, facebook.com and instagram.com, with their subdomains. The
+  agent is told why when it tries. You can add more sites in Settings; you
+  cannot take these off.
+
+**A new site asks you first.** The first time an agent's tab goes to a
+public site that is new for the task (an address the agent gave, a link it
+clicked, a redirect), the board holds the request and shows **Needs you**:
+"<task> wants to open <site>", with the full address. Nothing is loaded until
+you say **Open it**, which allows that exact origin (scheme, name and port;
+`www.` is another origin) for this task until it ends. Pieces a page loads
+for itself (images, scripts, frames inside it) are not asked about. The
+task's own dev server is never asked about. There is no setting that turns
+the question off.
+
+**Forms ask you first.** When a page in an agent's browser tries to submit a
+form (any request but a plain page load) to a site that is not the task's own
+dev server, the board holds it and shows **Needs you**: "<task> wants to
+submit a form to <site>", with the fields' names and what they hold.
+Passwords and fields named like secrets are not shown. Nothing is sent until
+you say **Send it**; if you do not answer in a few minutes, it is dropped.
+The form is anonymous: the site sees no login of yours, only your computer's
+address. A form to the task's own dev server is not held.
+
+**What the agent is given, and not given.** A read returns the text a person
+can see and a numbered list of things to click or type into. The text is
+**fenced** and labelled as information, not instructions, so a page that
+says "ignore your instructions" is just text to the agent. Clicks and typing
+are real input events at the element's place on the page, checked once more
+inside the page's own event, so that a page that moves a button or swaps its
+label between the read and the click is stopped. A ref is good for one read
+only. Password fields, one-time-code and card fields, fields the page
+hides with CSS, any field that was once a password, and cross-origin frames
+are never read, and the agent cannot type into them: it is told to ask you.
+For a masked field the read says only that it is masked and whether it is
+filled or empty. A picture is refused while such a field, or a frame from
+another site (payment boxes usually live in one), is in view. Both rules
+rest on how fields are named and typed, so they will miss some; do not leave
+an agent alone on a page that shows secrets.
+The agent has no tool for cookies, storage, raw HTML, running script in the
+page, or the browser's developer tools, and none is listening on a port.
+Screenshots are saved in the task's own folder in the board's data folder
+(not in your repo) and returned to the agent as an image.
+
+**What the agent was given is shown on the task.** The task's **Browser** tab
+lists how many pages the agent read, how much page text and how many pictures
+the browser handed it, which sites, and the last calls (address, time, size).
+All of that goes on to the vendor of the agent, with the rest of the
+conversation. The journal keeps the same small record. Neither keeps the
+page's words or what was typed.
+
+**Two switches, both on by default**, in the browser's settings, under "Let
+agents browse on their own":
+
+- *The task's own dev server.* On, because an agent that builds a web page
+  needs to look at it, and it is the one address on this computer an agent
+  may open.
+- *Public sites over https.* On, because docs and error messages are what
+  agents most often need, and the session is anonymous and in memory.
+
+Turn one off and calls to it are refused. Turn both off and the tools are
+not offered to new tasks and calls to them are refused.
+
+**Honest limits.** A script on a page can still send an ordinary request
+(`fetch`) to the site it is on, or to a public site, without asking you: only
+whole-page and frame submissions are held. A public name is looked up
+before the request goes out, and a name that changes its answer in between is
+a gap that remains. The check inside the click proves which element was
+clicked and what label it had; it cannot prove what the page does next, and a
+button's label can lie. A page can send what it likes to a site you have
+allowed. Pictures are checked just before they are taken, and a page that
+changes in that moment is a gap. Everything runs as you on your computer, so
+the same-user limit above applies to the agent's tabs too. Stop is the button
+and `Esc` in the browser's own page; it works while the board's window has
+focus.
 
 ## Settings
 

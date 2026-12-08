@@ -69,7 +69,7 @@ export function loadFailure(code, description) {
   return { title: "This page could not be opened", message: "Something went wrong loading it.", detail: description };
 }
 
-export function createBrowser({ electron, getWindow, getSettings, saveSettings, boardPorts = () => [], repos = () => [], dataDir, sochenDir, packaged = false, ageDays = () => null, ownWindows = () => [], onChange = () => {}, openReleases = () => {}, log = () => {}, now = Date.now }) {
+export function createBrowser({ electron, sessions = null, getWindow, getSettings, saveSettings, boardPorts = () => [], repos = () => [], dataDir, sochenDir, packaged = false, ageDays = () => null, ownWindows = () => [], onChange = () => {}, openReleases = () => {}, log = () => {}, now = Date.now }) {
   const { WebContentsView, session: electronSession, shell, app, Menu, desktopCapturer, webContents: webContentsApi, clipboard } = electron;
 
   /** @type {Map<number, any>} */
@@ -117,6 +117,8 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
   function session() {
     if (ses) return ses;
     ses = electronSession.fromPartition(BROWSER_PARTITION);
+    // The registry's audit closes any window on this session that this browser did not make.
+    sessions?.register(ses, "person", (id) => byContents.has(id));
     configureBrowserSession(
       ses,
       {
@@ -1146,29 +1148,11 @@ export function createBrowser({ electron, getWindow, getSettings, saveSettings, 
     if (!activeId && order.length) activeId = order[0];
   }
 
-  /**
-   * A WebContents made by anything else must not be on the browser's session.
-   * Called for every new WebContents, after the tab that made it had a chance
-   * to register: a window on the browser's session is closed and logged.
-   */
-  function audit(contents) {
-    setImmediate(() => {
-      if (contents.isDestroyed() || !ses) return;
-      const owned = byContents.has(contents.id);
-      const violation = sessionViolation({ isTab: owned, onBrowserSession: contents.session === ses, onDefaultSession: contents.session === electronSession.defaultSession });
-      if (violation) {
-        log(`browser: ${violation}; closing it`);
-        contents.close();
-      }
-    });
-  }
-
   restorePinned();
 
   return {
     /** Whether this WebContents is one of the browser's tabs (the app-wide default steps aside for these ids only). */
     owns: (id) => byContents.has(id),
-    audit,
     view,
     act,
     answer,

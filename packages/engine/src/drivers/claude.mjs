@@ -132,6 +132,8 @@ export function contextHooks({ fleetUrl, fleetToken = null, id }) {
 /** The app's inbox as Claude Code's MCP config names it, and its tools (the desktop's main/inbox-mcp.mjs). */
 export const INBOX_SERVER = "sochen-inbox";
 export const INBOX_TOOLS = ["send_message", "list_inbox", "ask_person"];
+/** The browser tools the same server offers a task a person started (main/agent-browser.mjs). Their own checks decide what waits for the person. */
+export const BROWSER_TOOLS = ["browser_open", "browser_read", "browser_click", "browser_type", "browser_select", "browser_scroll", "browser_back", "browser_close", "browser_screenshot", "browser_tabs"];
 
 /**
  * The inbox as a Streamable HTTP server in Claude Code's MCP config: on
@@ -335,7 +337,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
     if (fleetUrl) args.push("--permission-prompt-tool", "mcp__sochen__permission");
     // The inbox's own tools need no permission prompt: whatever they send
     // waits for the person wherever it could make anything happen.
-    if (inbox) args.push("--allowedTools", INBOX_TOOLS.map((t) => `mcp__${INBOX_SERVER}__${t}`).join(","));
+    if (inbox) args.push("--allowedTools", [...INBOX_TOOLS, ...(inbox.browser ? BROWSER_TOOLS : [])].map((t) => `mcp__${INBOX_SERVER}__${t}`).join(","));
 
     // No API keys (they would bill the API, not the subscription), no
     // other vendor's keys, and no nesting marker (Claude Code refuses to

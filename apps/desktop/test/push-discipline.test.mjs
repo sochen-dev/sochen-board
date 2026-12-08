@@ -29,6 +29,7 @@ const READS = new Set([
   "ci:task", "ci:repo", "ci:openLink", "slack:preview", "slack:confirm", "slack:task", "task:switchPreview", "slack:app", "slack:offer", "slack:status",
   // The browser pushes its own state to its own page (browser.mjs), never the board's.
   "browser:state", "browser:open", "browser:do", "browser:bounds", "browser:answer", "browser:settings", "browser:history",
+  "agentbrowser:do", "agentbrowser:bounds", "agentbrowser:settings", "agentbrowser:record",
 ]);
 
 test("a teammate's request, a handoff and the inbox are answered only from the main window", () => {

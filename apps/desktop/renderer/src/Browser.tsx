@@ -10,7 +10,7 @@
  * draws what main says.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ago, isError, type BrowserPrompt, type BrowserTab, type BrowserUi, type BrowserView } from "./api";
+import { api, ago, isError, type AgentTab, type AgentTask, type BrowserPrompt, type BrowserTab, type BrowserUi, type BrowserView } from "./api";
 import { ArrowLeft, ArrowRight, Clock, Close, Download, Lock, OpenOut, PictureInPicture, Pin, Plus, Reload, Search, SettingsIcon, Sound } from "./icons";
 import { useAction } from "./ui";
 
@@ -57,7 +57,7 @@ function parts(tab: BrowserTab): { origin: string; rest: string } {
 
 type Panel = "history" | "downloads" | "settings" | null;
 
-export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { view: BrowserView; ui: { type: BrowserUi; n: number } | null; layout: "split" | "page"; dragging?: boolean; onClose?: () => void }) {
+export function BrowserPane({ view, ui, watch = null, layout, dragging = false, onClose }: { view: BrowserView; ui: { type: BrowserUi; n: number } | null; watch?: { taskId: string; tabId: number; n: number } | null; layout: "split" | "page"; dragging?: boolean; onClose?: () => void }) {
   const { run, error, setError } = useAction();
   const [panel, setPanel] = useState<Panel>(null);
   const [editing, setEditing] = useState(false);
@@ -71,7 +71,17 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
   const active = view.tabs.find((t) => t.id === view.active) ?? null;
   const mine = view.prompts.filter((p) => p.tabId === active?.id);
   const picker = mine.find((p) => p.kind === "screen");
-  const hasView = Boolean(active && active.url && !active.page && !panel && !picker && !covered && !dragging && view.age.state !== "block");
+  // The agent tab the person is watching, if any: its tabs are a group of their own, never mixed with the person's.
+  const [front, setFront] = useState<{ taskId: string; tabId: number } | null>(null);
+  const frontTask: AgentTask | null = front ? (view.agent.tasks.find((t) => t.taskId === front.taskId) ?? null) : null;
+  const frontTab: AgentTab | null = frontTask?.tabs.find((t) => t.id === front?.tabId) ?? null;
+  useEffect(() => {
+    if (watch) setFront({ taskId: watch.taskId, tabId: watch.tabId });
+  }, [watch?.n]);
+  const watching = Boolean(frontTask && frontTab);
+  const ready = !panel && !picker && !covered && !dragging && view.age.state !== "block";
+  const hasView = Boolean(!watching && active && active.url && !active.page && ready);
+  const agentView = Boolean(watching && frontTab && !frontTab.discarded && ready);
 
   // A browser with no tab opens one to type in.
   useEffect(() => {
@@ -86,11 +96,13 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
     const r = el.getBoundingClientRect();
     // Only when something moved: main answers each report with the view, which would otherwise report again.
     const rect = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), visible: hasView };
-    const text = JSON.stringify(rect);
+    const agentRect = { ...rect, visible: agentView, tabId: front?.tabId };
+    const text = JSON.stringify([rect, agentRect]);
     if (text === lastSent.current) return;
     lastSent.current = text;
     api().browserBounds(rect);
-  }, [hasView]);
+    api().agentBrowserBounds(agentRect);
+  }, [hasView, agentView, front?.tabId]);
   useEffect(() => {
     const el = viewport.current;
     if (!el) return;
@@ -117,6 +129,7 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
   useEffect(
     () => () => {
       api().browserBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
+      api().agentBrowserBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
     },
     [],
   );
@@ -151,8 +164,19 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
     }
   };
 
+  const stopAgent = (taskId: string) => {
+    setFront(null);
+    return run(api().agentBrowserDo({ action: "stop", taskId }));
+  };
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
+      // Esc while an agent's tab is in front stops that agent's browsing: its tabs close and its browser tools refuse until you let it back on.
+      if (watching && frontTask && !findOpen && !panel && !editing) {
+        e.preventDefault();
+        stopAgent(frontTask.taskId);
+        return;
+      }
       if (findOpen) {
         setFindOpen(false);
         doTab({ action: "stopFind" });
@@ -232,6 +256,7 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
                 title={`${t.title || t.origin || "New tab"}${t.discarded ? "\nAsleep: it loads again when you open it" : ""}${t.popup ? "\nOpened by another page" : ""}`}
                 onClick={() => {
                   setPanel(null);
+                  setFront(null);
                   run(api().browserDo({ action: "activate", id: t.id }));
                 }}
               >
@@ -258,7 +283,51 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
         )}
       </div>
 
-      <div className="browser-toolbar">
+      {view.agent.tasks.length > 0 && (
+        <div className="browser-agents" role="group" aria-label="Tabs agents opened on their own">
+          {view.agent.tasks.map((task) => (
+            <div key={task.taskId} className={`browser-agent-group${task.stopped ? " stopped" : ""}`}>
+              <span className="browser-agent-name ellipsis" title={`${task.name}${task.agent ? ` (${task.agent})` : ""}`}>{task.name}</span>
+              {task.stopped ? (
+                <>
+                  <span className="muted">stopped</span>
+                  <button className="btn small" onClick={() => run(api().agentBrowserDo({ action: "resume", taskId: task.taskId }))}>Let it browse again</button>
+                </>
+              ) : (
+                task.tabs.map((t) => (
+                  <span key={t.id} className={`browser-tab agent${front?.tabId === t.id ? " on" : ""}${t.discarded ? " asleep" : ""}`}>
+                    <button
+                      className="browser-tab-main"
+                      title={`${t.title || t.origin}\nOpened by ${task.name}${t.discarded ? "\nAsleep: it loads again when the agent uses it" : ""}`}
+                      onClick={() => {
+                        setPanel(null);
+                        setFront({ taskId: task.taskId, tabId: t.id });
+                      }}
+                    >
+                      {t.loading && <span className="browser-spin" aria-label="Loading" />}
+                      {t.waiting && <span className="browser-dot" aria-label="Waiting for you" />}
+                      <span className="ellipsis">{t.title || t.origin || "New tab"}</span>
+                    </button>
+                  </span>
+                ))
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {watching && frontTask && frontTab && (
+        <div className="browser-bar agent" role="status" tabIndex={0} aria-label={`${frontTask.name} is browsing ${frontTab.origin}. Press Escape to stop it.`}>
+          <span className="browser-agent-badge">{frontTask.agent ?? "Agent"}</span>
+          <span className="grow">
+            <b>{frontTask.name}</b> is browsing <b className="mono" title={frontTab.url}>{frontTab.origin}</b>
+            <span className="hint"> · its own private tabs: no sign-ins, forgotten when the task ends. You can watch; your keys and mouse do not reach this page.</span>
+          </span>
+          <button className="btn small danger" onClick={() => stopAgent(frontTask.taskId)}>Stop agent browsing <kbd>Esc</kbd></button>
+        </div>
+      )}
+
+      <div className="browser-toolbar" hidden={watching}>
         <button className="icon-btn" aria-label="Back (Alt Left)" title="Back (Alt Left)" disabled={!active?.canBack && !active?.page} onClick={() => doTab({ action: "back" })}><ArrowLeft /></button>
         <button className="icon-btn" aria-label="Forward (Alt Right)" title="Forward (Alt Right)" disabled={!active?.canForward} onClick={() => doTab({ action: "forward" })}><ArrowRight /></button>
         <button className="icon-btn" aria-label={active?.loading ? "Stop" : "Reload (Ctrl R)"} title={active?.loading ? "Stop" : "Reload (Ctrl R)"} disabled={!active?.url} onClick={() => doTab({ action: active?.loading ? "stop" : "reload" })}>{active?.loading ? <Close /> : <Reload />}</button>
@@ -349,8 +418,11 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
         <div className="browser-bar" role="status"><span className="grow muted">Another tab is waiting for you; it has a dot.</span></div>
       )}
 
+      <div className={`browser-frame${watching ? " agent" : ""}`}>
       <div className="browser-view" ref={viewport}>
-        {picker ? (
+        {watching && frontTab?.discarded ? (
+          <div className="browser-panel"><h2>This tab is asleep</h2><p className="hint">Agent tabs sleep like yours when unused. It loads again when the agent uses it.</p></div>
+        ) : picker ? (
           <ScreenPicker p={picker} />
         ) : panel ? (
           <PanelView panel={panel} view={view} onGo={(url) => { setPanel(null); run(api().browserDo({ action: "go", id: active?.id, text: url })); }} onClose={() => setPanel(null)} />
@@ -358,10 +430,33 @@ export function BrowserPane({ view, ui, layout, dragging = false, onClose }: { v
           <AgePage days={view.age.days} />
         ) : active?.page ? (
           <PageNotice tab={active} view={view} />
-        ) : !active?.url ? (
+        ) : !active?.url && !watching ? (
           <StartPage view={view} onGo={(url) => run(api().browserDo({ action: "go", id: active?.id, text: url }))} />
         ) : null}
       </div>
+      </div>
+    </div>
+  );
+}
+
+/** Whether agents may browse on their own, and the sites that are off for them. */
+function AgentSettings({ view }: { view: BrowserView }) {
+  const { run, error } = useAction();
+  const s = view.agent.settings;
+  const [text, setText] = useState(s.deniedSites.join("\n"));
+  const set = (patch: Parameters<ReturnType<typeof api>["agentBrowserSettings"]>[0]) => run(api().agentBrowserSettings(patch));
+  return (
+    <div className="setting-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+      <span>Let agents browse on their own</span>
+      <span className="hint">
+        An agent gets its own tabs, beside its task, with no sign-ins and none of your tabs. You see them live and can stop them (Esc). Each task's browser is forgotten when the task ends.
+        A form sent to a public site waits for your OK. Sites that forbid automated use are off for agents: {view.agent.builtIn.join(", ")}.
+      </span>
+      <label className="row"><input type="checkbox" checked={s.devServer} onChange={(e) => set({ devServer: e.target.checked })} /> <span>The task's own dev server (the Run button's address)</span></label>
+      <label className="row"><input type="checkbox" checked={s.publicSites} onChange={(e) => set({ publicSites: e.target.checked })} /> <span>Public sites over https (no sign-ins, nothing is sent from your accounts)</span></label>
+      <span className="hint">More sites that are off for agents, one per line (they add to the list above; the built-in ones cannot be removed).</span>
+      <textarea className="field mono" rows={3} aria-label="More sites that are off for agents" value={text} placeholder="example.com" onChange={(e) => setText(e.target.value)} onBlur={() => set({ deniedSites: text.split(/[\s,]+/).filter(Boolean) })} />
+      {error && <span className="error">{error}</span>}
     </div>
   );
 }
@@ -467,7 +562,7 @@ function StartPage({ view, onGo }: { view: BrowserView; onGo: (url: string) => v
           ))}
         </div>
       )}
-      <p className="hint">Signed-in sessions, history and the cache are kept in memory only. They are forgotten when you quit Sochen Board. Agents do not see or drive this browser.</p>
+      <p className="hint">Signed-in sessions, history and the cache are kept in memory only. They are forgotten when you quit Sochen Board. Agents do not see or drive these tabs. Agents that browse on their own get tabs of their own, in a group above, with no sign-ins.</p>
     </div>
   );
 }
@@ -600,6 +695,7 @@ function SettingsPanel({ view, onClose }: { view: BrowserView; onClose: () => vo
         <span className="label"><span>Live tabs at most</span><span className="hint">Opening more puts the longest-unused tab to sleep.</span></span>
         <input className="field" type="number" min={2} max={20} aria-label="Most live tabs" value={s.maxTabs} onChange={(e) => set({ maxTabs: num(e.target.value, s.maxTabs) })} style={{ width: 80 }} />
       </div>
+      <AgentSettings view={view} />
       <div className="setting-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
         <span>What stays on this computer</span>
         <span className="hint">

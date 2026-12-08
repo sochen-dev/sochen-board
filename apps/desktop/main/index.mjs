@@ -67,7 +67,7 @@ import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
 import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
 import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
-import { boundNeeds, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine, testCommandItem } from "./needs.mjs";
+import { boundNeeds, browserFormItem, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine, testCommandItem } from "./needs.mjs";
 import { TestTrust } from "./test-trust.mjs";
 import { createNotifier } from "./notify.mjs";
 import { NotificationGate, limitItemOf } from "./notify-policy.mjs";
@@ -90,6 +90,8 @@ import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
 import { OLD_BUILD_DAYS, buildAgeDays, builtAt } from "./build-age.mjs";
 import { createBrowser } from "./browser.mjs";
+import { createAgentBrowser } from "./agent-browser.mjs";
+import { createBrowserSessions } from "./browser-sessions.mjs";
 import { debugSwitchIn } from "./debug-switches.mjs";
 import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport, versionFromReleaseUrl } from "./updates.mjs";
 import { applyLoginItem, loginItemSupport } from "./autostart.mjs";
@@ -147,6 +149,8 @@ let sinceLeft = null; // the same, kept for the timeline's "since you left"
 let away = null; // the digest shown after a while away, until dismissed
 let hookServer = null;
 let browser = null; // the in-app browser: tabs the main process owns (browser.mjs)
+let agentBrowser = null; // the tabs agents drive on their own, one private session per task (agent-browser.mjs)
+let browserSessions = null; // every browser session by kind, and the audit of new WebContents (browser-sessions.mjs)
 let relayPort = null;
 let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
@@ -529,6 +533,7 @@ function needsNow(sessions, runs) {
     ...inboxNeeds(),
     ...(slackMentions?.needs() ?? []),
     ...(testTrust?.pending().map(testCommandItem) ?? []),
+    ...(agentBrowser?.pending().map(browserFormItem) ?? []),
   ].map((item) => (item.source === "task" && inbox?.steered(item.id) ? { ...item, windowOnly: true } : item)).sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
 }
 
@@ -798,13 +803,13 @@ function windowOpen({ url }) {
 function guardAllContents(contents) {
   contents.on("will-attach-webview", (event) => event.preventDefault());
   contents.setWindowOpenHandler(windowOpen);
-  // A WebContents on the browser's session that the browser did not make is closed (browser.mjs).
-  browser?.audit(contents);
+  // A WebContents on a browser session that that browser did not make is closed, and a browser tab anywhere else (browser-sessions.mjs).
+  browserSessions?.audit(contents, log);
   // Each event carries the target (url) and whether it is the top frame (isMainFrame).
   const check = (event) => {
-    // The browser's own tabs are the one exception: main made them, they have their own allow-list
-    // (browser.mjs), and what marks them is their id in a Set main owns, not anything a page can set.
-    if (browser?.owns(contents.id)) return;
+    // The browsers' own tabs are the one exception: main made them, they have their own allow-lists
+    // (browser.mjs, agent-browser.mjs), and what marks them is their id in a Set main owns, not anything a page can set.
+    if (browser?.owns(contents.id) || agentBrowser?.owns(contents.id)) return;
     if (!navigationAllowed(event.url, { origin: pageOrigin(), isMainFrame: event.isMainFrame ?? true, packaged: app.isPackaged })) {
       event.preventDefault();
       log(`blocked a navigation to ${String(event.url).slice(0, 80)}`);
@@ -1324,6 +1329,13 @@ async function act(key, actionId, { text = null, proof = null, option = null, fr
     if (actionId === "inboxDrop") return inbox.drop(id);
     if (actionId === "inboxAnswer") return void (await inbox.answer(id, String(text ?? "")));
     throw new Error(`unknown action ${actionId}`);
+  }
+  if (source === "browserform") {
+    // A form an agent's page wants to send is answered in the window, never from the tray, the pill or a notification.
+    if (!fromWindow) throw new Error("answer this in Sochen Board's window");
+    if (actionId !== "formSend" && actionId !== "formDeny") throw new Error(`unknown action ${actionId}`);
+    if (!agentBrowser?.decide(id, actionId === "formSend")) throw new Error("that form is gone");
+    return;
   }
   if (source === "testcmd") {
     // What runs on the person's machine is answered in the window, never from the tray, the pill or a notification.
@@ -2004,7 +2016,7 @@ function registerIpc() {
     // The approved test commands change only through the Needs-you answer (test-trust.mjs).
     // The browser's settings change only through browser:settings, which checks each value.
     // Slack mentions change only through the slack:* calls, which check the token and the person's code.
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, slackMentions: _mentions, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, browser: _browser, testApprovals: _approvals, ...patch } = input;
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, slackMentions: _mentions, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, browser: _browser, agentBrowser: _agentBrowser, testApprovals: _approvals, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
@@ -2165,12 +2177,18 @@ function registerIpc() {
   // The project's releases page, in the browser: one fixed address.
   handle("app:openReleases", () => shell.openExternal(RELEASES_URL));
   // The in-app browser. The page draws its tab strip, address bar and prompts; main owns the tabs.
-  handle("browser:state", () => ({ view: browser.view() }));
-  handle("browser:open", () => ({ view: browser.ensureTab() }));
+  handle("browser:state", () => ({ view: browserView() }));
+  handle("browser:open", () => ({ view: { ...browser.ensureTab(), agent: agentBrowser.view() } }));
   handle("browser:do", (spec) => browser.act(spec));
   handle("browser:bounds", (rect) => browser.setBounds(rect));
   handle("browser:answer", (spec) => browser.answer(spec?.id, spec?.choice));
   handle("browser:settings", (patch) => browser.saveSettings(patch));
+  // The tabs agents drive: the person stops or resumes a task's browsing, closes a tab, says where the watched tab goes, and sets the switches and the list of sites that are off.
+  handle("agentbrowser:do", (spec) => agentBrowser.act(spec));
+  handle("agentbrowser:bounds", (rect) => agentBrowser.setBounds(rect));
+  // What the browser handed one task's agent (sizes and places, never page words): shown on the task.
+  handle("agentbrowser:record", (taskId) => ({ record: agentBrowser.record(String(taskId ?? "")) }));
+  handle("agentbrowser:settings", (patch) => agentBrowser.saveSettings(patch));
   handle("browser:history", () => ({ history: browser.history() }));
   // Where to get Git, in the browser: one fixed page.
   handle("git:openInstall", () => shell.openExternal(GIT_INSTALL_URL));
@@ -2414,6 +2432,11 @@ function lockNetwork(ses) {
   });
 }
 
+/** What the browser's page draws: the person's tabs, and beside them the tabs agents are driving. */
+function browserView() {
+  return { ...browser.view(), agent: agentBrowser.view() };
+}
+
 /** Ports the board itself listens on: the browser refuses every one of them (browser-session.mjs). */
 function boardPorts() {
   const ports = [pages?.port, relayPort, contextHelp?.port(), hookServer?.address?.()?.port];
@@ -2591,6 +2614,31 @@ if (refusedSwitch) {
     team.on("change", () => pushState());
 
     fleet = new Fleet({ log, defaults: { verify: true, testTrust }, policy: agentPolicy });
+    // The tabs agents drive on their own: one in-memory session per task, tools served by the inbox's MCP server.
+    browserSessions = createBrowserSessions({ defaultSession: electronSession.defaultSession });
+    agentBrowser = createAgentBrowser({
+      electron: { WebContentsView, session: electronSession, webContents: webContentsApi },
+      sessions: browserSessions,
+      getWindow: () => (full && !full.isDestroyed() ? full : null),
+      getSettings: () => settings.get().agentBrowser,
+      saveSettings: (next) => settings.set({ agentBrowser: next }),
+      getBrowserSettings: () => settings.get().browser,
+      boardPorts,
+      // Who a task is, and where its own dev server is: the one address on this computer an agent's page may reach.
+      taskInfo: (id) => {
+        const s = fleet.get(id);
+        return s ? { name: s.name, agent: s.agentLabel ?? null, run: { url: s.devRun?.url ?? null, port: s.devRun?.port ?? s.ports?.base ?? null } } : null;
+      },
+      dataDir: app.getPath("userData"),
+      packaged: app.isPackaged,
+      // What an agent read or did, in the task's journal: where, and how much; never the page's words or what was typed.
+      onRecord: (r) => journal?.add({ type: "agent-browser", id: r.taskId, op: r.op, tabId: r.tabId, url: r.url, size: r.size, ok: r.ok }),
+      onNeeds: () => pushState(),
+      onChange: (info) => {
+        if (full && !full.isDestroyed() && browser) full.webContents.send("browser", { view: browserView(), ...(info?.watch ? { watch: info.watch } : {}) });
+      },
+      log,
+    });
     watchPlanLimits();
     agentSwitch = createSwitcher({
       fleet,
@@ -2613,8 +2661,9 @@ if (refusedSwitch) {
         pushState();
       });
       try {
-        inboxMcp = await startInboxMcp({ inbox, log });
-        fleet.defaults.mcp = { open: (id) => inboxMcp.open(id), close: (id) => inboxMcp.close(id) };
+        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, log });
+        // A task's tokens, and everything its agent holds in the browser, end together.
+        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
       } catch (err) {
         log(`inbox tools: not started (${err.code ?? err.message})`);
       }
@@ -2704,6 +2753,7 @@ if (refusedSwitch) {
     }));
 
     browser = createBrowser({
+      sessions: browserSessions,
       electron: { WebContentsView, session: electronSession, shell, app, Menu, desktopCapturer, webContents: webContentsApi, clipboard },
       getWindow: () => (full && !full.isDestroyed() ? full : null),
       getSettings: () => settings.get().browser,
@@ -2716,7 +2766,7 @@ if (refusedSwitch) {
       ageDays: () => buildAgeDays(),
       ownWindows: () => [full, panel, pill],
       onChange: (view) => {
-        if (full && !full.isDestroyed()) full.webContents.send("browser", { view });
+        if (full && !full.isDestroyed()) full.webContents.send("browser", { view: { ...view, agent: agentBrowser.view() } });
       },
       openReleases: () => shell.openExternal(RELEASES_URL),
       log,
@@ -2754,6 +2804,7 @@ if (refusedSwitch) {
     // if the app goes down first.
     contextHelp?.close({ waitFor: fleet?.closeAll(), graceMs: 1_000 });
     browser?.close();
+    agentBrowser?.close();
     pages?.close();
     // Takes the hook endpoint file away, so Claude Code's hooks go quiet.
     hookServer?.close();

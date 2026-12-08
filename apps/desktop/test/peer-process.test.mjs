@@ -10,7 +10,7 @@ import { createPeerCheck, descendsFrom, parentOf, parseNetTcp } from "../main/pe
 
 test("the kernel's tables are read: ports from /proc/net/tcp, the parent from /proc/<pid>/stat even when the name holds brackets", () => {
   const rows = parseNetTcp("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:C350 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1000        0 12345 1 0000000000000000 100 0 0 10 0\n");
-  assert.deepEqual(rows, [{ localPort: 0xc350, remotePort: 0x1f90, inode: "12345" }]);
+  assert.deepEqual(rows, [{ localAddr: "0100007F", remoteAddr: "0100007F", localPort: 0xc350, remotePort: 0x1f90, inode: "12345" }]);
   assert.equal(parentOf("812 (a) b)) S 77 812 812 0 -1"), 77);
 });
 
@@ -35,7 +35,7 @@ const fakeProc = ({ tcp, fds, stats }) => ({
 const tcp = (inode) => `h\n 0: 0100007F:C350 0100007F:1F90 01 00000000:00000000 00:00000000 00000000 1000 0 ${inode} 1\n`;
 
 test("a connection held by the agent or a process under it is ok; one held by any other program is foreign; what cannot be seen is unknown", async () => {
-  const socket = { remotePort: 0xc350, localPort: 0x1f90 };
+  const socket = { remotePort: 0xc350, localPort: 0x1f90, remoteAddress: "127.0.0.1", localAddress: "127.0.0.1" };
   const stats = { 100: 1, 200: 100, 300: 1 };
   const agent = (id) => (id === "T" ? 100 : null);
   const run = (fds) => createPeerCheck({ agentPid: agent, proc: fakeProc({ tcp: tcp(555), fds, stats }), platform: "linux" })({ socket, taskId: "T" });

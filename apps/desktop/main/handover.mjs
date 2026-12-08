@@ -659,6 +659,12 @@ export function createHandover({ electron, sessions = null, kit, offers = () => 
     if (hv.sid !== sid) return "This connection does not hold the handed-over tab. If you reconnected, ask the person to arm it again.";
     if (!hv.tab || hv.tab.id !== tabId) return "That is not the handed-over tab. handover_status gives its number.";
     const times = strict();
+    // Claude Code reads its settings files again while it runs: a rule or a hook written since the arming ends the grant now.
+    const settingsWhy = settingsCheck(taskFacts(hv.taskId) ?? {});
+    if (settingsWhy) {
+      pause(hv, "your Claude settings changed, and would now let this task act without asking");
+      return `The handover paused: ${settingsWhy}`;
+    }
     if (hv.capAt && now() >= hv.capAt) {
       void end(hv, "cap", { offer: true });
       return "The time for this handover is up.";

@@ -96,7 +96,7 @@ import { createBrowser } from "./browser.mjs";
 import { createAgentBrowser } from "./agent-browser.mjs";
 import { parsePtraceScope, presenceVerdict } from "./handover-policy.mjs";
 import { createPeerCheck } from "./peer-process.mjs";
-import { claudeSettingsRefusal } from "./claude-settings.mjs";
+import { createSettingsCheck } from "./claude-settings.mjs";
 import { createBrowserSessions } from "./browser-sessions.mjs";
 import { debugSwitchIn } from "./debug-switches.mjs";
 import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport, versionFromReleaseUrl } from "./updates.mjs";
@@ -2802,7 +2802,7 @@ if (refusedSwitch) {
         // The task is marked from the first arming until it ends (the engine keeps it; it cannot be unset).
         mark: (id, why) => fleet.get(id)?.mark(why),
         liveSessions: (id) => inboxMcp?.liveSessions(id) ?? [],
-        settingsCheck: (facts) => (facts.cwd ? claudeSettingsRefusal({ cwd: facts.cwd, repo: facts.repo, settingSources: facts.settingSources }) : null),
+        settingsCheck: createSettingsCheck(),
         sessionsOf: (id) => inboxMcp?.sessionsOf(id) ?? { live: [], issued: 0, peer: null },
         presence: presenceNow,
         ptraceScope: ptraceScopeNow,
@@ -2854,9 +2854,9 @@ if (refusedSwitch) {
           openExternal: (url) => shell.openExternal(url),
           onChange: () => pushState(),
         });
-        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
+        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, isMarked: (id) => Boolean(fleet.get(id)?.marked), peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
         // A task's tokens, and everything its agent holds in the browser, end together.
-        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
+        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), reset: (id) => inboxMcp.reset(id), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
       } catch (err) {
         log(`inbox tools: not started (${err.code ?? err.message})`);
       }

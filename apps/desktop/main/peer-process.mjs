@@ -13,6 +13,9 @@
  */
 import { readFile, readdir, readlink } from "node:fs/promises";
 
+/** 127.0.0.1 as /proc/net/tcp writes it (little-endian hex). */
+const LOOPBACK = "0100007F";
+
 export const realProc = { readFile: (p) => readFile(p, "utf8"), readdir: (p) => readdir(p), readlink: (p) => readlink(p) };
 
 /** /proc/net/tcp's rows: `{ localPort, remotePort, inode }`. */
@@ -22,7 +25,7 @@ export function parseNetTcp(text) {
     const f = line.trim().split(/\s+/);
     if (f.length < 10) continue;
     const port = (addr) => Number.parseInt(String(addr).split(":")[1] ?? "", 16);
-    rows.push({ localPort: port(f[1]), remotePort: port(f[2]), inode: f[9] });
+    rows.push({ localAddr: String(f[1]).split(":")[0].toUpperCase(), remoteAddr: String(f[2]).split(":")[0].toUpperCase(), localPort: port(f[1]), remotePort: port(f[2]), inode: f[9] });
   }
   return rows;
 }
@@ -95,9 +98,13 @@ export function createPeerCheck({ agentPid, proc = realProc, platform = process.
     } catch {
       return "unknown";
     }
-    // The client's end of the connection: its local port is the one this socket sees as the remote port.
-    const mine = rows.find((r) => r.localPort === socket.remotePort && r.remotePort === socket.localPort && r.inode !== "0");
-    if (!mine) return "unknown";
+    // The client's end of the connection: both addresses (the server listens on 127.0.0.1 only) and both ports, and one row only:
+    // another address with the same source port is another connection.
+    const loop = (a) => String(a ?? "").replace(/^::ffff:/, "") === "127.0.0.1";
+    if (!loop(socket.remoteAddress) || !loop(socket.localAddress)) return "unknown";
+    const matches = rows.filter((r) => r.localAddr === LOOPBACK && r.remoteAddr === LOOPBACK && r.localPort === socket.remotePort && r.remotePort === socket.localPort && r.inode !== "0");
+    if (matches.length !== 1) return "unknown";
+    const mine = matches[0];
     const holders = await holdersOf(mine.inode, proc);
     if (!holders?.length) return "unknown";
     for (const pid of holders) if (!(await descendsFrom(pid, agent, proc))) return "foreign";

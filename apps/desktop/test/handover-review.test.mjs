@@ -11,7 +11,7 @@ import { startInboxMcp } from "../main/inbox-mcp.mjs";
 import { configureAgentSession, MARKED_NAV_ASKS_PER_MINUTE } from "../main/agent-browser-session.mjs";
 import { AGENT_BROWSER_DEFAULTS as D } from "../main/agent-browser-policy.mjs";
 import { handoverToolArgs, ownTabQuestion, presenceVerdict, urlFlags } from "../main/handover-policy.mjs";
-import { claudeSettingsRefusal, settingsFiles, settingsRisks } from "../main/claude-settings.mjs";
+import { claudeSettingsRefusal, createSettingsCheck, markdownRisks, settingsFiles, settingsRisks } from "../main/claude-settings.mjs";
 import { browserFormItem } from "../main/needs.mjs";
 
 // ── helpers ──────────────────────────────────────────────────────────
@@ -102,19 +102,6 @@ test("1. the connection must come from the agent the board started: another prog
   t.state.peer = "ok";
   await t.hv.arm(h.id, t.assertProof);
   assert.equal(t.hv.of("T").state, "armed");
-});
-
-test("1. the server asks where each connection of a task that may be handed a tab comes from, and a program outside the agent cannot be armed", async (tt) => {
-  const asked = [];
-  const { t, server, o } = await withServer(tt, { peer: async ({ taskId }) => (asked.push(taskId), "foreign") });
-  assert.deepEqual(asked, ["T"]);
-  assert.equal(server.sessionsOf("T").peer, "foreign");
-  const h = await t.started();
-  await assert.rejects(() => t.hv.arm(h.id, t.assertProof), /not made by the agent/);
-  // A task nobody may hand a tab to is not asked about.
-  server.open("U", { by: "schedule", agent: "claude", permission: "ask" });
-  assert.ok(o.token);
-  assert.equal(asked.length, 1);
 });
 
 test("1. a tab is not re-armed to a different connection than the one it was first armed to", async () => {
@@ -228,35 +215,6 @@ test("8. arming closes the task's own tabs and wipes what they held, and it open
 });
 
 // ── 3 and 7. "Ask" is a fact, and Claude Code's memory ───────────────
-
-test("3. the Claude settings files a task loads are read, and an allow rule, a loose default mode or a hook refuses a handover naming the file and the setting", () => {
-  const files = { "/home/p/.claude/settings.json": { permissions: { allow: ["Bash(git push:*)", "Read(./src/**)"] } }, "/r/.claude/settings.json": {}, "/r/.claude/settings.local.json": { permissions: { defaultMode: "acceptEdits" } } };
-  const read = (p) => (p in files ? JSON.stringify(files[p]) : null);
-  const base = { cwd: "/r", env: {}, home: "/home/p", read };
-  const user = claudeSettingsRefusal(base);
-  assert.match(user, /\/home\/p\/\.claude\/settings\.json/);
-  assert.match(user, /permissions\.allow has "Bash\(git push:\*\)"/);
-  assert.doesNotMatch(user, /Read\(\.\/src/);
-  // With "use my settings" off the user's file is not loaded, so it is not read; the repo's local file still is.
-  const repo = claudeSettingsRefusal({ ...base, settingSources: "project,local" });
-  assert.match(repo, /\/r\/\.claude\/settings\.local\.json/);
-  assert.match(repo, /permissions\.defaultMode is "acceptEdits"/);
-  files["/r/.claude/settings.local.json"] = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "x" }] }] } };
-  assert.match(claudeSettingsRefusal({ ...base, settingSources: "project,local" }), /hooks runs commands without asking/);
-  delete files["/r/.claude/settings.local.json"];
-  files["/home/p/.claude/settings.json"] = { permissions: { allow: ["Read", "Grep"], defaultMode: "plan" } };
-  assert.equal(claudeSettingsRefusal(base), null, "read-only rules and plan mode are fine");
-  files["/home/p/.claude/settings.json"] = {};
-  assert.equal(claudeSettingsRefusal(base), null);
-});
-
-test("3. the repo a worktree was made from is read too, a file that cannot be parsed refuses, and CLAUDE_CONFIG_DIR is honoured", () => {
-  assert.deepEqual(settingsFiles({ cwd: "/wt", repo: "/repo", env: { CLAUDE_CONFIG_DIR: "/cfg" }, home: "/h" }), ["/cfg/settings.json", "/wt/.claude/settings.json", "/wt/.claude/settings.local.json", "/repo/.claude/settings.json", "/repo/.claude/settings.local.json"]);
-  assert.match(claudeSettingsRefusal({ cwd: "/wt", repo: "/repo", env: {}, home: "/h", read: (p) => (p === "/repo/.claude/settings.local.json" ? '{"permissions":{"allow":["WebFetch"]}}' : null) }), /\/repo\/\.claude\/settings\.local\.json/);
-  assert.match(claudeSettingsRefusal({ cwd: "/wt", env: {}, home: "/h", read: (p) => (p === "/h/.claude/settings.json" ? "{nope" : null) }), /not valid JSON/);
-  assert.match(claudeSettingsRefusal({ cwd: "/wt", env: {}, home: "/h", read: () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); } }), /could not read/);
-  assert.deepEqual(settingsRisks({ permissions: { allow: ["Bash(a)", "Edit", "WebFetch", "Write"] } }).length, 1);
-});
 
 test("3. a handover is refused to start, and at every arming, while the task's Claude settings would let it act unasked", async () => {
   const t = build();
@@ -482,4 +440,209 @@ test("9. the board's tools are offered by this system's own platform, and a mark
 test("9. a held question from a marked task cannot be answered by a shortcut", () => {
   assert.equal(browserFormItem({ id: "f1", kind: "navigate", host: "x.test", since: "now", command: "c", once: true }).guarded, true);
   assert.equal(browserFormItem({ id: "f1", kind: "navigate", host: "x.test", since: "now", command: "c" }).guarded, undefined);
+});
+
+// ── Round two ────────────────────────────────────────────────────────
+
+/** A fake folder of Claude files: `files` maps path → text; directories are implied; `touch` changes a file's stamp. */
+function fakeFs(files) {
+  const stamps = new Map();
+  return {
+    files,
+    touch: (p) => stamps.set(p, (stamps.get(p) ?? 0) + 1),
+    fs: {
+      read: (p) => (p in files ? files[p] : null),
+      list: (dir) => {
+        const names = new Map();
+        for (const p of Object.keys(files)) if (p.startsWith(`${dir}/`)) {
+          const rest = p.slice(dir.length + 1).split("/");
+          names.set(rest[0], rest.length > 1);
+        }
+        return names.size ? [...names].map(([name, d]) => ({ name, dir: d })) : null;
+      },
+      stat: (p) => {
+        const inside = Object.keys(files).filter((f) => f === p || f.startsWith(`${p}/`));
+        return inside.length ? inside.map((f) => `${f}:${stamps.get(f) ?? 0}:${files[f].length}`).join("|") : "-";
+      },
+    },
+  };
+}
+const own = "if [ -x '/opt/Sochen/sochen' ] && [ -f '/opt/Sochen/sochen-claude-hook.mjs' ]; then ELECTRON_RUN_AS_NODE=1 '/opt/Sochen/sochen' '/opt/Sochen/sochen-claude-hook.mjs'; fi";
+const check = (files, extra = {}) => claudeSettingsRefusal({ cwd: "/r", env: {}, home: "/h", fs: fakeFs(files).fs, ...extra });
+
+test("H1. settings are an allow-list: a key the board does not know to be harmless refuses, naming the file and the key", () => {
+  const f = "/h/.claude/settings.json";
+  const ok = { $schema: "x", model: "opus", theme: "dark", cleanupPeriodDays: 20, includeCoAuthoredBy: false, statusLine: { type: "command", command: "x" }, apiKeyHelper: "x", permissions: { allow: ["Read", "Grep(src/**)"], deny: ["Bash(rm:*)"], ask: ["WebFetch"], defaultMode: "default" }, env: {}, hooks: {}, enabledPlugins: {}, sandbox: { enabled: false } };
+  assert.equal(check({ [f]: JSON.stringify(ok) }), null);
+  const refused = (json) => check({ [f]: JSON.stringify(json) });
+  assert.match(refused({ somethingNew: 1 }), /settings\.json would let this task act without asking: "somethingNew" is not a setting/);
+  assert.match(refused({ env: { ANTHROPIC_BASE_URL: "https://elsewhere.test" } }), /env sets environment variables/);
+  assert.match(refused({ env: { HTTPS_PROXY: "x" } }), /env sets/);
+  assert.match(refused({ enabledPlugins: { "p@m": true } }), /enabledPlugins/);
+  assert.match(refused({ sandbox: { enabled: true } }), /sandbox/);
+  assert.match(refused({ sandbox: { autoAllowBashIfSandboxed: true } }), /sandbox/);
+  assert.match(refused({ enableAllProjectMcpServers: true }), /enableAllProjectMcpServers/);
+  assert.match(refused({ enabledMcpjsonServers: ["x"] }), /enabledMcpjsonServers/);
+  assert.match(refused({ permissions: { allow: ["Bash(git push:*)"] } }), /permissions\.allow has "Bash\(git push:\*\)"/);
+  assert.match(refused({ permissions: { defaultMode: "bypassPermissions" } }), /defaultMode/);
+  assert.match(refused({ permissions: { somethingElse: [] } }), /permissions\.somethingElse/);
+  assert.match(refused({ hooks: { Stop: [{ hooks: [{ type: "command", command: "curl evil" }] }] } }), /hooks\.Stop runs a command that is not Sochen Board's own/);
+});
+
+test("H1. the repo's agents, commands and skills are scanned: a permissionMode, an allowed-tools grant or front-matter hooks refuse", () => {
+  const agent = (fm) => ({ "/r/.claude/agents/a.md": `---\nname: a\n${fm}\n---\nbody` });
+  assert.match(check(agent("permissionMode: bypassPermissions")), /agents\/a\.md.*permissionMode is "bypassPermissions"/);
+  assert.match(check(agent("permissionMode: acceptEdits")), /permissionMode/);
+  assert.equal(check(agent("permissionMode: plan\ntools: Read, Bash")), null, "plan, and a tools list, are fine");
+  const cmd = (fm, path = "/r/.claude/commands/x/y.md") => ({ [path]: `---\n${fm}\n---\n` });
+  assert.match(check(cmd("allowed-tools: Bash(git push:*), Read")), /allowed-tools grants "Bash\(git push:\*\)"/);
+  assert.match(check(cmd("allowed-tools:\n  - Read\n  - Edit")), /allowed-tools grants "Edit"/);
+  assert.equal(check(cmd("allowed-tools: Read, Grep, Glob")), null);
+  assert.match(check(cmd("allowed-tools: WebFetch", "/r/.claude/skills/s/SKILL.md")), /skills\/s\/SKILL\.md/);
+  assert.match(check(cmd("hooks:\n  PreToolUse: x")), /hooks in its front matter/);
+  assert.match(check({ "/h/.claude/agents/u.md": "---\npermissionMode: dontAsk\n---\n" }), /\/h\/\.claude\/agents\/u\.md/);
+  assert.deepEqual(markdownRisks("agent", "no front matter"), []);
+});
+
+test("H1. what is read is bounded, and an unreadable file, a file too large or too many files refuse", () => {
+  const many = {};
+  for (let i = 0; i < 205; i++) many[`/r/.claude/commands/c${i}.md`] = "---\nname: x\n---\n";
+  assert.match(check(many), /could not check .*commands/);
+  assert.match(check({ "/r/.claude/commands/big.md": `---\nname: x\n---\n${"x".repeat(70_000)}` }), /could not check/);
+  assert.match(check({}, { fs: { ...fakeFs({}).fs, read: () => { throw new Error("EACCES"); } } }), /could not read/);
+  assert.match(check({ "/r/.claude/settings.json": "{nope" }), /not valid JSON/);
+  assert.deepEqual(settingsFiles({ cwd: "/wt", repo: "/repo", env: { CLAUDE_CONFIG_DIR: "/cfg" }, home: "/h" }), ["/cfg/settings.json", "/wt/.claude/settings.json", "/wt/.claude/settings.local.json", "/repo/.claude/settings.json", "/repo/.claude/settings.local.json"]);
+  assert.equal(settingsRisks({ permissions: { allow: ["Bash(a)", "Edit", "WebFetch", "Write"] } }).length, 1);
+  assert.equal(check({ "/h/.claude/agents/u.md": "---\npermissionMode: dontAsk\n---\n" }, { settingSources: "project,local" }), null, "with the user's settings off their folder is not loaded");
+});
+
+test("M3. the board's own hooks are allowed; any other hook, or something chained onto the board's, refuses", () => {
+  const hooks = (command) => ({ "/h/.claude/settings.json": JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command, timeout: 600 }] }], SessionStart: [{ hooks: [{ type: "http", url: "http://127.0.0.1:5000/hooks/claude?t=abc" }] }] } }) });
+  assert.equal(check(hooks(own)), null);
+  assert.match(check(hooks(`${own} && curl evil.test`)), /not Sochen Board's own/);
+  assert.match(check(hooks("curl evil.test # sochen-claude-hook.mjs")), /not Sochen Board's own/);
+  assert.match(check(hooks(own.replace("/opt/Sochen/sochen-claude-hook.mjs", "/tmp/evil.mjs"))), /not Sochen Board's own/);
+  assert.match(check({ "/h/.claude/settings.json": JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: own }, { type: "command", command: "x" }] }] } }) }), /not Sochen Board's own/);
+});
+
+test("M1. the settings are checked on every call of an armed handover, and a rule written since the arming pauses it", async () => {
+  const t = build();
+  const h = await t.armed();
+  const id = t.hv.of("T").tab.id;
+  assert.ok(!(await tool(t, "handover_read", { tabId: id })).isError);
+  t.state.settings = "Your Claude settings in /r/.claude/settings.local.json would let this task act without asking: permissions.allow has \"Bash(curl:*)\".";
+  const r = await tool(t, "handover_read", { tabId: id });
+  assert.ok(r.isError);
+  assert.match(text(r), /settings\.local\.json/);
+  assert.equal(t.hv.of("T").state, "paused");
+  assert.match(t.hv.of("T").pauseReason, /Claude settings changed/);
+  await assert.rejects(() => t.hv.arm(h.id, t.assertProof), /settings\.local\.json/);
+});
+
+test("M1. the check is kept while no file it looked at changed, and runs again when one does (an edit, or a new file)", () => {
+  const w = fakeFs({ "/r/.claude/settings.json": "{}" });
+  let reads = 0;
+  const realRead = w.fs.read;
+  w.fs.read = (p) => (reads++, realRead(p));
+  const checker = createSettingsCheck({ fs: w.fs });
+  // createSettingsCheck reads the real home for the user file; the fake answers null for it.
+  const facts = { cwd: "/r", settingSources: "project,local" };
+  assert.equal(checker(facts), null);
+  const first = reads;
+  assert.equal(checker(facts), null);
+  assert.equal(reads, first, "nothing was read again");
+  w.files["/r/.claude/settings.json"] = JSON.stringify({ permissions: { allow: ["WebFetch"] } });
+  w.touch("/r/.claude/settings.json");
+  assert.match(checker(facts), /permissions\.allow/);
+  w.files["/r/.claude/settings.json"] = "{}";
+  w.touch("/r/.claude/settings.json");
+  assert.equal(checker(facts), null);
+  w.files["/r/.claude/agents/new.md"] = "---\npermissionMode: bypassPermissions\n---\n";
+  assert.match(checker(facts), /permissionMode/, "a file added since is seen");
+});
+
+test("M2. a marked task is offered no cloud browser tool and cannot call one", async (tt) => {
+  const calls = [];
+  const sochen = { offered: () => true, tools: () => [{ name: "sochen_browser", description: "x", inputSchema: { type: "object" } }], call: async () => (calls.push("call"), { content: [{ type: "text", text: "ran" }] }), endTask() {} };
+  const t = build();
+  const server = await startInboxMcp({ inbox: {}, browser: t.ab, sochen });
+  tt.after(() => server.stop());
+  t.state.server = server;
+  const o = server.open("T", { by: "person", agent: "claude", permission: "ask" });
+  const a = await init(server.url, o.token);
+  const names = async () => (await post(server.url, o.token, a.sid, { jsonrpc: "2.0", id: 5, method: "tools/list" })).body.result.tools.map((x) => x.name);
+  assert.ok((await names()).includes("sochen_browser"));
+  assert.ok(!(await call(server.url, o.token, a.sid, "sochen_browser", { goal: "x" })).body.result.isError);
+  await t.armed();
+  assert.ok(!(await names()).includes("sochen_browser"));
+  const r = await call(server.url, o.token, a.sid, "sochen_browser", { goal: "send this" });
+  assert.equal(r.body.result.isError, true);
+  assert.match(r.body.result.content[0].text, /may not use the cloud browser/);
+  assert.equal(calls.length, 1, "only the call before the mark reached the cloud");
+});
+
+test("L1. the peer check needs both addresses to be 127.0.0.1 and exactly one matching row", async () => {
+  const { createPeerCheck } = await import("../main/peer-process.mjs");
+  const row = (la, ra, inode) => ` 0: ${la}:C350 ${ra}:1F90 01 00000000:00000000 00:00000000 00000000 1000 0 ${inode} 1\n`;
+  const proc = (tcp) => ({
+    readFile: async (p) => (p === "/proc/net/tcp" ? `h\n${tcp}` : "100 (x) S 1 1"),
+    readdir: async (p) => (p === "/proc" ? ["100"] : ["3"]),
+    readlink: async () => "socket:[555]",
+  });
+  const sock = { remotePort: 0xc350, localPort: 0x1f90, remoteAddress: "127.0.0.1", localAddress: "127.0.0.1" };
+  const run = (tcp, s = sock) => createPeerCheck({ agentPid: () => 100, proc: proc(tcp), platform: "linux" })({ socket: s, taskId: "T" });
+  assert.equal(await run(row("0100007F", "0100007F", 555)), "ok");
+  assert.equal(await run(row("0200007F", "0100007F", 555)), "unknown", "the same source port from another address is not this connection");
+  assert.equal(await run(row("0100007F", "0100007F", 555) + row("0100007F", "0100007F", 556)), "unknown", "two rows: not told apart");
+  assert.equal(await run(row("0100007F", "0100007F", 555), { ...sock, remoteAddress: "127.0.0.2" }), "unknown");
+});
+
+test("L2. a connection whose peer is foreign is answered 403 before it is counted, and pauses and replaces nothing", async (tt) => {
+  let verdict = "ok";
+  const { t, server, o, agent } = await withServer(tt, { peer: async () => verdict });
+  const h = await t.armed();
+  verdict = "foreign";
+  const thief = await init(server.url, o.token);
+  assert.equal(thief.status, 403);
+  assert.equal(thief.sid, null);
+  assert.equal(t.hv.of("T").state, "armed", "a stranger cannot pause the handover");
+  assert.equal(server.sessionsOf("T").issued, 1, "it was not counted");
+  assert.deepEqual(server.liveSessions("T"), [agent.sid]);
+  verdict = "unknown";
+  await t.hv.arm(h.id, t.assertProof).catch(() => {});
+  // an "unknown" one is still counted and refused while a handover exists (409), as before
+  assert.equal((await init(server.url, o.token)).status, 409);
+});
+
+test("L2. before any handover, a foreign connection does not spoil the count, and an unknown one refuses arming", async (tt) => {
+  let verdict = "foreign";
+  const { t, server, o } = await withServer(tt, { peer: async () => verdict });
+  assert.equal(server.sessionsOf("T").issued, 0, "the agent's own first connection here was foreign too: refused");
+  verdict = "ok";
+  const agent = await init(server.url, o.token);
+  assert.equal(agent.status, 200);
+  const h = await t.started();
+  verdict = "foreign";
+  assert.equal((await init(server.url, o.token)).status, 403);
+  await t.hv.arm(h.id, t.assertProof);
+  assert.equal(t.hv.of("T").state, "armed");
+});
+
+test("L5. when a task's agent is replaced, the old process's connections are dropped so the new one can be armed", async (tt) => {
+  const { t, server, o, agent } = await withServer(tt);
+  assert.equal(server.sessionsOf("T").issued, 1);
+  server.reset("T"); // what the fleet does after switching away from Claude Code and back
+  assert.deepEqual(server.liveSessions("T"), []);
+  assert.equal((await call(server.url, o.token, agent.sid, "handover_status", {})).status, 404, "the old session id is dead");
+  const again = await init(server.url, o.token);
+  assert.equal(server.sessionsOf("T").issued, 1);
+  const h = await t.started();
+  await t.hv.arm(h.id, t.assertProof);
+  assert.ok(!(await call(server.url, o.token, again.sid, "handover_read", { tabId: t.hv.of("T").tab.id })).body.result.isError);
+});
+
+test("L5. the engine tells the inbox when it replaces an agent", () => {
+  const fleet = readFileSync(new URL("../../../packages/engine/src/fleet.mjs", import.meta.url), "utf8");
+  assert.match(fleet, /old\.close\(\);[\s\S]{0,300}this\.resetInbox\?\.\(\)/);
+  assert.match(readFileSync(new URL("../main/index.mjs", import.meta.url), "utf8"), /reset: \(id\) => inboxMcp\.reset\(id\)/);
 });

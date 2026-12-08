@@ -324,16 +324,22 @@ kernel's `ptrace_scope` must be 1 or more (the board checks it every time).
 
 The task must also really ask. Sochen Board starts such a task in Claude Code's
 `--permission-mode default` ("Ask before edits") or `plan` ("Read-only"), which
-beats a `defaultMode` in your settings. A mode does not undo an allow rule or a
-hook, so before a handover starts, and at every arming, the board reads the
-Claude settings files the task loads (`~/.claude/settings.json`, and the repo's
-`.claude/settings.json` and `.claude/settings.local.json`, in the task's folder
-and in the repo it was made from) and refuses while one holds a permission
-allow rule for anything but reading, a `defaultMode` other than default or
-plan, or any hook. The message names the file and the setting. Turning off "Use
-my Claude settings" skips your own file, not the repo's. Managed (organisation)
-settings are not read. Claude Code's own memory (the folder it writes notes to)
-is turned off for these tasks, so nothing it read can be left there for a later
+beats a `defaultMode` in your settings. A mode does not undo an allow rule, a
+hook, an `env` or a plugin, so the board reads what the task would load, as an
+allow-list, before a handover starts, at every arming, and again on every call
+while it is armed (a file written meanwhile pauses it). In `~/.claude`, and the
+repo's `.claude` (in the task's folder and in the repo it was made from) it
+reads `settings.json`, `settings.local.json`, `agents/*.md`, `commands/**/*.md`
+and `skills/**/SKILL.md`. It refuses any settings key it does not know to be
+harmless (the message names the file and the key), a permission allow rule for
+more than reading, a `defaultMode` other than default or plan, a non-empty
+`env`, plugins, sandbox auto-allow, project MCP servers switched on, and any
+hook that is not Sochen Board's own; an agent with a `permissionMode` other
+than default or plan; and a command or skill whose `allowed-tools` grants more
+than reading. Unreadable or very large folders refuse too. Turning off "Use my
+Claude settings" skips your own folder, not the repo's. Managed (organisation)
+settings are not read. The cloud browser is closed to a task from the first
+arming. Claude Code's own memory (the folder it writes notes to) is turned off for these tasks, so nothing it read can be left there for a later
 task.
 
 **How it goes.**

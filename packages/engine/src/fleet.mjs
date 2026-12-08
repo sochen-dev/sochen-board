@@ -674,6 +674,8 @@ export class AgentSession extends EventEmitter {
     next.builder.cells.push(...this.builder.cells);
     this.useAgent(next);
     old.close();
+    // The old process's connections to the task's tools end with it, so the new one is the only one the board has seen.
+    this.resetInbox?.();
     // Whatever waited on the old agent's limit is the next agent's now: prompts sent while it waited go first.
     this.clearLimitTimer();
     if (this.afterLimit.length) this.queue.unshift(...this.afterLimit.map((x) => x.prompt));
@@ -1623,6 +1625,7 @@ export class Fleet extends EventEmitter {
       revoked = true;
       opts.mcp?.close?.(id);
     };
+    s.resetInbox = () => opts.mcp?.reset?.(id);
     s.on("change", () => {
       // An agent that is gone has no use for its token; a task that lingers on the board must not keep it.
       if (s.status === "exited" || s.status === "error") s.revokeInbox();

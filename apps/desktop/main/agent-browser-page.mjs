@@ -82,6 +82,8 @@ export const DOC_START = `(() => {
     if (why) { S.violation = why; e.stopImmediatePropagation(); e.preventDefault(); }
   };
   for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick", "keydown", "keypress", "keyup", "beforeinput", "input"]) window.addEventListener(t, guard, true);
+  // No file chooser opens from an agent's tab, whoever asks for it (a label, a script's click on a hidden file box).
+  window.addEventListener("click", (e) => { const t = e.target; if (t && t.tagName === "INPUT" && t.type === "file") { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 })()`;
 
 /** Reads the page. Returns { snap, url, title, text, hidden, cut, frames, elements: [...] } as plain data. */
@@ -294,3 +296,32 @@ export const SCROLL_STATE = `({ y: Math.round(scrollY), max: Math.max(0, Math.ro
 
 /** Whether an event was stopped so far, and why (null: none), without disarming. */
 export const PEEK = `(() => { const S = globalThis.__sochen; return S ? S.violation : null; })()`;
+
+/**
+ * What the board asks a handed-over page, in one pass: where it is, whether a masked field is in view or in focus
+ * (a sign-in page: the handover pauses), and the start of its text, for the never-list's wording tests.
+ */
+export const HANDOVER_STATE = `(() => {
+  const S = globalThis.__sochen;
+  if (!S) return null;
+  let passwordField = false;
+  for (const el of document.querySelectorAll("input, textarea, [contenteditable]")) {
+    if (!S.masked(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) { passwordField = true; break; }
+  }
+  const a = document.activeElement;
+  const text = document.body ? String(document.body.innerText || "").slice(0, 600) : "";
+  return { url: location.href, title: document.title, passwordField, maskedFocus: Boolean(a && S.masked(a)), text };
+})()`;
+
+/** The page's own sign-out links, for the offer at the end: up to ten, as { href, text }. */
+export const SIGN_OUT_LINKS = `(() => {
+  const out = [];
+  for (const a of document.querySelectorAll("a[href]")) {
+    const text = (a.innerText || a.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 40);
+    if (/^(sign|log)\\s*-?\\s*out$/i.test(text) || /(^|\\/)(log-?out|sign-?out|signout)(\\/|$)/i.test(a.pathname)) out.push({ href: a.href, text });
+    if (out.length >= 10) break;
+  }
+  return out;
+})()`;

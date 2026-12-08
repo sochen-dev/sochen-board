@@ -424,7 +424,8 @@ export const slack = {
         },
         /** One message as Slack has it now, for "edited since": { text, edited }, or null when it cannot be read. */
         async messageNow({ channel: id, ts }) {
-          const data = await scoped("conversations.replies", { channel: id, ts, limit: 1, inclusive: true, oldest: ts, latest: ts });
+          // A reply's read also returns its thread's first message, so ask for two and pick the one by its ts.
+          const data = await scoped("conversations.replies", { channel: id, ts, limit: 2, inclusive: true, oldest: ts, latest: ts });
           const m = (data.messages ?? []).find((x) => x?.ts === ts);
           return m ? { text: String(m.text ?? ""), edited: Boolean(m.edited) } : null;
         },

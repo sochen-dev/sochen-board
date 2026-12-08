@@ -23,7 +23,8 @@ import { createStreamFilter } from "./cloud-stream.mjs";
 
 const TOKENS = "sochen-cloud";
 const KEY = "sochen-cloud-key";
-export const SCOPES = ["cloud:computer", "credits:read", "offline_access"];
+export const SCOPES = ["cloud:computer", "cloud:browser", "credits:read", "offline_access"];
+export const RECONNECT_FOR_BROWSER = "Reconnect Sochen Cloud in Settings to let agents use the cloud browser.";
 const API = "/api/v1/cloud";
 const SIGN_IN_WAIT_MS = 5 * 60_000;
 const MAX_INPUT = 16 * 1024;
@@ -54,11 +55,12 @@ export function relayAddress(value) {
 }
 
 class CloudError extends Error {
-  constructor(message, { status = 0, reason = null, url = null } = {}) {
+  constructor(message, { status = 0, reason = null, url = null, price = null } = {}) {
     super(message);
     this.status = status;
     this.reason = reason;
     this.url = url;
+    this.price = price;
   }
 }
 
@@ -115,7 +117,7 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
   function fail(response, body, fallback) {
     const reason = typeof body?.reason === "string" ? body.reason : typeof body?.error === "string" ? body.error : null;
     const text = body?.message ?? body?.error_description ?? (typeof body?.error === "string" && body.error.includes(" ") ? body.error : null) ?? fallback;
-    return new CloudError(String(text).slice(0, 300), { status: response.status, reason, url: typeof body?.upgrade_url === "string" ? body.upgrade_url : null });
+    return new CloudError(String(text).slice(0, 300), { status: response.status, reason, url: typeof body?.upgrade_url === "string" ? body.upgrade_url : null, price: typeof body?.price === "string" ? body.price.slice(0, 120) : null });
   }
 
   async function tokenRequest(form) {
@@ -142,7 +144,8 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
     refreshing ??= (async () => {
       try {
         const next = await tokenRequest({ grant_type: "refresh_token", refresh_token: t.refresh });
-        await saveTokens({ access: next.access, refresh: next.refresh, expiresAt: next.expiresAt });
+        // The granted scope is kept across refreshes (a refresh answer may leave it out).
+        await saveTokens({ access: next.access, refresh: next.refresh, expiresAt: next.expiresAt, scope: next.scope || t.scope || "" });
         return next.access;
       } catch (error) {
         // A refused refresh token (revoked, or reused) ends the connection: sign in again.
@@ -222,7 +225,7 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
         const { publicKey, privateKey } = generateKeyPairSync("ed25519");
         const rawPublic = Buffer.from(publicKey.export({ format: "jwk" }).x, "base64url");
         const keyId = sha256Hex(rawPublic);
-        await saveTokens({ access: t.access, refresh: t.refresh, expiresAt: t.expiresAt });
+        await saveTokens({ access: t.access, refresh: t.refresh, expiresAt: t.expiresAt, scope: t.scope });
         await secrets.set(KEY, JSON.stringify({ pkcs8: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"), keyId, publicKey: b64u(rawPublic) }));
         try {
           await api("POST", "/computer/key", { body: { public_key: b64u(rawPublic) }, signed: true });
@@ -285,6 +288,62 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
   const computer = () => api("GET", "/computer/status");
   const startComputer = () => api("POST", "/computer/start", { headers: { "idempotency-key": randomUUID() } });
   const stopComputer = () => api("POST", "/computer/stop", { headers: { "idempotency-key": randomUUID() } });
+
+  // ── The cloud browser: jobs Sochen runs for the person, after they say yes in the Sochen app ──
+  /** An address on Sochen's own site, https (or this computer's own address in a run from source); else null. */
+  function sochenLink(value) {
+    try {
+      const url = new URL(String(value));
+      const local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.origin === config.origin;
+      if (url.origin === new URL(config.origin).origin && (url.protocol === "https:" || local) && !url.username && !url.password) return url.href;
+    } catch {
+      // fall through
+    }
+    return null;
+  }
+  const refused = (error) => (error instanceof CloudError ? { ok: false, status: error.status, reason: error.reason, message: error.message, upgradeUrl: sochenLink(error.url), price: error.price } : null);
+  const browserScope = () => {
+    const t = tokens();
+    if (!t) return { ok: false, status: 401, reason: "not_connected", message: "Connect Sochen Cloud first.", upgradeUrl: null, price: null };
+    if (!String(t.scope ?? "").split(" ").includes("cloud:browser")) return { ok: false, status: 403, reason: "needs_reconnect", message: RECONNECT_FOR_BROWSER, upgradeUrl: null, price: null };
+    return null;
+  };
+
+  /**
+   * Asks Sochen to run a job in the person's cloud browser. Sochen runs it only after the person says yes in the
+   * Sochen app; this returns at once with a job id. One network failure is retried with the same key, which
+   * replays the same job. A refusal comes back as { ok: false, status, reason, message, upgradeUrl, price }.
+   */
+  async function browserStart({ goal, startUrl = null, taskName, repo = null, idempotencyKey = randomUUID() }) {
+    const blocked = browserScope();
+    if (blocked) return blocked;
+    const body = { goal, ...(startUrl ? { start_url: startUrl } : {}), task: { name: String(taskName).slice(0, 80), ...(repo ? { repo: String(repo).slice(0, 200) } : {}) } };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const data = await api("POST", "/browser", { body, headers: { "idempotency-key": idempotencyKey } });
+        if (typeof data.job_id !== "string" || !/^cbj_[\w-]+$/.test(data.job_id)) return { ok: false, status: 502, reason: "bad_reply", message: "Sochen's answer wasn't what the board expected.", upgradeUrl: null, price: null };
+        return { ok: true, jobId: data.job_id, status: String(data.status ?? "waiting_for_you") };
+      } catch (error) {
+        const again = attempt === 0 && (error instanceof CloudError ? error.status >= 500 : !(error?.name === "AbortError"));
+        if (again) continue;
+        return refused(error) ?? { ok: false, status: 0, reason: "network", message: "Couldn't reach Sochen.", upgradeUrl: null, price: null };
+      }
+    }
+  }
+
+  /** One job's state: { ok: true, job: { jobId, status, task, approvalUrl, note, answer } } or a refusal. */
+  async function browserJob(jobId) {
+    const blocked = browserScope();
+    if (blocked) return blocked;
+    if (!/^cbj_[\w-]+$/.test(String(jobId))) return { ok: false, status: 404, reason: "not_found", message: "No such job.", upgradeUrl: null, price: null };
+    try {
+      const d = await api("GET", `/browser/${encodeURIComponent(jobId)}`);
+      const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : null);
+      return { ok: true, job: { jobId: String(d.job_id ?? jobId), status: String(d.status ?? ""), task: d.task ?? null, approvalUrl: sochenLink(d.approval_url), note: text(d.note, 500), answer: d.answer_trust === "untrusted_page_text" ? text(d.untrusted_answer, 20_000) : null } };
+    } catch (error) {
+      return refused(error) ?? { ok: false, status: 0, reason: "network", message: "Couldn't reach Sochen.", upgradeUrl: null, price: null };
+    }
+  }
 
   // ── The terminal ──
   function announce() {
@@ -396,7 +455,7 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
     };
   }
 
-  return { enabled, view, connect, disconnect, credits, computer, startComputer, stopComputer, openTerminal, closeTerminal, terminalInput, terminalResize };
+  return { enabled, view, sochenLink, browserStart, browserJob, connect, disconnect, credits, computer, startComputer, stopComputer, openTerminal, closeTerminal, terminalInput, terminalResize };
 }
 
 export { CloudError };

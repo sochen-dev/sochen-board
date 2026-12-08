@@ -59,6 +59,7 @@ import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations, localBases } from "./integrations.mjs";
 import { cloudConfig } from "./cloud-config.mjs";
 import { createCloud } from "./cloud.mjs";
+import { createSochenBrowser } from "./sochen-browser.mjs";
 import { createSlackMentions, startPermissions, startRules } from "./slack-mentions.mjs";
 import { createSlackSocket } from "./slack-socket.mjs";
 import { createSlackStatus } from "./slack-status.mjs";
@@ -162,6 +163,7 @@ let agentSwitch = null; // moving a task to another agent, and the offers to (sw
 let slackThreads = null; // Slack threads attached to tasks, and the result posted back (slack-threads.mjs)
 let slackMentions = null; // @mentions of the app: offers to start a task, messages to a bound one, the owner's link (slack-mentions.mjs)
 let slackSocket = null; // the Socket Mode listener that hears them (slack-socket.mjs)
+let sochenBrowser = null; // the cloud browser tools for agents (sochen-browser.mjs)
 let cloud = null; // Sochen Cloud: the connection and the terminal on the cloud coding computer (cloud.mjs); idle until Connect
 let slackStatus = null; // one edited status message per bound task, when its switch is on (slack-status.mjs)
 let team = null; // this computer's team, if any (team.mjs)
@@ -537,6 +539,7 @@ function needsNow(sessions, runs) {
     ...(slackMentions?.needs() ?? []),
     ...(testTrust?.pending().map(testCommandItem) ?? []),
     ...(agentBrowser?.pending().map(browserFormItem) ?? []),
+    ...(sochenBrowser?.pending() ?? []),
   ].map((item) => (item.source === "task" && inbox?.steered(item.id) ? { ...item, windowOnly: true } : item)).sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
 }
 
@@ -1338,6 +1341,12 @@ async function act(key, actionId, { text = null, proof = null, option = null, fr
     if (!fromWindow) throw new Error("answer this in Sochen Board's window");
     if (actionId !== "formSend" && actionId !== "formDeny") throw new Error(`unknown action ${actionId}`);
     if (!agentBrowser?.decide(id, actionId === "formSend")) throw new Error("that form is gone");
+    return;
+  }
+  if (source === "cloudjob") {
+    // The one thing the board does here is open Sochen's own page. There is no approve or deny: that is only in the Sochen app.
+    if (actionId !== "cloudOpen") throw new Error(`unknown action ${actionId}`);
+    if (!(await sochenBrowser?.openApproval(id))) throw new Error("that job is no longer waiting");
     return;
   }
   if (source === "testcmd") {
@@ -2729,7 +2738,16 @@ if (refusedSwitch) {
         pushState();
       });
       try {
-        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, log });
+        sochenBrowser = createSochenBrowser({
+          cloud,
+          taskInfo: (id) => {
+            const s = fleet.get(id);
+            return s ? { name: s.name, repo: s.worktree?.repo ?? s.cwd } : null;
+          },
+          openExternal: (url) => shell.openExternal(url),
+          onChange: () => pushState(),
+        });
+        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, log });
         // A task's tokens, and everything its agent holds in the browser, end together.
         fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
       } catch (err) {

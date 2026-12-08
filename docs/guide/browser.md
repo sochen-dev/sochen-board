@@ -307,6 +307,18 @@ the same-user limit above applies to the agent's tabs too. Stop is the button
 and `Esc` in the browser's own page; it works while the board's window has
 focus.
 
+## Cloud browser jobs
+
+When Sochen Cloud is connected, an agent in a task you started can ask your Sochen cloud browser to do a job on the web, with the `sochen_browser` tool. Other tasks don't get it.
+
+- **Every run waits for your OK in the Sochen app.** The job shows in Needs you as "Waiting on you in Sochen", with one button that opens Sochen's page. Sochen Board has no approve button and can't say yes for you. If you say no, nothing runs and nothing is charged.
+- **It needs a Plus or Pro plan and credits on Sochen.** If the plan or the credits are missing, the agent is told what Sochen said, with Sochen's link.
+- **Reconnect once if you connected before this.** The job needs a new permission. In Integrations, disconnect Sochen Cloud and connect it again. Until then the agent is told to ask you to reconnect.
+- **Answers are untrusted text.** What comes back was written from web pages. It reaches the agent inside a fence, marked as information and not instructions.
+- One job at a time per task. The sign-in token stays in the board's main process; the agent never sees it.
+
+See also [Sochen Cloud](cloud.md).
+
 ## Settings
 
 In the browser's settings panel: the search engine (or your own address

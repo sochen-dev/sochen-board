@@ -9,7 +9,7 @@
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commitTaskWork, createWorktree, git, pushBranch, remoteUrl, unpushedCount } from "@sochen/engine/worktree.mjs";
@@ -27,7 +27,8 @@ after(async () => {
 async function temp(prefix) {
   const dir = await mkdtemp(join(tmpdir(), prefix));
   cleanups.push(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
-  return dir;
+  // The long form: on Windows the temp folder can be a short 8.3 name (RUNNER~1), while git hands back the long one.
+  return realpath(dir);
 }
 
 /** A repo whose origin says github.com/acme/web and pushes to a local bare repo. */

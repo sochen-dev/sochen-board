@@ -71,8 +71,8 @@ test("limit hit → offer → switch to Codex in the same worktree → its turn 
   const s = fleet.get(id);
   await until("the first turn", () => s.status === "done");
 
-  // The person's second prompt hits the usage limit, which resets in 3 seconds.
-  const P2 = "limit-hit:3 Now add a test for it: use `node --test`, and don't touch the API.";
+  // The person's second prompt hits the usage limit, which resets in 10 seconds (room for a slow runner to reach step 5 first).
+  const P2 = "limit-hit:10 Now add a test for it: use `node --test`, and don't touch the API.";
   s.prompt(P2);
   journal.add({ type: "prompted", id, prompt: P2 });
   await until("the limit", () => s.status === "done" && fleet.limits.view().claude?.hit);
@@ -133,7 +133,7 @@ test("limit hit → offer → switch to Codex in the same worktree → its turn 
   assert.equal(switcher.offerOf(s.snapshot()), null);
   s.prompt("Also rename `ack` to `acknowledge`.");
   journal.add({ type: "prompted", id, prompt: "Also rename `ack` to `acknowledge`." });
-  await until("the reset", () => switcher.offerOf(s.snapshot())?.kind === "back", 8_000);
+  await until("the reset", () => switcher.offerOf(s.snapshot())?.kind === "back", 20_000);
   assert.equal(switcher.offerOf(s.snapshot()).text, "Claude Code is back · Switch back");
   await until("Codex done", () => s.status === "done");
 
@@ -146,7 +146,7 @@ test("limit hit → offer → switch to Codex in the same worktree → its turn 
   assert.match(back.handoff.text, /Codex's last reply/);
   if (process.env.SWITCH_E2E_OUT) await writeFile(join(process.env.SWITCH_E2E_OUT, "handoff-back-e2e.txt"), back.handoff.text);
   // The stand-in Claude Code reacts to its scenario words anywhere in a prompt, so the quoted one is edited out, as a person may.
-  await switcher.switchTo(id, { to: "claude", permission: "edits", text: back.handoff.text.replaceAll("limit-hit:3", "[the limit scenario]") });
+  await switcher.switchTo(id, { to: "claude", permission: "edits", text: back.handoff.text.replaceAll("limit-hit:10", "[the limit scenario]") });
   await until("Claude Code's turn", () => s.status === "done" && s.builder.cells.length === 5);
   assert.deepEqual(s.builder.cells.map((c) => c.agent), ["Claude Code", "Claude Code", "Codex", "Codex", "Claude Code"]);
   assert.equal(switcher.offerOf(s.snapshot()), null, "the switch back is done; no further offer");

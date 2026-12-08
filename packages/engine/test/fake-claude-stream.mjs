@@ -131,7 +131,7 @@ async function turn(first) {
   if (cancelled()) return;
   send({ type: "user", session_id: SID, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_t1", is_error: red, content: red ? "Exit code 1\n      Tests  2 failed | 9 passed (11)\n FAIL tests/a.ts" : "      Tests  11 passed (11)" }] } });
   heard.push(...take());
-  const reply = text.includes("modes") ? `mode: ${mode}` : text.includes("flags") ? `started with: ${argv.join(" ")}` : text.startsWith("reply:") ? `Done: ${text}` : heard.length ? `Heard: ${heard.join(" / ")}` : red ? "Two tests are red." : "All green.";
+  const reply = text.includes("modes") ? `mode: ${mode}` : text.includes("flags") ? `started with: ${argv.join(" ")}${text.includes("memory env") ? ` | memory env: ${process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? "unset"}` : ""}` : text.startsWith("reply:") ? `Done: ${text}` : heard.length ? `Heard: ${heard.join(" / ")}` : red ? "Two tests are red." : "All green.";
   send({ type: "assistant", session_id: SID, message: { role: "assistant", content: [{ type: "text", text: reply }], usage: { output_tokens: 8 } } });
   send({ type: "result", subtype: "success", is_error: false, session_id: SID, num_turns: 1, total_cost_usd: 0.0042, usage: { output_tokens: 20 } });
   endTurn();

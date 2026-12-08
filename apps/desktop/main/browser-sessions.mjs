@@ -20,6 +20,11 @@ export function createBrowserSessions({ defaultSession }) {
       if (!entries.some((e) => e.ses === ses)) entries.push({ ses, kind, owns });
       return ses;
     },
+    /** Forget a session that was destroyed. */
+    unregister(ses) {
+      const i = entries.findIndex((e) => e.ses === ses);
+      if (i >= 0) entries.splice(i, 1);
+    },
     /** The kind of a session, or null when it is none of the browsers'. */
     kindOf: (ses) => entries.find((e) => e.ses === ses)?.kind ?? null,
     /** A sentence about what is wrong with where `contents` is, or null. */

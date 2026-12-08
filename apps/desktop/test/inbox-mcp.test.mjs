@@ -261,3 +261,63 @@ test("the browser tools go only to a task a person started: not a workflow, fact
   assert.ok(calls.some((c) => c[0] === "grant" && c[1] === "t1"));
   assert.ok(!calls.some((c) => c[0] === "grant" && c[1] === "t2"));
 });
+
+test("a handed-over tab's tools are offered to a Claude task a person started in ask or read-only, and run only on the connection that holds them", async (t) => {
+  const { inbox } = setup();
+  const calls = [];
+  const browser = {
+    toolsOn: () => true,
+    tools: () => [],
+    grant: () => true,
+    grantState: () => "held",
+    call: async (task, sid, name) => (calls.push(["call", task, sid, name]), { content: [{ type: "text", text: "ok" }] }),
+    revokeTask() {},
+    revokeSid() {},
+    handover: {
+      tools: [{ name: "handover_read", description: "x", inputSchema: { type: "object" } }],
+      connectionGone: (task, sid) => calls.push(["gone", task, sid]),
+      holds: () => false,
+      connectionRefused: (task) => calls.push(["refused", task]),
+      boundSid: () => null,
+    },
+  };
+  const server = await startInboxMcp({ inbox, browser });
+  t.after(() => server.stop());
+  const connect = async (opened) => {
+    const init = await rpc(server.url, opened.token, "initialize", { protocolVersion: "2025-06-18" });
+    const sid = init.headers["mcp-session-id"];
+    const list = await call(server.url, { headers: { authorization: `Bearer ${opened.token}`, "mcp-session-id": sid }, body: { jsonrpc: "2.0", id: 2, method: "tools/list" } });
+    return { sid, names: list.body.result.tools.map((x) => x.name) };
+  };
+  const callTool = (opened, sid, name) => call(server.url, { headers: { authorization: `Bearer ${opened.token}`, ...(sid ? { "mcp-session-id": sid } : {}) }, body: { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: { tabId: 1 } } } });
+
+  for (const permission of ["ask", "read-only"]) {
+    const o = server.open("t1", { by: "person", agent: "claude", permission });
+    const c = await connect(o);
+    assert.ok(c.names.includes("handover_read"), permission);
+  }
+  for (const kind of [{ agent: "codex", permission: "ask" }, { agent: "acp", permission: "ask" }, { agent: "claude", permission: "edits" }]) {
+    const o = server.open("t1", { by: "person", ...kind });
+    const c = await connect(o);
+    assert.ok(!c.names.includes("handover_read"), JSON.stringify(kind));
+    assert.equal((await callTool(o, c.sid, "handover_read")).body.result.isError, true);
+  }
+  const unattended = server.open("t2", { by: "queue", agent: "claude", permission: "ask" });
+  assert.ok(!(await connect(unattended)).names.includes("handover_read"));
+
+  // The bearer token alone, with no session or a session of another task, reaches nothing.
+  const mine = server.open("t1", { by: "person", agent: "claude", permission: "ask" });
+  const other = server.open("t2", { by: "person", agent: "claude", permission: "ask" });
+  const a = await connect(mine);
+  const b = await connect(other);
+  calls.length = 0;
+  assert.equal((await callTool(mine, null, "handover_read")).status, 404);
+  assert.equal((await callTool(mine, b.sid, "handover_read")).status, 404);
+  assert.deepEqual(calls.filter((c) => c[0] === "call"), []);
+  const ok = await callTool(mine, a.sid, "handover_read");
+  assert.equal(ok.body.result.content[0].text, "ok");
+  assert.deepEqual(calls.at(-1), ["call", "t1", a.sid, "handover_read"]);
+  // Ending the session tells the handover.
+  await call(server.url, { method: "DELETE", headers: { authorization: `Bearer ${mine.token}`, "mcp-session-id": a.sid } });
+  assert.ok(calls.some((c) => c[0] === "gone" && c[1] === "t1" && c[2] === a.sid));
+});

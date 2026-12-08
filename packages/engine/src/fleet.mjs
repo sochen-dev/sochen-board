@@ -453,6 +453,8 @@ export class AgentSession extends EventEmitter {
     this.verifyWanted = verify;
     // Set when the task moved to another agent: who it came from, and why (switchAgent).
     this.switchedFrom = null;
+    // Set once, from the first read of a handed-over tab until the task is closed: { at, why }. See mark().
+    this.marked = null;
     // The app's record of which test command the person approved per repo (test-trust.mjs).
     this.testTrust = testTrust;
     this.queue = []; // next prompts, sent one per green turn
@@ -561,6 +563,15 @@ export class AgentSession extends EventEmitter {
     this.useAgent(this.makeAgent(agent, opts));
   }
 
+  /** The agent process's id, or null (the desktop checks a connection to its tools comes from this process or one under it). */
+  get agentPid() {
+    try {
+      return this.driver?.pid?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   get sessionId() {
     return this.driver.sessionId ?? null;
   }
@@ -642,6 +653,7 @@ export class AgentSession extends EventEmitter {
    */
   async switchAgent(agent, { permission = this.permission, model = null, why = null, policy = policyFor(agent) } = {}) {
     if (this.cancelled) throw new Error("the task was stopped");
+    if (this.marked) throw new Error("this task has read a tab the person handed over, so it stays on its own agent and mode until it ends");
     if (this.status !== "idle" && this.status !== "done") throw new Error(`wait for ${this.label} to finish or stop it first (the task is ${this.status})`);
     if (agent === this.agent) throw new Error(`the task is already on ${this.label}`);
     if (policy.use === INTERACTIVE) throw new AgentUseError(`${FLEET_AGENTS[agent]?.label ?? agent} runs only when you drive it, so a task cannot be moved onto it.`, { agent, by: "person" });
@@ -662,6 +674,8 @@ export class AgentSession extends EventEmitter {
     next.builder.cells.push(...this.builder.cells);
     this.useAgent(next);
     old.close();
+    // The old process's connections to the task's tools end with it, so the new one is the only one the board has seen.
+    this.resetInbox?.();
     // Whatever waited on the old agent's limit is the next agent's now: prompts sent while it waited go first.
     this.clearLimitTimer();
     if (this.afterLimit.length) this.queue.unshift(...this.afterLimit.map((x) => x.prompt));
@@ -690,6 +704,23 @@ export class AgentSession extends EventEmitter {
     this.changed();
   }
 
+  /**
+   * The task has read page text from a tab the person handed over. From now until the task is closed it
+   * only does what the person drives: its mode never goes up (a switch to another agent is refused, and
+   * so is ExitPlanMode), nothing is sent to it on its own (no queue, no limit resume, no automatic
+   * delivery), and its words stay out of the context server. There is no unmark: the page text stays in the
+   * agent's own history until the task ends. Once marked, always marked.
+   */
+  mark(why = "a handed-over tab") {
+    if (this.marked) return this.marked;
+    this.marked = { at: now(), why: String(why).slice(0, 80) };
+    this.clearLimitTimer();
+    if (this.held?.limit) this.held = null;
+    this.emit("event", { type: "marked", why: this.marked.why });
+    this.changed();
+    return this.marked;
+  }
+
   async takeHandoff() {
     const from = this.handoffFrom;
     if (!from) return;
@@ -707,7 +738,7 @@ export class AgentSession extends EventEmitter {
    * in after it, or null leaves the agent's own compaction alone.
    */
   async contextAfterCompaction() {
-    if (!this.context) return null;
+    if (!this.context || this.marked) return null;
     const summary = await this.context.summary();
     if (summary) this.log("context help: summary added after compaction");
     return summary;
@@ -729,7 +760,8 @@ export class AgentSession extends EventEmitter {
     // Each turn says which agent took it: the thread goes on across a switch.
     if (this.builder.current && !this.builder.current.agent) this.builder.current.agent = this.label;
     if (this.builder.cells.length !== cells) trimTranscript(this.builder, this.earlier);
-    this.context?.see(this.builder.current);
+    // Once marked, nothing the agent reads or writes goes to the context server: page text stays out of project memory.
+    if (!this.marked) this.context?.see(this.builder.current);
     const report = this.tally.report(this.builder.current);
     this.evidence = report.evidence;
     this.validations = report.validations;
@@ -796,6 +828,8 @@ export class AgentSession extends EventEmitter {
       `steer` ("after-stop") marks a prompt sent by Stop and send, for the thread. */
   prompt(text, { by = "person", steer = null } = {}) {
     this.checkUse(by);
+    // A task that holds handed-over text takes only the person's words, and messages the person let through.
+    if (this.marked && by !== "person" && by !== "message") throw new Error("this task has read a tab the person handed over, so nothing is sent to it on its own");
     if (this.cancelled) throw new Error("session was stopped");
     if (this.status !== "idle" && this.status !== "done") {
       throw new Error(`session is ${this.status}`);
@@ -971,7 +1005,7 @@ export class AgentSession extends EventEmitter {
    * to themselves.
    */
   deferForLimit(text, { by = "person" } = {}) {
-    if (this.interactive || this.cancelled) return false;
+    if (this.interactive || this.cancelled || this.marked) return false;
     const prompt = String(text ?? "").trim();
     if (!prompt) throw new Error("a prompt is required");
     const pause = this.limits?.pausedFor(this.agent) ?? null;
@@ -1054,7 +1088,7 @@ export class AgentSession extends EventEmitter {
    * still waits for its own time. True when a prompt went out.
    */
   resumeAfterLimit({ force = false, ended = false } = {}) {
-    if (!this.held?.limit || this.status !== "done" || this.interactive || this.cancelled) return false;
+    if (!this.held?.limit || this.status !== "done" || this.interactive || this.cancelled || this.marked) return false;
     if (!force) {
       const capEnded = ended && this.held.kind === "cap";
       if (!capEnded && (!this.held.until || Date.parse(this.held.until) > Date.now())) return false;
@@ -1099,6 +1133,7 @@ export class AgentSession extends EventEmitter {
 
   /** May the next queued prompt go out on its own? `limits`: false leaves the agent's plan limits out. */
   gate({ limits = true } = {}) {
+    if (this.marked) return { open: false, reason: "this task has read a tab you handed over, so nothing is sent on its own" };
     if (this.interactive) return { open: false, reason: "you drive this agent, so nothing is sent on its own" };
     if (limits) {
       // A limit the turn hit, or one the agent (or the person's cap) says still holds: wait for its reset.
@@ -1311,6 +1346,11 @@ export class AgentSession extends EventEmitter {
     if (typeof this.driver.ask !== "function") {
       throw new Error("this driver does not relay permissions");
     }
+    // Leaving plan mode would raise the task's mode. An id the driver does not know is answered "no" by decision().
+    if (this.marked && /^ExitPlanMode$/.test(String(args?.tool_name ?? ""))) {
+      this.log("refused: a marked task may not leave plan mode");
+      return `refused-${randomBytes(4).toString("hex")}`;
+    }
     return this.driver.ask(args);
   }
 
@@ -1434,6 +1474,8 @@ export class AgentSession extends EventEmitter {
       lastReply: lastText(this.builder.current),
       model: this.builder.model ?? this.requestedModel ?? null,
       permission: this.permission,
+      // Whether the task has read a tab the person handed over (mark()): it is held to the person's own words from then on.
+      marked: Boolean(this.marked),
       // Set when the task moved to another agent: who it came from, when, and the limit that was hit.
       switchedFrom: this.switchedFrom,
       outputTokens: this.builder.totalOutputTokens ?? 0,
@@ -1541,7 +1583,7 @@ export class Fleet extends EventEmitter {
     // Only tasks get the inbox tools: a workflow step's agent answers to its run. `by` goes along so the browser tools
     // are offered only to a task a person started.
     // A session that fails to construct leaves a token for no task, which the inbox refuses.
-    const inbox = step ? null : (opts.mcp?.open?.(id, { by }) ?? null);
+    const inbox = step ? null : (opts.mcp?.open?.(id, { by, agent, permission: opts.permission ?? "ask" }) ?? null);
     const s = new AgentSession({
       id,
       name: name?.trim() || nameFromPrompt(prompt) || `${basename(worktree?.repo ?? cwd) || "agent"}-${++this.counter}`,
@@ -1583,6 +1625,7 @@ export class Fleet extends EventEmitter {
       revoked = true;
       opts.mcp?.close?.(id);
     };
+    s.resetInbox = () => opts.mcp?.reset?.(id);
     s.on("change", () => {
       // An agent that is gone has no use for its token; a task that lingers on the board must not keep it.
       if (s.status === "exited" || s.status === "error") s.revokeInbox();

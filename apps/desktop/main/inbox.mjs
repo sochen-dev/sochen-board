@@ -171,7 +171,7 @@ export function deliveryPrompt(messages, { person = null } = {}) {
  */
 export function fleetTasks(fleet, { owns = () => false, onPrompt = () => {} } = {}) {
   const view = (s) => (s && !owns(s.id)
-    ? { id: s.id, name: s.name, named: s.named, label: s.label, status: s.status, interactive: s.interactive, why: s.policy?.why ?? "", blocked: Boolean(s.pendingPermission), canHold: typeof s.driver?.holdAsk === "function" }
+    ? { id: s.id, name: s.name, named: s.named, label: s.label, status: s.status, interactive: s.interactive, why: s.policy?.why ?? "", blocked: Boolean(s.pendingPermission), canHold: typeof s.driver?.holdAsk === "function", marked: Boolean(s.marked) }
     : null);
   return {
     get: (id) => view(fleet.get(String(id))),
@@ -269,6 +269,7 @@ export class Inbox extends EventEmitter {
 
   setAuto(taskId, on) {
     if (!this.tasks.get(taskId)) throw new Error("that task is gone");
+    if (on && this.tasks.get(taskId).marked) throw new Error("this task has read a tab you handed over, so it cannot take messages on its own");
     this.personActed(taskId);
     this.store.appendEvent({ kind: "inbox-auto", payload: { task: String(taskId), on: Boolean(on) } });
     this.emit("change");
@@ -415,6 +416,9 @@ export class Inbox extends EventEmitter {
   /** Where a message from `sender` to one of this computer's tasks goes first. */
   decide(sender, task) {
     if (sender.address === ME) return { state: "queued" };
+    // A task that read a tab the person handed over writes to nobody on its own, and takes nothing from an agent on its own.
+    if (sender.kind === "agent" && this.tasks.get(sender.task?.id)?.marked) return { state: "held", reason: "this task has read a tab you handed over, so what it sends always waits for your OK" };
+    if (sender.kind === "agent" && task.marked) return { state: "held", reason: "this task has read a tab you handed over, so nothing reaches it on its own" };
     if (task.interactive && sender.kind === "agent") {
       return { state: "refused", reason: `${task.label} runs only when the person drives it, so a message from another agent cannot be given to it. ${task.why ?? ""}`.trim() };
     }
@@ -525,6 +529,12 @@ export class Inbox extends EventEmitter {
     if (!["idle", "done"].includes(task.status) || task.blocked) return false;
     // The person's own words, and a teammate's that the person chose to deliver with a click, are the person driving the agent.
     const theirs = (m) => m.from.address === ME || (m.from.kind === "person" && m.approvedBy === "person");
+    // A task marked after a message was queued for it: what an agent sent waits for the person again.
+    if (task.marked) {
+      for (const m of waiting.filter((x) => !theirs(x) && x.from.kind === "agent" && !x.approvedBy)) this.setState(m.id, "held", "this task has read a tab you handed over, so nothing reaches it on its own");
+      waiting.splice(0, waiting.length, ...waiting.filter((x) => theirs(x) || x.from.kind !== "agent" || x.approvedBy));
+      if (!waiting.length) return false;
+    }
     let going = waiting;
     if (task.interactive) {
       // An agent the person drives takes only those: an agent's message is refused, anything else waits for a click.

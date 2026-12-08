@@ -7,6 +7,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { drawPacer } from "../../../shared/draw-pace.mjs";
 import { applyThread } from "../../../shared/thread-ops.mjs";
+import { HandoverPanel } from "../Handover";
 import { api, clock, folderName, isError, stepLine, type AgentRecord, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadLog, type ThreadMessage } from "../api";
 import { useConfirm } from "../Confirm";
 import { CI_LABEL, CiMark, CiPane } from "../Ci";
@@ -936,7 +937,7 @@ function BrowserReadPane({ s, tick }: { s: Session; tick: number }) {
     };
   }, [s.id, tick]);
   const kb = (n: number) => (n < 1024 ? `${n} B` : `${Math.round(n / 1024)} KB`);
-  if (!rec || rec.empty) return <div className="tab-body"><span className="muted">This task's browser has handed its agent nothing yet.</span></div>;
+  if (!rec || rec.empty) return <div className="tab-body" style={{ overflow: "auto" }}><span className="muted">This task's browser has handed its agent nothing yet.</span><HandoverPanel taskId={s.id} tick={tick} /></div>;
   return (
     <div className="tab-body" style={{ overflow: "auto" }}>
       <p>
@@ -951,6 +952,7 @@ function BrowserReadPane({ s, tick }: { s: Session; tick: number }) {
           <li key={i} className="mono hint">{clock(r.at)} · {r.op}{r.url ? ` · ${r.url}` : ""} · {r.ok ? kb(r.chars + r.pictureBytes) : "refused"}</li>
         ))}
       </ul>
+      <HandoverPanel taskId={s.id} tick={tick} />
     </div>
   );
 }

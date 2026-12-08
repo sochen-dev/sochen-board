@@ -99,8 +99,9 @@ function fakeElectron(world) {
   return { electron: { WebContentsView, session, webContents: {} }, partitions, made, defaultSession, session };
 }
 
-function build() {
+function build({ marked = false, autoYes = true } = {}) {
   const world = fakeWorld();
+  const flags = { marked };
   const fake = fakeElectron(world);
   const sessions = createBrowserSessions({ defaultSession: fake.defaultSession });
   const personSession = fake.session.fromPartition("sochen-browser");
@@ -114,14 +115,15 @@ function build() {
     getSettings: () => AGENT_BROWSER_DEFAULTS,
     saveSettings: async () => {},
     taskInfo: (id) => (names[id] ? { name: names[id], agent: "Claude Code", run: null } : null),
+    isMarked: () => flags.marked,
     dataDir: mkdtempSync(join(tmpdir(), "agent-browser-test-")),
     onRecord: (r) => records.push(r),
   });
   // A held first visit is answered at once with a yes, as the person would.
-  const answerYes = setInterval(() => ab.pending().forEach((f) => ab.decide(f.id, true)), 20);
+  const answerYes = setInterval(() => autoYes && ab.pending().forEach((f) => ab.decide(f.id, true)), 20);
   answerYes.unref();
   const connect = (task, sid) => assert.ok(ab.grant(task, sid));
-  return { ab, world, fake, sessions, personSession, records, connect, stopAnswering: () => clearInterval(answerYes) };
+  return { ab, world, fake, sessions, personSession, records, flags, connect, stopAnswering: () => clearInterval(answerYes) };
 }
 
 const tabOf = (r) => Number(/^tab (\d+)/m.exec(r.content[0].text)?.[1]);
@@ -241,4 +243,57 @@ test("an element that changed between the read and the event is refused inside t
   assert.ok(gone.isError);
   assert.match(gone.content[0].text, /changed since it was read/);
   assert.equal(t.fake.made[0].sent.length, 0);
+});
+
+test("a task that holds handed-over text: typing waits for the person with the exact text; a no types nothing and a yes is not remembered", async () => {
+  const t = build({ autoYes: false });
+  t.connect("A", "sa");
+  const open = await t.ab.call("A", "sa", "browser_open", { url: "https://pub.test/" });
+  const id = tabOf(open);
+  await t.ab.call("A", "sa", "browser_read", { tabId: id });
+  // The task reads a handed-over tab (the tab it had stays here only because this test marks it by hand: arming closes it, see handover.test.mjs).
+  t.flags.marked = true;
+  t.world.page.locate = { ok: true, x: 10, y: 10, covered: false, tag: "input", role: "", name: "Message" };
+  const typing = t.ab.call("A", "sa", "browser_type", { tabId: id, ref: 0, text: "meet at six" });
+  await new Promise((r) => setTimeout(r, 60));
+  const held = t.ab.pending();
+  assert.equal(held.length, 1);
+  assert.equal(held[0].kind, "type");
+  assert.match(held[0].command, /"meet at six"/);
+  assert.match(held[0].command, /textbox|input/);
+  assert.equal(t.fake.made[0].sent.length, 0, "no key went to the page while it waits");
+  t.ab.decide(held[0].id, false);
+  const no = await typing;
+  assert.ok(no.isError);
+  assert.match(no.content[0].text, /did not allow that text/);
+  assert.equal(t.fake.made[0].sent.length, 0);
+  // A yes types it, and asks again next time.
+  const again = t.ab.call("A", "sa", "browser_type", { tabId: id, ref: 0, text: "meet at six" });
+  await new Promise((r) => setTimeout(r, 60));
+  // A yes before the person could have read it is ignored (a stray key, a script's click); one after a moment is theirs.
+  assert.equal(t.ab.decide(t.ab.pending()[0].id, true), false, "too early");
+  assert.equal(t.ab.pending().length, 1, "still waiting");
+  await new Promise((r) => setTimeout(r, 900));
+  t.ab.decide(t.ab.pending()[0].id, true);
+  assert.ok(!(await again).isError);
+  assert.ok(t.fake.made[0].sent.length > 0);
+  const third = t.ab.call("A", "sa", "browser_type", { tabId: id, ref: 0, text: "x" });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(t.ab.pending().length, 1, "asked again");
+  t.ab.decide(t.ab.pending()[0].id, false);
+  await third;
+  // Not recorded: what was typed never goes in the journal.
+  assert.ok(!t.records.some((r) => JSON.stringify(r).includes("meet at six")));
+});
+
+test("an unmarked task types without asking, as before", async () => {
+  const t = build();
+  t.connect("A", "sa");
+  const open = await t.ab.call("A", "sa", "browser_open", { url: "https://pub.test/" });
+  const id = tabOf(open);
+  await t.ab.call("A", "sa", "browser_read", { tabId: id });
+  const r = await t.ab.call("A", "sa", "browser_type", { tabId: id, ref: 0, text: "hello" });
+  t.stopAnswering();
+  assert.ok(!r.isError);
+  assert.equal(t.ab.pending().length, 0);
 });

@@ -62,7 +62,31 @@ release; please update before reporting.
 - **The browser.** Tabs are sandboxed pages in a separate in-memory
   session, with no access to the app, to the board's own ports or (unless
   you allow a site) to your local network. Logins are forgotten when you
-  quit, and agents cannot see or drive your tabs or your logins. See [the browser](docs/guide/browser.md).
+  quit. Your own tabs and logins are never given to an agent. The one way
+  an agent gets a signed-in page is a tab you hand over yourself, which you
+  sign in to again in a tab of its own (see the next entries and
+  [the browser](docs/guide/browser.md)).
+- **A tab you hand to one task (Linux only).** Off unless you start it: you
+  give one site to one Claude Code task you started, in "Ask before edits"
+  or "Read-only". Codex and ACP agents never get one, and neither does any
+  task started by a workflow, a schedule, a queue or another task. You sign in
+  again inside a tab of its own in a fresh in-memory session (nothing is
+  copied from your tabs), then arm it. Starting and every arming need your
+  passkey or security key, checked in the main process. The grant is held in
+  the main process and bound to the agent's own MCP connection, not to its
+  token: the tokens open nothing. Reading is free; every click, text, Enter,
+  choice and address asks you in Needs you, in a prompt the board draws, and
+  is refused if the element changed since you saw it. Password, code and card
+  fields, consent screens and account, security, billing, sharing and admin
+  pages are never read or acted on; no downloads, file pickers, clipboard,
+  permissions or new windows. It stays on one site, ends in 30 minutes at
+  most, pauses after 5 minutes without you (resuming needs your key), and
+  Esc in the tab, the Stop button and a global shortcut end it at once. The
+  task is marked until it ends: it cannot be set to run on its own or have its
+  mode raised, and its messages to other tasks and teammates wait for you. At
+  the end the tab and its session are cleared and the name is never reused.
+  The settings file can only make this stricter. See
+  [Tab handover](docs/guide/browser.md#tab-handover).
 - **Agents browsing on their own.** An agent can open pages through ten
   tools on the same per-task MCP server as the inbox, and only in tabs of
   its own, in tasks you started yourself (not workflow steps, factories,
@@ -119,6 +143,23 @@ release; please update before reporting.
   other connection is one you turn on, Sochen Cloud included. See [Privacy](docs/guide/privacy.md).
 
 ## Known limits
+
+- **A tab you hand over hands over the account on that site.** Whatever that
+  login can see, the agent can read, and what it reads goes on to its
+  vendor. Page text can try to steer the agent; every action still asks you,
+  but a button's label can lie. Do not hand over mail, password managers,
+  banks or cloud consoles. Programs running as you can read this app's memory
+  while a login is open, so it needs Yama's `ptrace_scope` at 1 or more and
+  refuses to start otherwise; that is not a defence on every kernel. The
+  mark on a task is kept in the app's memory and is not restored if the app
+  restarts. Linux shows no screen-lock event to the app, so reads stop when
+  the window is hidden and the 5-minute pause is the backstop. Sign-in
+  popups do not work in a handed-over tab (new windows are refused), and
+  pickers built into the page itself (the File System Access API) are not
+  blocked. The list of pages that are never read goes by addresses, titles
+  and text and will miss some; those pages still ask every time. A short list
+  of sites known to block or ban automated use is switched off; for every
+  other site, checking its terms is up to you.
 
 - **Agent browsing is not a sandbox against a hostile site.** A script on a
   page an agent opened can still send ordinary requests (`fetch`, XHR) to

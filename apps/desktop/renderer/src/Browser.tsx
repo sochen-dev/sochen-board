@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ago, isError, type AgentTab, type AgentTask, type BrowserPrompt, type BrowserTab, type BrowserUi, type BrowserView } from "./api";
 import { ArrowLeft, ArrowRight, Clock, Close, Download, Lock, OpenOut, PictureInPicture, Pin, Plus, Reload, Search, SettingsIcon, Sound } from "./icons";
 import { useAction } from "./ui";
+import { HandoverBar, HandoverNotes } from "./Handover";
 
 /** True while a dialog from the rest of the app is up: a native tab would be drawn over it, so the tab steps aside. */
 function useCovered(): boolean {
@@ -316,7 +317,12 @@ export function BrowserPane({ view, ui, watch = null, layout, dragging = false, 
         </div>
       )}
 
-      {watching && frontTask && frontTab && (
+      {(view.agent.handover?.live ?? []).map((h) => (
+        <HandoverBar key={h.id} info={h} taskName={view.agent.tasks.find((t) => t.taskId === h.taskId)?.name ?? "The task"} />
+      ))}
+      <HandoverNotes view={view.agent.handover} />
+
+      {watching && frontTask && frontTab && !frontTab.handover && (
         <div className="browser-bar agent" role="status" tabIndex={0} aria-label={`${frontTask.name} is browsing ${frontTab.origin}. Press Escape to stop it.`}>
           <span className="browser-agent-badge">{frontTask.agent ?? "Agent"}</span>
           <span className="grow">

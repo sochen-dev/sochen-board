@@ -292,11 +292,47 @@ export function testCommandItem(p) {
 }
 
 /**
+ * One action in a tab the person handed over, drawn by the board from what it measured. The page's words are quoted in
+ * `command`; nothing a page draws can look like this. It is answered in the window only (never from the tray or a
+ * notification), its buttons have no default focus and no shortcut (`guarded`), and a yes that comes before the
+ * person could have read it is ignored in main.
+ */
+function handoverItem(f) {
+  return {
+    key: `browserform:${f.id}`,
+    source: "browserform",
+    id: f.id,
+    name: f.title,
+    tier: 0,
+    since: f.since,
+    kind: "browserform",
+    title: f.title,
+    meta: `${f.host} · a tab you handed over`,
+    agentLabel: f.agent ?? "Agent",
+    project: null,
+    command: f.command,
+    detail: "This tab holds your signed-in account on this site. Nothing is done until you answer, and the request is dropped if you do not answer in a few minutes. Read the exact text above: it is what will happen.",
+    state: "allow?",
+    chips: [{ text: "nothing done until you answer", tone: "plain" }, ...(f.flags?.length ? [{ text: "look twice", tone: "warn" }] : [])],
+    reply: false,
+    note: null,
+    failing: [],
+    queue: [],
+    guarded: true,
+    actions: [
+      { id: "formDeny", label: "Don't allow" },
+      { id: "formSend", label: "Allow this once" },
+    ],
+  };
+}
+
+/**
  * Something an agent's browser holds for the person: a form its page wants to send to a public site, or a first visit to a
  * site that is new for the task. Nothing is sent or loaded until the person says. Built by the board, from what the page
  * is about to do; no agent-written text is in it.
  */
 export function browserFormItem(f) {
+  if (f.handover) return handoverItem(f);
   const nav = f.kind === "navigate";
   return {
     key: `browserform:${f.id}`,
@@ -320,6 +356,8 @@ export function browserFormItem(f) {
     note: null,
     failing: [],
     queue: [],
+    // A task that holds handed-over text: no shortcut answers it, and a yes before it could be read is ignored.
+    ...(f.once ? { guarded: true } : {}),
     actions: [
       { id: "formDeny", label: nav ? "Don't open it" : "Don't send" },
       { id: "formSend", label: nav ? "Open it" : "Send it" },

@@ -84,16 +84,33 @@ export const AGENT_BROWSER_DEFAULTS = {
   publicSites: true,
   /** Sites the person added to the built-in list of sites that are off. */
   deniedSites: [],
+  /** Handovers: only ever stricter (see strictHandover). */
+  handover: { off: false, minutes: 30, idleMinutes: 5 },
 };
 
 /** The settings after a change, each value checked; unknown keys dropped. */
+/**
+ * The handover part of the settings. A file can only turn handovers off or shorten the two times (cap 30, pause 5
+ * minutes): anything longer, or anything else, reads as the compiled-in value. (handover-policy.mjs has the same rule
+ * for the runtime; this one keeps it through a save.)
+ */
+function strictHandover(input) {
+  const i = input && typeof input === "object" ? input : {};
+  const shorter = (v, max) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 1 && n < max ? Math.floor(n) : max;
+  };
+  return { off: i.off === true, minutes: shorter(i.minutes, 30), idleMinutes: shorter(i.idleMinutes, 5) };
+}
+
 export function cleanAgentBrowserSettings(input, previous = AGENT_BROWSER_DEFAULTS) {
   const base = { ...AGENT_BROWSER_DEFAULTS, ...(previous ?? {}) };
   const i = input && typeof input === "object" ? input : {};
-  const out = { devServer: base.devServer !== false, publicSites: base.publicSites !== false, deniedSites: cleanDenyList(base.deniedSites) };
+  const out = { devServer: base.devServer !== false, publicSites: base.publicSites !== false, deniedSites: cleanDenyList(base.deniedSites), handover: strictHandover(base.handover) };
   if ("devServer" in i) out.devServer = i.devServer === true;
   if ("publicSites" in i) out.publicSites = i.publicSites === true;
   if ("deniedSites" in i) out.deniedSites = cleanDenyList(i.deniedSites);
+  if ("handover" in i) out.handover = strictHandover(i.handover);
   return out;
 }
 
@@ -184,8 +201,14 @@ export function agentNavigation(url, { devOrigins = new Set(), settings = AGENT_
  *    for this task, which `allowedOrigins` lists; null means none are held
  *    back, for callers that do not track it). The person decides; nothing
  *    is sent first.
+ *
+ * `marked`: the task holds page text from a handed-over tab (handover-policy.mjs).
+ * Then nothing a page does can carry that text out unseen: every navigation asks
+ * with the full address (an earlier yes is not remembered), a script's request that
+ * is not a plain GET is cancelled, and so is a websocket, whose frames cannot be held.
+ * Only a form the person approved goes out.
  */
-export function agentRequest({ url, method = "GET", resourceType = "other", top = null, devOrigins = new Set(), allowedOrigins = null, boardPorts = [], targetClass = null, settings = AGENT_BROWSER_DEFAULTS }) {
+export function agentRequest({ url, method = "GET", resourceType = "other", top = null, devOrigins = new Set(), allowedOrigins = null, boardPorts = [], targetClass = null, settings = AGENT_BROWSER_DEFAULTS, marked = false }) {
   let u;
   try {
     u = new URL(String(url));
@@ -198,7 +221,11 @@ export function agentRequest({ url, method = "GET", resourceType = "other", top 
   const port = Number(u.port || (u.protocol === "https:" || u.protocol === "wss:" ? 443 : 80));
   if (klass === "loopback" && boardPorts.includes(port)) return { action: "block", why: "board", reason: "that is one of Sochen Board's own ports" };
   const dev = devOrigins.has(u.origin) || devOrigins.has(wsOrigin(url));
-  if (dev) return settings.devServer ? { action: "allow" } : { action: "block", why: "off", reason: "agents browsing the task's dev server is off" };
+  if (dev) {
+    if (!settings.devServer) return { action: "block", why: "off", reason: "agents browsing the task's dev server is off" };
+    // The task's own dev server is its agent's code: a marked task's navigation to it asks too, so an address carrying read text is seen.
+    return marked && resourceType === "mainFrame" ? { action: "ask", kind: "navigate" } : { action: "allow" };
+  }
   if (klass !== "public") return { action: "block", why: "private", reason: klass === "loopback" ? "an agent's page may not reach this computer, except the task's own dev server" : "an agent's page may not reach the person's network" };
   const frame = resourceType === "mainFrame" || resourceType === "subFrame";
   const denied = deniedSite(u.hostname, settings.deniedSites);
@@ -211,6 +238,12 @@ export function agentRequest({ url, method = "GET", resourceType = "other", top 
     return { action: "block", why: "off", reason: "the person turned off agents browsing public sites" };
   }
   if (frame && String(method).toUpperCase() !== "GET") return { action: "ask", kind: "form" };
+  if (marked) {
+    if (resourceType === "mainFrame") return { action: "ask", kind: "navigate" };
+    if (!frame && String(method).toUpperCase() !== "GET") return { action: "block", why: "marked", reason: "this task holds text from a handed-over tab, so a page's own posts are cancelled; only a form the person approves is sent" };
+    if (resourceType === "webSocket") return { action: "block", why: "marked", reason: "this task holds text from a handed-over tab, so websockets (whose frames cannot be held for the person) are cancelled" };
+    return { action: "allow" };
+  }
   // A new site, whatever led to it (an address the agent gave, a link, a redirect): the person says yes first. Pieces of a page (images, scripts, frames inside it) are not navigations.
   if (resourceType === "mainFrame" && allowedOrigins && !allowedOrigins.has(u.origin)) return { action: "ask", kind: "navigate" };
   return { action: "allow" };
@@ -287,6 +320,53 @@ export function navigateQuestion({ taskName, url }) {
     host = shownOrigin(url);
   }
   return { title: `"${taskName}" wants to open ${host}`, command: String(url ?? "").slice(0, 500), host };
+}
+
+/**
+ * What is worth a second look in text an agent is about to type: it looks like a key or a token, or it is long or
+ * random-looking enough to be a copied secret. The words go in the person's question, never to the agent.
+ * A heuristic: a secret written as prose passes it.
+ */
+export function textFlags(text) {
+  const t = String(text ?? "");
+  const flags = [];
+  if (/\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(t)) flags.push("It looks like a key or a token.");
+  else if ((t.match(/\S{20,}/g) ?? []).some(looksRandom)) flags.push("It holds a long string that looks random, like a copied key.");
+  if (t.length > 200) flags.push(`It is long (${t.length} characters).`);
+  return flags;
+}
+
+/** A run of characters with the spread of a generated secret: mixed kinds and no repeating words. */
+function looksRandom(word) {
+  const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(word)).length;
+  if (kinds < 2 || /^https?:\/\//i.test(word)) return false;
+  const counts = new Map();
+  for (const ch of word) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  let bits = 0;
+  for (const n of counts.values()) bits -= (n / word.length) * Math.log2(n / word.length);
+  return bits >= 3.6;
+}
+
+/** Typed text as the person is shown it: in quotes, with characters that cannot be seen or that reorder text written out as \\u{...}, so the quote means what it says. */
+export const showTyped = (text) => JSON.stringify(String(text ?? "")).replace(new RegExp(UNSEEN.source, "g"), (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+
+/**
+ * The Needs-you wording for text an agent is about to type into a page, for a task that holds handed-over text:
+ * where, into what, and the exact text. The page's own words (the field's name) are quoted and cleaned.
+ */
+export function typeQuestion({ taskName, url, field, text, submit = false }) {
+  let host = "";
+  let shown = String(url ?? "");
+  try {
+    const u = new URL(url);
+    host = u.host;
+    shown = `${u.origin}${u.pathname}`;
+  } catch {
+    host = shownOrigin(url);
+  }
+  const flags = textFlags(text);
+  const lines = [`Page: ${shown}`, `Into: ${oneLine(field?.role || field?.tag || "field", 20)} ${JSON.stringify(oneLine(field?.name, 100))}`, `Text, exactly (${String(text).length} characters${submit ? ", then Enter" : ""}):`, showTyped(text), ...flags.map((f) => `Look twice: ${f}`)];
+  return { title: `"${taskName}" wants to type text into ${host}`, command: lines.join("\n"), host, flags };
 }
 
 // ── What an agent is told ────────────────────────────────────────────

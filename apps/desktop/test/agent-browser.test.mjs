@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AGENT_BROWSER_DEFAULTS, BUILT_IN_DENY, agentNavigation, agentPartition, agentRequest, cleanAgentBrowserSettings, cleanDenyList, cleanHost, cleanPageText, deniedSite, devOriginsOf, elementLine, fencePage, formFields, formQuestion, isAgentPartition, readText, toolArgs, toolsOn,
+  AGENT_BROWSER_DEFAULTS, BUILT_IN_DENY, agentNavigation, agentPartition, agentRequest, cleanAgentBrowserSettings, cleanDenyList, cleanHost, cleanPageText, deniedSite, devOriginsOf, elementLine, fencePage, formFields, formQuestion, isAgentPartition, readText, textFlags, toolArgs, toolsOn, typeQuestion,
 } from "../main/agent-browser-policy.mjs";
 import { REFUSED_EVENTS, REQUIRED_SETUP, configureAgentSession } from "../main/agent-browser-session.mjs";
 import { createBrowserSessions } from "../main/browser-sessions.mjs";
@@ -32,7 +32,10 @@ test("the person's list cannot take a built-in site off the list", () => {
 });
 
 test("settings: each switch is its own, unknown keys are dropped, and the tools are on while either is", () => {
-  assert.deepEqual(cleanAgentBrowserSettings({ publicSites: false, nope: 1 }), { devServer: true, publicSites: false, deniedSites: [] });
+  assert.deepEqual(cleanAgentBrowserSettings({ publicSites: false, nope: 1 }), { devServer: true, publicSites: false, deniedSites: [], handover: { off: false, minutes: 30, idleMinutes: 5 } });
+  // A file can only make handovers stricter.
+  assert.deepEqual(cleanAgentBrowserSettings({ handover: { off: false, minutes: 999, idleMinutes: 60 } }).handover, { off: false, minutes: 30, idleMinutes: 5 });
+  assert.deepEqual(cleanAgentBrowserSettings({ handover: { off: true, minutes: 10 } }).handover, { off: true, minutes: 10, idleMinutes: 5 });
   assert.ok(toolsOn({ devServer: false, publicSites: true }));
   assert.ok(!toolsOn({ devServer: false, publicSites: false }));
   assert.deepEqual(cleanAgentBrowserSettings(undefined), AGENT_BROWSER_DEFAULTS);
@@ -298,4 +301,60 @@ test("the registry knows every kind of browser session; the audit closes what it
   assert.match(reg.violation({ id: 3, session: person }), /outside the person browser/);
   assert.match(reg.violation({ id: 10, session: person }), /task-agent browser tab is not on its own session/);
   assert.match(reg.violation({ id: 10, session: def }), /on the app's own session/);
+});
+
+// ── A task that holds text from a handed-over tab ("marked") ─────────
+
+test("marked: every navigation asks with the full address, and a yes is not remembered", async () => {
+  const allowed = new Set(["https://ok.example"]);
+  const j = (url, over = {}) => judge({ url, resourceType: "mainFrame", allowedOrigins: allowed, marked: true, ...over });
+  assert.deepEqual(j("https://ok.example/a?q=1"), { action: "ask", kind: "navigate" }, "even an origin that was allowed before");
+  assert.equal(j("http://localhost:5173/app").kind, "navigate", "even the task's own dev server");
+  assert.equal(j("https://ok.example/buy", { method: "POST" }).kind, "form", "a form is still a form");
+  // The network layer asks with the whole address, and a no loads nothing.
+  const asked = [];
+  const ses = fakeSession();
+  configureAgentSession(ses, fakeHost({ marked: () => true, allowedOrigins: () => allowed, askForm: async (d, _t, kind) => (asked.push([kind, d.url]), false) }));
+  const out = await request(ses, { url: "https://ok.example/a?d=secret", resourceType: "mainFrame" });
+  assert.equal(out.cancel, true);
+  assert.deepEqual(asked, [["navigate", "https://ok.example/a?d=secret"]]);
+});
+
+test("marked: a page's own posts, pings and websockets are cancelled; plain reads of pieces still load; an unmarked task is as before", async () => {
+  const marked = (over) => judge({ marked: true, ...over });
+  for (const resourceType of ["xhr", "fetch", "ping", "other"]) {
+    assert.equal(marked({ url: "https://api.example/track", method: "POST", resourceType }).why, "marked", resourceType);
+  }
+  assert.equal(marked({ url: "https://api.example/x", method: "PUT", resourceType: "xhr" }).action, "block");
+  assert.equal(marked({ url: "wss://live.example/socket", resourceType: "webSocket" }).action, "block");
+  assert.equal(marked({ url: "https://cdn.example/lib.js", resourceType: "script" }).action, "allow");
+  assert.equal(marked({ url: "https://api.example/data", method: "GET", resourceType: "xhr" }).action, "allow");
+  assert.equal(marked({ url: "https://embed.example/", resourceType: "subFrame" }).action, "allow");
+  assert.equal(marked({ url: "http://localhost:5173/save", method: "POST", resourceType: "xhr" }).action, "allow", "the task's own dev server keeps working");
+  // The same requests from an unmarked task: as they always were.
+  assert.equal(judge({ url: "https://api.example/track", method: "POST", resourceType: "xhr" }).action, "allow");
+  assert.equal(judge({ url: "wss://live.example/socket", resourceType: "webSocket" }).action, "allow");
+  // At the network layer a cancelled post asks nobody: it just does not go out.
+  const host = fakeHost({ marked: () => true });
+  const ses = fakeSession();
+  configureAgentSession(ses, host);
+  assert.equal((await request(ses, { url: "https://api.example/track", method: "POST", resourceType: "xhr" })).cancel, true);
+  assert.equal(host.log.forms.length, 0);
+  assert.deepEqual(host.log.blocked, ["marked"]);
+  const plain = fakeSession();
+  configureAgentSession(plain, fakeHost());
+  assert.equal((await request(plain, { url: "https://api.example/track", method: "POST", resourceType: "xhr" })).cancel, false);
+});
+
+test("typed text is shown exactly, with what to look twice at, and what cannot be seen is written out", () => {
+  const q = typeQuestion({ taskName: "T", url: "https://chat.example/room?x=1", field: { role: "textbox", name: "Message" }, text: "see you‮ at ghp_" + "a".repeat(36), submit: true });
+  assert.match(q.command, /Page: https:\/\/chat\.example\/room\n/);
+  assert.match(q.command, /textbox "Message"/);
+  assert.match(q.command, /then Enter/);
+  assert.match(q.command, /\\u\{202e\}/);
+  assert.match(q.command, /ghp_a{36}/, "the exact text is shown, nothing is hidden from the person");
+  assert.match(q.command, /Look twice: It looks like a key or a token/);
+  assert.deepEqual(textFlags("see you at six"), []);
+  assert.equal(textFlags("x".repeat(250)).length, 1);
+  assert.match(textFlags("Zx9fQ2mLp8Vb3Nc7Kd5Ts1Wy4Ha6Jr0Ug")[0], /random/);
 });

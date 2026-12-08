@@ -94,6 +94,9 @@ import { TaskUiState } from "./ui-state.mjs";
 import { OLD_BUILD_DAYS, buildAgeDays, builtAt } from "./build-age.mjs";
 import { createBrowser } from "./browser.mjs";
 import { createAgentBrowser } from "./agent-browser.mjs";
+import { parsePtraceScope, presenceVerdict } from "./handover-policy.mjs";
+import { createPeerCheck } from "./peer-process.mjs";
+import { createSettingsCheck } from "./claude-settings.mjs";
 import { createBrowserSessions } from "./browser-sessions.mjs";
 import { debugSwitchIn } from "./debug-switches.mjs";
 import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport, versionFromReleaseUrl } from "./updates.mjs";
@@ -413,11 +416,14 @@ function firstPrompt(taskId) {
 async function handoffDraft(taskId) {
   const s = ownTask(taskId);
   const patch = s.worktree ? await worktreePatch(s.worktree) : "";
-  const summary = defaultSummary(s.snapshot());
+  // A task that read a handed-over tab keeps its own words (what the agent said, its plan) out of the draft: they may carry that page's text. The person writes the summary, or pastes what they have looked at.
+  const marked = Boolean(s.marked);
+  const summary = marked ? "" : defaultSummary(s.snapshot());
   const prompt = firstPrompt(taskId);
   return {
     title: s.name,
     summary,
+    ...(marked ? { held: "This task read a tab you handed over, so the agent's own summary is left out: it may hold that page's text. Write the summary yourself." } : {}),
     prompt,
     diff: patchStats(patch),
     repo: s.worktree ? { name: basename(s.worktree.repo), base: s.worktree.base } : null,
@@ -540,7 +546,9 @@ function needsNow(sessions, runs) {
     ...(testTrust?.pending().map(testCommandItem) ?? []),
     ...(agentBrowser?.pending().map(browserFormItem) ?? []),
     ...(sochenBrowser?.pending() ?? []),
-  ].map((item) => (item.source === "task" && inbox?.steered(item.id) ? { ...item, windowOnly: true } : item)).sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
+  ].map((item) => (item.source === "task" && inbox?.steered(item.id) ? { ...item, windowOnly: true } : item))
+    // A task that holds text from a handed-over tab: its command and edit prompts are what keep it in check, so they are answered in the window, by a click, never from the tray, a notification or a key.
+    .map((item) => (item.source === "task" && fleet.get(item.id)?.marked ? { ...item, windowOnly: true, guarded: true } : item)).sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
 }
 
 const workingCount = (sessions) => sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
@@ -1325,6 +1333,7 @@ async function act(key, actionId, { text = null, proof = null, option = null, fr
   if ((source === "team" || source === "inbox" || source === "slack") && !fromWindow) throw new Error("answer this in Sochen Board's window");
   // An approval raised by a turn that carries a Slack message is answered in the window too.
   if (source === "task" && !fromWindow && ["approve", "deny", "answer"].includes(actionId) && inbox?.steered(id)) throw new Error("this turn carries a Slack message: answer it in Sochen Board's window");
+  if (source === "task" && !fromWindow && ["approve", "deny", "answer"].includes(actionId) && fleet.get(id)?.marked) throw new Error("this task holds text from a tab you handed over: answer it in Sochen Board's window");
   if (source === "slack") {
     if (actionId === "slackDismiss") return slackMentions?.dismiss(id);
     throw new Error("start it from its own form");
@@ -1620,7 +1629,7 @@ function handle(channel, fn) {
     // Sochen Cloud opens a shell on the person's computer and spends their credits. Its channels answer the
     // main window's own top-level page only: not a sub-frame (the terminal screen shares the page's address
     // but is a different frame), and not another app window. The address alone says nothing about which frame asks.
-    if (channel.startsWith("cloud:") && !(event.senderFrame && event.senderFrame === event.sender.mainFrame && full && !full.isDestroyed() && event.sender === full.webContents)) return { error: "refused" };
+    if ((channel.startsWith("cloud:") || channel.startsWith("handover:")) && !(event.senderFrame && event.senderFrame === event.sender.mainFrame && full && !full.isDestroyed() && event.sender === full.webContents)) return { error: "refused" };
     try {
       const result = await fn(...args);
       return { ok: true, ...(result ?? {}) };
@@ -1659,6 +1668,54 @@ function applySettings() {
       log(`shortcut ${s.shortcut} not available: ${err.message}`);
     }
   }
+  syncHandoverShortcut();
+}
+
+/** While a tab is handed over, one global chord is Stop: it works whichever window has focus, and nothing a page does can swallow it. */
+const HANDOVER_STOP_KEY = "CommandOrControl+Alt+Shift+S";
+let handoverLive = false;
+function syncHandoverShortcut() {
+  try {
+    globalShortcut.unregister(HANDOVER_STOP_KEY);
+  } catch {
+    // not registered
+  }
+  if (!handoverLive) return;
+  try {
+    if (!globalShortcut.register(HANDOVER_STOP_KEY, () => void agentBrowser?.handover?.stopAll())) log("handover: the Stop shortcut is taken by another program; the Stop button and Esc in the tab still work");
+  } catch (err) {
+    log(`handover: the Stop shortcut is not available: ${err.message}`);
+  }
+}
+
+/** Yama's ptrace_scope now, or null when the kernel has none (which counts as 0). */
+function ptraceScopeNow() {
+  try {
+    return parsePtraceScope(readFileSync("/proc/sys/kernel/yama/ptrace_scope", "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the person is here: their window shown, and the computer neither locked nor idle for `idleMs`. Electron's
+ * `lock-screen` event does not exist on Linux, so the lock and the idle time come from the system's own idle state
+ * (powerMonitor.getSystemIdleState and getSystemIdleTime), which a desktop session reports through its screensaver
+ * or session service; where the desktop reports nothing ("unknown", as some Wayland sessions do) only the window and the
+ * handover's own timers are left. `pause` says the handover should pause, not just wait.
+ */
+let screenLocked = false;
+function presenceNow({ idleMs = 5 * 60_000 } = {}) {
+  const windowShown = Boolean(full && !full.isDestroyed() && full.isVisible() && !full.isMinimized());
+  let idleState = "unknown";
+  let idleSeconds = null;
+  try {
+    idleState = powerMonitor.getSystemIdleState(Math.max(1, Math.round(idleMs / 1000)));
+    idleSeconds = powerMonitor.getSystemIdleTime();
+  } catch {
+    // no idle state on this desktop: the window and the handover's own timers are what is left
+  }
+  return presenceVerdict({ windowShown, locked: screenLocked, idleState, idleSeconds, idleMs });
 }
 
 const PERMISSIONS = new Set(["read-only", "ask", "edits"]);
@@ -1835,6 +1892,12 @@ function registerIpc() {
     clipboard.writeText(fileDiffText(file));
   });
   handle("confirm:begin", async (request) => {
+    // Handing a tab over, and arming it: what the sheet says is worked out here, from the tab as it is now, and the key is bound to it.
+    if (request?.action === "handoverStart" || request?.action === "handoverArm") {
+      if (!agentBrowser?.handover) throw new Error("tab handover is not available");
+      const d = request.action === "handoverStart" ? agentBrowser.handover.startDescribe(String(request.id ?? ""), String(request.url ?? "")) : await agentBrowser.handover.armDescribe(String(request.id ?? ""));
+      return { ...passkeys.begin(d.purpose), expected: d.expected, describe: d.describe, warning: null, files: [], filesWarning: null };
+    }
     // A merge the CI gate holds is refused before any passkey is asked for.
     if (request?.action === "merge") await ciGateFor(ownTask(request.id));
     const { purpose, expected, describe, warning = null } = riskyPurpose(request ?? {});
@@ -1855,6 +1918,8 @@ function registerIpc() {
     if (!onOrigin(event.senderFrame?.url, pageOrigin())) return { error: "refused" };
     try {
       const fromWindow = Boolean(full && !full.isDestroyed() && event.sender === full.webContents);
+      // A question about a handed-over tab is answered from the main window's own top-level page, as the handover channels are.
+      if (String(key).startsWith("browserform:") && event.senderFrame !== event.sender.mainFrame) return { error: "refused" };
       const result = await act(key, actionId, { ...(payload ?? {}), fromWindow });
       pushState();
       return { ok: true, ...(result ?? {}) };
@@ -2252,6 +2317,11 @@ function registerIpc() {
   handle("agentbrowser:do", (spec) => agentBrowser.act(spec));
   handle("agentbrowser:bounds", (rect) => agentBrowser.setBounds(rect));
   // What the browser handed one task's agent (sizes and places, never page words): shown on the task.
+  // Handed-over tabs: each of these answers the main window's own top-level page only (see handle()).
+  mutation("handover:start", ({ taskId, url, proof } = {}) => agentBrowser.handover.start({ taskId: String(taskId ?? ""), url: String(url ?? "") }, proof));
+  mutation("handover:arm", ({ id, proof } = {}) => agentBrowser.handover.arm(String(id ?? ""), proof));
+  mutation("handover:do", (spec) => agentBrowser.handover.act(spec));
+  handle("handover:record", (taskId) => ({ record: agentBrowser.handover.record(String(taskId ?? "")) }));
   handle("agentbrowser:record", (taskId) => ({ record: agentBrowser.record(String(taskId ?? "")) }));
   handle("agentbrowser:settings", (patch) => agentBrowser.saveSettings(patch));
   handle("browser:history", () => ({ history: browser.history() }));
@@ -2380,6 +2450,17 @@ function watchPlanLimits() {
  * resume only on mains power when the setting says so, and the computer
  * stays awake only while one is working.
  */
+/** Where Electron reports it (not on Linux), a locked screen or a suspend pauses a handover's reads; presenceNow's idle state covers the rest. */
+function watchScreenLock() {
+  for (const name of ["lock-screen", "suspend"]) powerMonitor.on(name, () => {
+    screenLocked = true;
+    for (const h of agentBrowser?.handover?.handovers() ?? []) if (h.state === "armed") agentBrowser.handover.pause(h, "the screen was locked or the computer slept");
+  });
+  for (const name of ["unlock-screen", "resume"]) powerMonitor.on(name, () => {
+    screenLocked = false;
+  });
+}
+
 function startOrchestrator() {
   if (typeof store.transaction !== "function") return;
   onBattery = powerMonitor.isOnBatteryPower();
@@ -2706,10 +2787,35 @@ if (refusedSwitch) {
         const s = fleet.get(id);
         return s ? { name: s.name, agent: s.agentLabel ?? null, run: { url: s.devRun?.url ?? null, port: s.devRun?.port ?? s.ports?.base ?? null } } : null;
       },
+      // A task that read a tab the person handed over is marked (the engine's session says so): its own tabs ask for every navigation and typed text.
+      isMarked: (id) => Boolean(fleet.get(id)?.marked),
+      // A tab the person hands to one task: the rules live in handover.mjs; what is the computer's (keys, kernel, window, who started the task) is read here, in main.
+      handover: {
+        platform: process.platform,
+        taskFacts: (id) => {
+          const s = fleet.get(id);
+          const facts = inboxMcp?.facts(id);
+          return s ? { agent: s.agent, permission: s.permission, by: facts?.by ?? "other", cwd: s.cwd, repo: s.worktree?.repo ?? null, settingSources: s.launchWith?.settingSources ?? null } : null;
+        },
+        confirm: (proof, purpose, opts) => passkeys.confirm(proof, purpose, opts),
+        keyCount: () => passkeys.registered().length,
+        // The task is marked from the first arming until it ends (the engine keeps it; it cannot be unset).
+        mark: (id, why) => fleet.get(id)?.mark(why),
+        liveSessions: (id) => inboxMcp?.liveSessions(id) ?? [],
+        settingsCheck: createSettingsCheck(),
+        sessionsOf: (id) => inboxMcp?.sessionsOf(id) ?? { live: [], issued: 0, peer: null },
+        presence: presenceNow,
+        ptraceScope: ptraceScopeNow,
+        offers: () => fleet.list().filter((s) => s.agent === "claude" && !["done", "error"].includes(s.status) && inboxMcp?.facts(s.id)?.by === "person").map((s) => ({ taskId: s.id, name: s.name })),
+        onLive: (on) => {
+          handoverLive = on;
+          syncHandoverShortcut();
+        },
+      },
       dataDir: app.getPath("userData"),
       packaged: app.isPackaged,
       // What an agent read or did, in the task's journal: where, and how much; never the page's words or what was typed.
-      onRecord: (r) => journal?.add({ type: "agent-browser", id: r.taskId, op: r.op, tabId: r.tabId, url: r.url, size: r.size, ok: r.ok }),
+      onRecord: (r) => journal?.add(r.handover ? { type: "handover", id: r.taskId, op: r.op, target: r.target ?? null, url: r.url ?? null, ok: r.ok, approvedBy: r.approvedBy, ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.typed !== undefined ? { typed: r.typed } : {}), ...(r.why ? { why: r.why } : {}) } : { type: "agent-browser", id: r.taskId, op: r.op, tabId: r.tabId, url: r.url, size: r.size, ok: r.ok }),
       onNeeds: () => pushState(),
       onChange: (info) => {
         if (full && !full.isDestroyed() && browser) full.webContents.send("browser", { view: browserView(), ...(info?.watch ? { watch: info.watch } : {}) });
@@ -2717,6 +2823,7 @@ if (refusedSwitch) {
       log,
     });
     watchPlanLimits();
+    watchScreenLock();
     agentSwitch = createSwitcher({
       fleet,
       journal,
@@ -2747,9 +2854,9 @@ if (refusedSwitch) {
           openExternal: (url) => shell.openExternal(url),
           onChange: () => pushState(),
         });
-        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, log });
+        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, isMarked: (id) => Boolean(fleet.get(id)?.marked), peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
         // A task's tokens, and everything its agent holds in the browser, end together.
-        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
+        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), reset: (id) => inboxMcp.reset(id), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
       } catch (err) {
         log(`inbox tools: not started (${err.code ?? err.message})`);
       }
@@ -2777,7 +2884,7 @@ if (refusedSwitch) {
           openTarget({ runId });
         }
       },
-      windowOnly: (id) => Boolean(inbox?.steered(id)),
+      windowOnly: (id) => Boolean(inbox?.steered(id) || fleet.get(id)?.marked),
       icon: existsSync(ICON) ? ICON : null,
       log,
     });

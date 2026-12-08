@@ -34,9 +34,10 @@ function linuxActions() {
  * @param {(event: object) => void} o.record          the journal
  * @param {(target: { taskId?: string, runId?: string }) => void} o.onOpen
  * @param {(runId: string, step: string, approve: boolean) => void} o.answerRun
+ * @param {(taskId: string) => boolean} [o.windowOnly]  tasks whose approvals are answered in the main window only
  * @param {string | null} o.icon                       a PNG for the notification
  */
-export function createNotifier({ gate, find, record, onOpen, answerRun, icon = null, log = () => {} }) {
+export function createNotifier({ gate, find, record, onOpen, answerRun, windowOnly = () => false, icon = null, log = () => {} }) {
   const live = new Set(); // keep shown notifications referenced until they close
   const children = new Set();
   const failed = failureLog(log);
@@ -96,6 +97,8 @@ export function createNotifier({ gate, find, record, onOpen, answerRun, icon = n
   /** The buttons an item gets on the notification itself: never a risky one. */
   function actionsFor(item) {
     const s = item.taskId ? find(item.taskId) : null;
+    // A turn that carries a Slack message is answered in the main window, never from here.
+    if (item.taskId && windowOnly(item.taskId)) return [];
     if (item.kind === "ask" && s) {
       const p = s.pendingPermission;
       const allow = p?.options?.find((o) => /allow/i.test(o.kind ?? o.optionId))?.optionId ?? "allow_once";

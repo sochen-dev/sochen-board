@@ -144,6 +144,11 @@ channel's name and whether another organisation shares it. The scopes
 widen what the stored token can read, so give it only to a workspace you
 mean it for.
 
+To let the app be @mentioned in a thread, the bot token also needs
+`app_mentions:read` and `im:write`, and the app needs Socket Mode and an
+app-level token; see [@Sochen in Slack](slack-mentions.md), which has a Slack
+app manifest.
+
 Webhook:
 
 1. Open [Your Apps](https://api.slack.com/apps) → **Create New App → From

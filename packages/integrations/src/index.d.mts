@@ -96,6 +96,11 @@ export type SlackThreads = {
   identity(): Promise<{ teamId: string | null; team: string | null; host: string | null; userId: string | null; scopes: string[] | null }>;
   read(link: string): Promise<ThreadRead>;
   post(to: { channel: string; thread: string; teamId: string; text: string }, options?: { key?: string; check?: boolean; since?: string | null }): Promise<{ id?: string | null; already?: boolean; uncertain?: boolean }>;
+  readById(at: { channel: string; threadTs: string; teamId: string }): Promise<ThreadRead>;
+  author(who: { user: string | null; userTeam?: string | null; botId?: string | null }): Promise<{ kind: ThreadKind; name: string; teamId: string | null }>;
+  messageNow(at: { channel: string; ts: string }): Promise<{ text: string; edited: boolean } | null>;
+  update(to: { channel: string; ts: string; teamId: string; text: string }): Promise<{ id: string }>;
+  direct(to: { user: string; text: string }): Promise<void>;
   scopes: string[];
 };
 export declare const THREAD_SCOPES: string[];
@@ -104,10 +109,28 @@ export declare function parseThreadLink(value: string): { workspace: string; cha
 export declare function threadLinksIn(text: string, max?: number): { url: string; workspace: string; channel: string; ts: string; threadTs: string }[];
 export declare function authorKind(message: object | null, user: object | null, teamId: string | null): ThreadKind;
 export declare function tickedByDefault(kind: ThreadKind): boolean;
-export declare function threadPrompt(thread: { permalink: string; channelName?: string | null; shared?: boolean | null; messages: { ts: string; name: string; kind: ThreadKind; text: string; files?: string[] }[] }): string;
+export declare function threadPrompt(thread: { permalink: string; channelName?: string | null; shared?: boolean | null; messages: { ts: string; name: string; kind: ThreadKind; text: string; files?: string[] }[]; mention?: boolean }): string;
 export declare function escapeSlack(value: unknown): string;
 export declare function resultPost(fields: { status: "passed" | "failed" | "stopped" | "finished"; tests?: { passed: number; failed: number } | null; url?: string | null }): string;
 export declare function summaryPost(text: string): string;
+
+export type MentionFrame = { eventId: string | null; teamId: string | null; user: string | null; userTeam: string | null; botId: string | null; channel: string; ts: string; threadTs: string | null; text: string };
+export type StatusState = "working" | "waiting" | "done" | "failed" | "stopped";
+export declare const APP_TOKEN: RegExp;
+export declare const SOCKET_SCOPE: string;
+export declare const ANOTHER_BOARD: string;
+export declare const PR_URL: RegExp;
+export declare const STATUS_STATES: Set<StatusState>;
+export declare const WAITING_FOR: Record<"approval" | "merge" | "question", string>;
+export declare function parseFrame(raw: string | Buffer): Record<string, any> | null;
+export declare function ackFor(frame: object | null): string | null;
+export declare function helloIn(frame: object | null): { connections: number; tooMany: boolean } | null;
+export declare function disconnectIn(frame: object | null): string | null;
+export declare function mentionIn(frame: object | null): MentionFrame | null;
+export declare function editIn(frame: object | null): { channel: string; ts: string } | null;
+export declare function socketUrl(value: unknown): string | null;
+export declare function statusPost(fields: { state: StatusState; waitingFor?: keyof typeof WAITING_FOR | null; user?: string | null; steps?: number | null; tests?: { passed: number; failed: number } | null; url?: string | null }): string;
+export declare function linkCodeText(code: string): string;
 
 export type ConnectorSpec = {
   id: string;

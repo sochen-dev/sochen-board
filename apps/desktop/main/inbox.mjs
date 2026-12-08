@@ -23,6 +23,12 @@
  *     (`by: "person"`, as accepting a handoff does), never on its own
  *   - from an agent here to a teammate: held for the person's OK before
  *     it leaves this computer
+ * - from a Slack @mention in a thread bound to a task (receiveSlack): only
+ *     a member of the connected workspace, known from the event's own user
+ *     and team ids, can be delivered, and only by the person's Deliver;
+ *     guests, external people, bots and unknown authors are shown here and
+ *     never delivered. The words are fenced as in a Slack thread attach,
+ *     and the turn that carries them is held to asking (Claude Code).
  * To the person themselves, a message just lands in the inbox; a
  * question (ask_person) waits in Needs you.
  *
@@ -33,6 +39,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { KIND_LABEL, threadPrompt } from "@sochen/integrations";
 import { fenceFor, plainName, quoteName } from "@sochen/integrations/message.mjs";
 import { UNTITLED } from "./team-share.mjs";
 
@@ -119,6 +126,22 @@ export function quotedWho(m) {
 }
 
 /**
+ * A Slack mention as the agent gets it: the same fenced block as an attached
+ * thread (author named, kind labelled, the link), with the message exactly
+ * as the person saw it when they chose Deliver.
+ */
+function slackPrompt(m) {
+  const s = m.slack;
+  return threadPrompt({
+    permalink: s.permalink ?? "(no link)",
+    channelName: s.channelName ?? null,
+    shared: s.shared ?? null,
+    messages: [{ ts: s.ts, name: m.from.name, kind: s.kind, text: m.text }],
+    mention: true,
+  });
+}
+
+/**
  * The prompt that delivers `messages` to an agent, oldest first. The
  * person's own words go in as they wrote them; anyone else's go inside a
  * fence they cannot close, with who wrote them, quoted, before and after it.
@@ -128,6 +151,7 @@ export function deliveryPrompt(messages, { person = null } = {}) {
     if (m.from?.address === ME) {
       return `A message from ${person ? quoteName(person, 60) : "the person you work for"} (the person you work for), sent through Sochen Board's inbox:\n\n${m.text}`;
     }
+    if (m.slack) return slackPrompt(m);
     const who = quotedWho(m);
     const fence = fenceFor(m.text);
     return [
@@ -147,16 +171,20 @@ export function deliveryPrompt(messages, { person = null } = {}) {
  */
 export function fleetTasks(fleet, { owns = () => false, onPrompt = () => {} } = {}) {
   const view = (s) => (s && !owns(s.id)
-    ? { id: s.id, name: s.name, named: s.named, label: s.label, status: s.status, interactive: s.interactive, why: s.policy?.why ?? "", blocked: Boolean(s.pendingPermission) }
+    ? { id: s.id, name: s.name, named: s.named, label: s.label, status: s.status, interactive: s.interactive, why: s.policy?.why ?? "", blocked: Boolean(s.pendingPermission), canHold: typeof s.driver?.holdAsk === "function" }
     : null);
   return {
     get: (id) => view(fleet.get(String(id))),
     list: () => [...fleet.sessions.values()].filter((s) => !["exited", "error"].includes(s.status)).map(view).filter(Boolean),
-    prompt(id, text, { by }) {
+    // `hold`: the turn is held to asking first (Claude Code); where that cannot be confirmed, nothing is sent.
+    prompt(id, text, { by, hold = false }) {
       const s = fleet.get(id);
       if (!s) throw new Error("that task is gone");
-      s.prompt(text, { by });
-      onPrompt(id, text);
+      const send = () => {
+        s.prompt(text, { by });
+        onPrompt(id, text);
+      };
+      return hold ? s.holdAsk().then(send) : send();
     },
   };
 }
@@ -185,6 +213,21 @@ export class Inbox extends EventEmitter {
     this.asks = new Map(); // task id → when its agent asked the person, in the last minute
     // "task:a|task:b" → messages auto-delivered between those two since the person last stepped in
     this.hops = new Map();
+    this.edited = new Set(); // Slack messages Slack says changed since they came in (in memory: since the board opened)
+    this.steeredTurns = new Map(); // task id → { working }, for a turn that carries a delivered Slack message
+    this.inflight = new Set(); // tasks whose delivery is waiting on the switch to asking
+  }
+
+  /** Whether the task's turn in flight (or about to start) carries a Slack message: its approvals are answered in the main window only. */
+  steered(taskId) {
+    return this.steeredTurns.has(String(taskId));
+  }
+
+  /** A Slack message was edited after it came in: the text kept is what the person saw; this only says so. */
+  markEdited(id) {
+    if (this.edited.has(id) || !this.get(id)?.slack) return;
+    this.edited.add(id);
+    this.emit("change");
   }
 
   /**
@@ -417,6 +460,7 @@ export class Inbox extends EventEmitter {
     const m = this.get(id);
     if (!m || m.state !== "held") throw new Error("that message is no longer waiting");
     if (m.direction === "out") return this.transmit(m);
+    if (m.slack && m.slack.kind !== "member") throw new Error("that message is from someone who is not a member of this workspace: it is shown here and never delivered");
     const p = parseAddress(m.to.address);
     const task = p?.kind === "task" ? this.tasks.get(p.task) : null;
     if (!task) {
@@ -494,18 +538,37 @@ export class Inbox extends EventEmitter {
       going = waiting.filter(theirs);
       if (!going.length) return false;
     }
+    // A Slack message is delivered only if its author is a member, whatever state it is in.
+    going = going.filter((m) => !m.slack || m.slack.kind === "member");
+    if (!going.length || this.inflight.has(taskId)) return false;
     const by = going.every(theirs) ? "person" : "message";
+    const slack = going.some((m) => m.slack);
+    const sent = () => {
+      for (const m of going) {
+        this.setState(m.id, "delivered");
+        this.tellSender(m, "delivered");
+      }
+      if (slack) this.steeredTurns.set(taskId, { working: false });
+    };
+    let out;
     try {
-      this.tasks.prompt(task.id, deliveryPrompt(going, { person: this.person() }), { by });
+      // The turn that carries a Slack message is held to asking first, where the agent can be (Claude Code).
+      out = this.tasks.prompt(task.id, deliveryPrompt(going, { person: this.person() }), { by, hold: slack });
     } catch (err) {
       // Busy after all (a queued step went first): it waits for the next turn's end.
       this.log(`inbox: not delivered to ${task.id} yet (${err.message})`);
       return false;
     }
-    for (const m of going) {
-      this.setState(m.id, "delivered");
-      this.tellSender(m, "delivered");
+    if (out && typeof out.then === "function") {
+      this.inflight.add(taskId);
+      out.then(sent, (err) => {
+        // Could not switch to asking: nothing was sent, and the message goes back to waiting for the person.
+        this.log(`inbox: not delivered to ${task.id} (${err.message})`);
+        for (const m of going) this.setState(m.id, "held", `not sent: ${err.message}`);
+      }).finally(() => this.inflight.delete(taskId));
+      return true;
     }
+    sent();
     return true;
   }
 
@@ -526,6 +589,12 @@ export class Inbox extends EventEmitter {
    */
   follow(fleet) {
     fleet.on("change", (s) => {
+      // A steered turn ends when the task has been seen at work and is between turns again.
+      const turn = s ? this.steeredTurns.get(s.id) : null;
+      if (turn) {
+        if (["starting", "working", "checking", "blocked"].includes(s.status)) turn.working = true;
+        else if (turn.working || ["exited", "error"].includes(s.status)) this.steeredTurns.delete(s.id);
+      }
       if (!s || !["idle", "done"].includes(s.status) || s.pendingPermission || !this.hasQueued(s.id)) return;
       setImmediate(() => this.deliver(s.id));
     });
@@ -566,6 +635,50 @@ export class Inbox extends EventEmitter {
     const m = this.record({ ...base, to: { address: taskAddress(task.id), name: task.name }, state, ...(reason ? { reason } : {}) });
     if (state === "refused") this.tellSender(m, "refused", reason);
     return m;
+  }
+
+  // ── From Slack ─────────────────────────────────────────────────────
+
+  /**
+   * An @mention in the Slack thread a task is bound to. `from` is what the
+   * event's own ids say (kind: authorKind's answer, user, team); nothing in
+   * the words is read for identity. A member's message waits for the
+   * person's Deliver, always; anyone else's is recorded as refused so it is
+   * shown, never delivered. What is kept is the text as it came in: a later
+   * edit changes nothing here but a note (markEdited).
+   */
+  receiveSlack({ taskId, from, text, channel, channelName = null, ts, threadTs, permalink = null, shared = null, at = this.now() }) {
+    const task = this.tasks.get(taskId);
+    if (!task) return null;
+    let words;
+    try {
+      words = messageText(text);
+    } catch {
+      return null;
+    }
+    const kind = ["member", "guest", "external", "bot", "unknown"].includes(from?.kind) ? from.kind : "unknown";
+    const sender = { address: `slack:${String(from?.team ?? "-")}/${String(from?.user ?? "-")}`, kind: "slack", name: oneLine(from?.name || "unknown", 60), slack: { kind, user: from?.user ?? null, team: from?.team ?? null } };
+    let state = "held";
+    let reason = "waiting for your OK";
+    if (kind !== "member") {
+      state = "refused";
+      reason = `${KIND_LABEL[kind]}: shown here, never delivered`;
+    } else if (task.interactive) {
+      state = "refused";
+      reason = `${task.label} runs only when the person drives it, so a Slack message is not given to it`;
+    }
+    return this.record({
+      id: randomBytes(8).toString("hex"),
+      thread: taskAddress(task.id),
+      at: new Date(at).toISOString(),
+      from: sender,
+      to: { address: taskAddress(task.id), name: task.name },
+      text: words,
+      direction: "in",
+      state,
+      reason,
+      slack: { kind, channel, channelName, ts, threadTs, permalink, shared, canHold: task.canHold !== false },
+    });
   }
 
   /** A teammate says what became of a message from here. */
@@ -629,6 +742,15 @@ export class Inbox extends EventEmitter {
       } else {
         const target = this.tasks.get(parseAddress(m.to.address)?.task ?? "");
         const drives = target?.interactive && m.from.kind === "person" ? `${target.label} runs only when you drive it: delivering this counts as you driving it, as your own start. ` : "";
+        if (m.slack) {
+          const k = m.slack;
+          const chips = [{ text: KIND_LABEL[k.kind], tone: "plain" }];
+          if (k.shared === true) chips.push({ text: "shared with another organisation", tone: "needs" });
+          if (this.edited.has(m.id)) chips.push({ text: "edited since", tone: "needs" });
+          const hold = k.canHold ? "That turn asks before it edits." : `${target?.label ?? "This agent"} cannot be switched to asking for one turn: the fence and its own sandbox are the only guards.`;
+          items.push({ ...base, kind: "inbox-held", slack: true, windowOnly: true, name: m.to.name, title: `${m.from.name} wrote to "${m.to.name}" from Slack`, meta: `${m.from.name} · a Slack message`, state: "deliver?", chips, note: `${this.edited.has(m.id) ? "It was edited in Slack after it came in; what you see here is what is delivered. " : ""}Delivered, it becomes "${m.to.name}"'s next prompt once its turn ends, in the same fenced block as an attached thread, marked as ${KIND_LABEL[k.kind]}. ${hold}`, actions: [{ id: "inboxApprove", label: "Deliver", primary: true }, { id: "inboxDrop", label: "Drop" }] });
+          continue;
+        }
         items.push({ ...base, kind: "inbox-held", name: m.to.name, title: `${whoWrote(m)} wrote to "${m.to.name}"`, meta: `${m.from.name} · a message`, state: "deliver?", chips: [{ text: m.from.kind === "agent" ? "from an agent" : "from a teammate", tone: "plain" }], note: `${drives}${m.budget ? `${m.reason}. ` : ""}Delivered, it becomes "${m.to.name}"'s next prompt once its turn ends, marked as from ${whoWrote(m)} and fenced as their words.`, actions: [{ id: "inboxApprove", label: "Deliver", primary: true }, { id: "inboxDrop", label: "Drop" }] });
       }
     }

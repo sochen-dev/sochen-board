@@ -10,6 +10,11 @@ taskbar and a notification. Answer it from any of them: **Approve**,
 In Needs you, the keys are `J` and `K` to move, `A` approve, `D` deny and
 `R` reply.
 
+One exception: an ask raised by a turn that carries a Slack message
+(delivered from an @mention, see [@Sochen in Slack](slack-mentions.md)) is
+answered in the main window only. The tray, the pill and the notification
+show it but offer no Approve or Deny.
+
 Only "your move" interrupts: a permission, a question, a held step, red
 tests, a stopped agent, a workflow asking. Finished work waits in the
 tray's digest. Settings has **Quiet hours** (even your move waits) and

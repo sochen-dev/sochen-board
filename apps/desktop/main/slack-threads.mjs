@@ -23,11 +23,10 @@
  * from a click on a preview of exactly that text.
  */
 import { randomUUID } from "node:crypto";
-import { escapeSlack, resultPost, summaryPost, threadPrompt } from "@sochen/integrations";
+import { PR_URL, escapeSlack, resultPost, summaryPost, threadPrompt } from "@sochen/integrations";
 
 const KEEP_MS = 15 * 60_000; // a preview or a confirmed attach waits this long for the person
 const KEEP_MAX = 8;
-const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/;
 const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH = /^[A-Za-z0-9_./-]{1,200}$/;
 /** A task has finished a turn (or its process) in one of these; "idle" is a task that has not begun. */
@@ -106,7 +105,8 @@ export function createSlackThreads({ integrations, journal, store, log = () => {
     } catch (err) {
       log(`slack threads: ${err.message}`);
     }
-    if (entry) tasks.set(id, entry);
+    // A task with no thread is remembered too (bind() replaces it): the status watch asks about every task on every change.
+    tasks.set(id, entry);
     return entry;
   }
 
@@ -158,6 +158,28 @@ export function createSlackThreads({ integrations, journal, store, log = () => {
   };
 
   return {
+    /** What the page may see of a read, with no id yet: for an offer from a Slack mention. */
+    describe: (read) => viewOf(null, read),
+
+    /** The record of the thread a task is bound to (channel, ts, team, shared), or null. */
+    recordFor: (id) => recordOf(String(id))?.record ?? null,
+
+    /** The live task bound to this Slack thread, if any: the board never guesses from names or text. */
+    taskFor(channel, threadTs, ids = []) {
+      return ids.find((id) => {
+        const r = recordOf(String(id))?.record;
+        return r && r.channel === channel && r.threadTs === threadTs;
+      }) ?? null;
+    },
+
+    /** A read made from a mention is held like a preview, so the owner's ticks confirm it the same way. */
+    adopt(read) {
+      fresh(previews);
+      const id = randomUUID();
+      previews.set(id, { at: now(), read });
+      return id;
+    },
+
     /** Read a pasted link for the preview. Sends nothing to any agent. */
     async preview(link) {
       fresh(previews);

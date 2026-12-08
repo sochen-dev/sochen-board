@@ -18,6 +18,8 @@
     for (var i = 0; i < width; i += 1) row[i] = { ch: " ", a: attr };
     return row;
   }
+  // The longest string (OSC, DCS, ...) the screen waits through before giving up on it.
+  var MAX_STRING = 4096;
   var DEFAULT = Object.freeze({ fg: null, bg: null, bold: false, dim: false, italic: false, underline: false, inverse: false, strike: false });
 
   function Screen(cols, rows, scrollbackMax) {
@@ -39,6 +41,9 @@
     this.autowrap = true;
     this.state = "ground"; // ground | esc | csi | string | string-esc | charset
     this.params = "";
+    this.stringKind = ""; // "osc" or "other" (DCS, APC, PM, SOS)
+    this.stringLength = 0;
+    this.stringC2 = false;
     this.leftover = "";
     this.dirty = true;
   }
@@ -83,7 +88,10 @@
     if (this.scrollback.length > this.scrollbackMax) this.scrollback.shift();
   };
 
+  // Every count that comes from the stream is clamped to the screen before it is used as a loop bound
+  // (security review M7: ESC [ 99999999999999 S used to hold this script for minutes).
   Screen.prototype.scrollUp = function (n) {
+    n = Math.min(n, this.bottom - this.top + 1);
     for (var i = 0; i < n; i += 1) {
       var gone = this.grid.splice(this.top, 1)[0];
       if (this.grid === this.main && this.top === 0) this.pushScrollback(gone);
@@ -91,6 +99,7 @@
     }
   };
   Screen.prototype.scrollDown = function (n) {
+    n = Math.min(n, this.bottom - this.top + 1);
     for (var i = 0; i < n; i += 1) {
       this.grid.splice(this.bottom, 1);
       this.grid.splice(this.top, 0, blank(this.cols, this.attr));
@@ -126,11 +135,21 @@
       var code = c.charCodeAt(0);
       switch (this.state) {
         case "string":
-          if (code === 7 || code === 0x9c) this.state = "ground";
+          // Ends where a terminal ends it (and where main/cloud-stream.mjs does): BEL (OSC only), ST,
+          // CAN, SUB, a newline in an OSC, or after MAX_STRING characters. Never hides more than that.
+          this.stringLength += 1;
+          if ((code === 7 && this.stringKind === "osc") || code === 0x18 || code === 0x1a || code === 0x9c || (code === 0x0a && this.stringKind === "osc")) this.state = "ground";
           else if (code === 0x1b) this.state = "string-esc";
+          else if (this.stringLength > MAX_STRING) this.state = "ground";
           break;
         case "string-esc":
-          this.state = code === 0x5c ? "ground" : code === 0x1b ? "string-esc" : "string";
+          if (code === 0x5c) this.state = "ground";
+          else if (code === 0x1b) this.state = "string-esc";
+          else {
+            // ESC then something else ends the string and starts a new sequence.
+            this.state = "esc";
+            i -= 1;
+          }
           break;
         case "charset":
           this.state = "ground"; // the designator after ESC ( or ESC ): ignored
@@ -140,7 +159,11 @@
           if (c === "[") {
             this.state = "csi";
             this.params = "";
-          } else if (c === "]" || c === "P" || c === "_" || c === "^" || c === "X") this.state = "string";
+          } else if (c === "]" || c === "P" || c === "_" || c === "^" || c === "X") {
+            this.state = "string";
+            this.stringKind = c === "]" ? "osc" : "other";
+            this.stringLength = 0;
+          }
           else if (c === "(" || c === ")" || c === "*" || c === "+" || c === "#") this.state = "charset";
           else if (c === "7") this.save();
           else if (c === "8") this.restore();
@@ -231,7 +254,8 @@
     var body = priv ? raw.slice(1) : raw;
     var p = body.split(";");
     var n = num(p[0], 0);
-    var one = n || 1;
+    // A count is never larger than the screen: the largest any operation can use is one more than a full row or column.
+    var one = Math.min(n || 1, Math.max(this.rows, this.cols) + 1);
     this.pending = final === "m" || final === "h" || final === "l" ? this.pending : false;
     switch (final) {
       case "A": this.y = Math.max(this.top > this.y ? 0 : this.top, this.y - one); break;
@@ -355,6 +379,15 @@
   /** The visible rows as plain text, trailing spaces trimmed: for tests and for copying. */
   Screen.prototype.text = function () {
     return this.grid.map(function (row) { return row.map(function (c) { return c.ch; }).join("").replace(/\s+$/, ""); });
+  };
+
+  /**
+   * Pasted text made safe to send: control characters other than tab and newline are removed (ESC, DEL,
+   * NUL, the C1 range, line and paragraph separators), and CR or CRLF become a newline. So a paste can't
+   * carry an escape sequence or a hidden control to the shell.
+   */
+  Screen.cleanPaste = function (text) {
+    return String(text).replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, "");
   };
 
   root.SochenScreen = Screen;

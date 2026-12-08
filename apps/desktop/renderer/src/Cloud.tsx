@@ -96,7 +96,9 @@ function TerminalPane({ terminal, onChange }: { terminal: CloudTerminal; onChang
         src={new URL("terminal.html", window.location.href).href}
         style={{ width: "100%", height: 360, border: "1px solid var(--line, #2a2622)", borderRadius: 6, background: "#0f0d0b" }}
       />
-      <span className="hint">Text from your cloud computer is untrusted: clipboard writes, window titles and hidden links are removed, and a link shows its real address before it opens.</span>
+      <span className="hint">
+        Text from your cloud computer is untrusted: clipboard writes, window titles and hidden links are removed, and a link shows its real address before it opens. A paste has its control characters removed, and one with a line break asks first. Only typing in control mode keeps the computer awake: a view-only terminal doesn&apos;t, so the computer still stops after its idle minutes.
+      </span>
     </div>
   );
 }

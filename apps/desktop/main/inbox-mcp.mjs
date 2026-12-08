@@ -112,7 +112,7 @@ export async function callTool(inbox, taskId, name, args = {}) {
 /** MCP sessions one task may hold at once; reconnects past this drop the oldest that holds no browser. */
 const SESSIONS_PER_TASK = 4;
 
-export function startInboxMcp({ inbox, browser = null, sochen = null, peer = null, isMarked = () => false, log = () => {}, host = "127.0.0.1" }) {
+export function startInboxMcp({ inbox, browser = null, sochen = null, peer = null, isMarked = () => false, platform = process.platform, log = () => {}, host = "127.0.0.1" }) {
   const tokens = new Map(); // sha256(token) → task id
   const byTask = new Map(); // task id → sha256(token)
   // MCP sessions: an id the server gives at `initialize`, in memory on both sides, never in a file or an
@@ -130,7 +130,7 @@ export function startInboxMcp({ inbox, browser = null, sochen = null, peer = nul
   // What each of those tasks is: its agent and mode when it started. A handed-over tab's tools are offered only to a Claude Code task in
   // "ask" or "read-only" (handoverRefusal's rule, without the parts that are the computer's: those are checked when a tab is handed over).
   const taskKinds = new Map();
-  const handoverOffered = (taskId) => browserTasks.has(taskId) && Boolean(browser?.handover) && handoverRefusal({ platform: process.platform, ptraceScope: 1, by: "person", ...(taskKinds.get(taskId) ?? {}) }) === null;
+  const handoverOffered = (taskId) => browserTasks.has(taskId) && Boolean(browser?.handover) && handoverRefusal({ platform, ptraceScope: 1, by: "person", ...(taskKinds.get(taskId) ?? {}) }) === null;
   /** Whether the task holds text from a handed-over tab (this run's arming, or the engine's mark). */
   const markedNow = (taskId) => browser?.handover?.isMarked?.(taskId) === true || isMarked(taskId) === true;
   const forget = (taskId) => {

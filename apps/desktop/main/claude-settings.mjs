@@ -14,7 +14,7 @@
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join as nodeJoin } from "node:path";
 
 /** Allow rules that only read: they run without asking, and hand nothing out. */
 const READ_ONLY_RULE = /^(Read|Glob|Grep|LS|NotebookRead)(\(.*\))?$/;
@@ -37,6 +37,8 @@ const MAX_BYTES = 64 * 1024;
 const MAX_DEPTH = 4;
 
 const real = {
+  // How paths are put together: the platform's own; a test hands in a fixed one.
+  join: nodeJoin,
   read: (p) => {
     try {
       const text = readFileSync(p, "utf8");
@@ -170,11 +172,11 @@ export function markdownRisks(kind, text) {
 }
 
 /** The files a task loads settings from: its user folder unless "use my Claude settings" is off, then the repo's two (in its folder, and in the repo it was made from). */
-export function settingsFiles({ cwd, repo = null, settingSources = null, env = process.env, home = homedir() }) {
-  return scopes({ cwd, repo, settingSources, env, home }).flatMap((s) => s.settings);
+export function settingsFiles({ cwd, repo = null, settingSources = null, env = process.env, home = homedir(), join = nodeJoin }) {
+  return scopes({ cwd, repo, settingSources, env, home, join }).flatMap((s) => s.settings);
 }
 
-function scopes({ cwd, repo, settingSources, env, home }) {
+function scopes({ cwd, repo, settingSources, env, home, join }) {
   const sources = settingSources ? String(settingSources).split(",").map((x) => x.trim()) : ["user", "project", "local"];
   const list = [];
   if (sources.includes("user")) {
@@ -198,6 +200,7 @@ function scopes({ cwd, repo, settingSources, env, home }) {
  */
 export function claudeSettingsScan({ cwd, repo = null, settingSources = null, env = process.env, home = homedir(), fs = {} } = {}) {
   const io = { ...real, ...fs };
+  const { join } = io;
   const visited = [];
   const see = (p) => visited.push([p, io.stat(p)]);
   let files = 0;
@@ -221,7 +224,7 @@ export function claudeSettingsScan({ cwd, repo = null, settingSources = null, en
       else found(p, e.name);
     }
   };
-  for (const scope of scopes({ cwd, repo, settingSources, env, home })) {
+  for (const scope of scopes({ cwd, repo, settingSources, env, home, join })) {
     for (const file of scope.settings) {
       let text;
       try {

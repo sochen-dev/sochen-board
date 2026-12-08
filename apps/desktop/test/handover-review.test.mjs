@@ -6,6 +6,7 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { posix } from "node:path";
 import { build, text, tool } from "./support/handover-world.mjs";
 import { startInboxMcp } from "../main/inbox-mcp.mjs";
 import { configureAgentSession, MARKED_NAV_ASKS_PER_MINUTE } from "../main/agent-browser-session.mjs";
@@ -32,7 +33,7 @@ const call = (url, token, sid, name, args = {}) => post(url, token, sid, { jsonr
 /** A world with the real MCP server in front of it: the task has its token, and the agent has initialised once. */
 async function withServer(tt, opts = {}) {
   const t = build(opts);
-  const server = await startInboxMcp({ inbox: {}, browser: t.ab, ...(opts.peer ? { peer: opts.peer } : {}) });
+  const server = await startInboxMcp({ inbox: {}, browser: t.ab, platform: "linux", ...(opts.peer ? { peer: opts.peer } : {}) });
   tt.after(() => server.stop());
   t.state.server = server;
   const o = server.open("T", { by: "person", agent: "claude", permission: "ask" });
@@ -451,6 +452,7 @@ function fakeFs(files) {
     files,
     touch: (p) => stamps.set(p, (stamps.get(p) ?? 0) + 1),
     fs: {
+      join: posix.join,
       read: (p) => (p in files ? files[p] : null),
       list: (dir) => {
         const names = new Map();
@@ -511,7 +513,7 @@ test("H1. what is read is bounded, and an unreadable file, a file too large or t
   assert.match(check({ "/r/.claude/commands/big.md": `---\nname: x\n---\n${"x".repeat(70_000)}` }), /could not check/);
   assert.match(check({}, { fs: { ...fakeFs({}).fs, read: () => { throw new Error("EACCES"); } } }), /could not read/);
   assert.match(check({ "/r/.claude/settings.json": "{nope" }), /not valid JSON/);
-  assert.deepEqual(settingsFiles({ cwd: "/wt", repo: "/repo", env: { CLAUDE_CONFIG_DIR: "/cfg" }, home: "/h" }), ["/cfg/settings.json", "/wt/.claude/settings.json", "/wt/.claude/settings.local.json", "/repo/.claude/settings.json", "/repo/.claude/settings.local.json"]);
+  assert.deepEqual(settingsFiles({ cwd: "/wt", repo: "/repo", env: { CLAUDE_CONFIG_DIR: "/cfg" }, home: "/h", join: posix.join }), ["/cfg/settings.json", "/wt/.claude/settings.json", "/wt/.claude/settings.local.json", "/repo/.claude/settings.json", "/repo/.claude/settings.local.json"]);
   assert.equal(settingsRisks({ permissions: { allow: ["Bash(a)", "Edit", "WebFetch", "Write"] } }).length, 1);
   assert.equal(check({ "/h/.claude/agents/u.md": "---\npermissionMode: dontAsk\n---\n" }, { settingSources: "project,local" }), null, "with the user's settings off their folder is not loaded");
 });
@@ -565,7 +567,7 @@ test("M2. a marked task is offered no cloud browser tool and cannot call one", a
   const calls = [];
   const sochen = { offered: () => true, tools: () => [{ name: "sochen_browser", description: "x", inputSchema: { type: "object" } }], call: async () => (calls.push("call"), { content: [{ type: "text", text: "ran" }] }), endTask() {} };
   const t = build();
-  const server = await startInboxMcp({ inbox: {}, browser: t.ab, sochen });
+  const server = await startInboxMcp({ inbox: {}, browser: t.ab, sochen, platform: "linux" });
   tt.after(() => server.stop());
   t.state.server = server;
   const o = server.open("T", { by: "person", agent: "claude", permission: "ask" });

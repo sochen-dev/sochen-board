@@ -281,7 +281,7 @@ test("a handed-over tab's tools are offered to a Claude task a person started in
       boundSid: () => null,
     },
   };
-  const server = await startInboxMcp({ inbox, browser });
+  const server = await startInboxMcp({ inbox, browser, platform: "linux" });
   t.after(() => server.stop());
   const connect = async (opened) => {
     const init = await rpc(server.url, opened.token, "initialize", { protocolVersion: "2025-06-18" });

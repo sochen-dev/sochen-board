@@ -12,7 +12,7 @@
  * Posts go through Deliveries, on the local store, so none is sent twice.
  */
 import {
-  CI_PROVIDERS, CONNECTORS, Deliveries, NEED_FIELDS, RUN_FIELDS, connect, connectCi, createRunNotifier, defaultFields, describe, needMessage, promptFor, redact, runMessage, tagOf,
+  APP_TOKEN, CI_PROVIDERS, CONNECTORS, Deliveries, NEED_FIELDS, RUN_FIELDS, connect, connectCi, createRunNotifier, defaultFields, describe, needMessage, promptFor, redact, runMessage, tagOf,
 } from "@sochen/integrations";
 
 /**
@@ -285,12 +285,50 @@ export function createIntegrations({ secrets, getConfig, setConfig, store, log =
       };
       return {
         read: (link) => thread.read(link).catch(clear),
+        // For a Socket Mode mention: the same reads by ids, who wrote (from the event's own ids), and the bot's own posts.
+        identity: () => thread.identity().catch(clear),
+        readById: (at) => thread.readById(at).catch(clear),
+        author: (who) => thread.author(who).catch(clear),
+        messageNow: (at) => thread.messageNow(at).catch(clear),
+        direct: (to) => thread.direct(to).catch(clear),
+        /** The one status message is edited in place; each edit has a key, so one is never sent twice. */
+        async update({ channel, ts, teamId, text, key }) {
+          if (!deliveries) throw new Error("the local store could not open, so posts are not sent");
+          return deliveries.deliver({ key, dedupe: "natural", send: () => thread.update({ channel, ts, teamId, text }) }).catch(clear);
+        },
         async post({ channel, thread: ts, teamId, text, key }) {
           if (!deliveries) throw new Error("the local store could not open, so posts are not sent");
           const act = open("slack", token).actions.post;
           return deliveries.deliver({ key, dedupe: act.dedupe, send: (o) => thread.post({ channel, thread: ts, teamId, text }, { key, ...o }) }).catch(clear);
         },
       };
+    },
+
+    /**
+     * The app-level token (xapp-, connections:write) for Slack mentions, kept
+     * beside the bot token in the keyring and used for one thing: opening the
+     * Socket Mode address. A bot token or a user token is refused here.
+     */
+    slackApp: {
+      has: () => secrets.has("slack-app"),
+      async connect(token) {
+        const secret = clean(token);
+        if (!APP_TOKEN.test(secret)) throw new Error("paste the app-level token: it starts xapp- (Basic Information, App-Level Tokens, scope connections:write)");
+        const { ok, reason } = secrets.available();
+        if (!ok) throw new Error(reason);
+        await secrets.set("slack-app", secret);
+      },
+      disconnect: () => secrets.delete("slack-app"),
+      /** A fresh socket address from Slack: the one thing this token does. */
+      async socketUrl() {
+        const token = secrets.get("slack-app");
+        if (!token) throw new Error("add the app-level token first");
+        try {
+          return await connect("slack", { config: { mode: "bot" }, token, fetch, base: bases.slack ?? null, log: (line) => log(redact(line, [token])) }).socket.open();
+        } catch (err) {
+          throw new Error(redact(err.message, [token]));
+        }
+      },
     },
 
     /** Numbers a factory reads after its merges land: Sentry's new issues, a PostHog insight. Reads only. */

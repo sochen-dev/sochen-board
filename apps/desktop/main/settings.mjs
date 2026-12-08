@@ -54,6 +54,10 @@ export const DEFAULTS = {
   // Connected services: settings, account names and ticked fields, per service.
   // Never a token: those are in integrations.secrets.json, encrypted (secrets.mjs).
   integrations: {},
+  // Slack @mentions over Socket Mode (slack-mentions.mjs): whether the board listens, and the owner's own Slack user id
+  // ({ userId, teamId, at }), confirmed with a one-time code. Never a token: the app-level token is in the keyring.
+  // Changed only through the slack:* calls.
+  slackMentions: { listen: false, link: null },
   // Repos whose tasks teammates see (title, status, files touched...). Off for every repo until chosen.
   teamSharedRepos: [],
   // Linux without a keyring: keep team secrets with a fixed key, only once the person chose that.

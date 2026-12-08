@@ -57,6 +57,9 @@ import { createEffects } from "./effects.mjs";
 import { throttle } from "./throttle.mjs";
 import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations, localBases } from "./integrations.mjs";
+import { createSlackMentions, startPermissions, startRules } from "./slack-mentions.mjs";
+import { createSlackSocket } from "./slack-socket.mjs";
+import { createSlackStatus } from "./slack-status.mjs";
 import { createSlackThreads } from "./slack-threads.mjs";
 import { createCi } from "./ci.mjs";
 import { createSwitcher } from "./switch-task.mjs";
@@ -151,6 +154,9 @@ let integrations = null; // connected services; their tokens never leave this pr
 let ci = null; // CI of pushed task branches, and the CI gate (ci.mjs)
 let agentSwitch = null; // moving a task to another agent, and the offers to (switch-task.mjs)
 let slackThreads = null; // Slack threads attached to tasks, and the result posted back (slack-threads.mjs)
+let slackMentions = null; // @mentions of the app: offers to start a task, messages to a bound one, the owner's link (slack-mentions.mjs)
+let slackSocket = null; // the Socket Mode listener that hears them (slack-socket.mjs)
+let slackStatus = null; // one edited status message per bound task, when its switch is on (slack-status.mjs)
 let team = null; // this computer's team, if any (team.mjs)
 let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
 let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inbox-mcp.mjs)
@@ -521,8 +527,9 @@ function needsNow(sessions, runs) {
     ...needsQueue({ sessions, runs, stored: storedNeeds() }),
     ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: forRequests.agent?.label ?? null, refusal: forRequests.reason }),
     ...inboxNeeds(),
+    ...(slackMentions?.needs() ?? []),
     ...(testTrust?.pending().map(testCommandItem) ?? []),
-  ].sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
+  ].map((item) => (item.source === "task" && inbox?.steered(item.id) ? { ...item, windowOnly: true } : item)).sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
 }
 
 const workingCount = (sessions) => sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
@@ -650,6 +657,8 @@ function startEffects() {
       slack: (v) => integrations?.watch({ needs: v.needs, runs: v.runs }),
       // A task with an attached Slack thread that ended a turn, when the person ticked "post the result back".
       slackThreads: (v) => slackThreads?.watch(v.sessions),
+      // The one status message of a task with its switch on, edited in place (throttled).
+      slackStatus: (v) => slackStatus?.watch(v.sessions),
       tray: (v) => updateTray(v),
       // Teammates get the same list the preview shows; team.mjs sends it only when it changed.
       team: (v) => v.preview && team.publish(v.preview),
@@ -1261,11 +1270,54 @@ function answerRun(runId, step, approve, text = null, proof = null) {
   orchestrator.answer({ runId, step, approve: approve !== false, text: text ?? null });
 }
 
+/** Start a task: the person's New task form, or the start they chose from a Slack mention. */
+async function startTask({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null, slackAttach = null }) {
+  if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
+  let text = String(prompt ?? "").trim();
+  if (!text) throw new Error("say what the agent should do");
+  if (permission && !PERMISSIONS.has(permission)) throw new Error(`unknown permission mode: ${permission}`);
+  const files = (Array.isArray(attachments) ? attachments : []).filter((f) => typeof f === "string" && existsSync(f));
+  // Attachments reach the agent as paths it can read itself.
+  if (files.length) text += `\n\nAttached files:\n${files.map((f) => `- ${f}`).join("\n")}`;
+  // An attached Slack thread (the person ticked it in the preview): added here, not by the page, and the task asks before it edits.
+  const shown = text;
+  const thread = slackAttach ? slackThreads.textFor(slackAttach) : null;
+  if (slackAttach && !thread) throw new Error("that Slack attach has expired; attach the thread again");
+  if (thread) text += `\n\n${thread}`;
+  await settings.addRepo(cwd);
+  const started = await fleet.launchTask({
+    agent,
+    cwd,
+    // A name the person typed is the one teammates may see. A task from an
+    // issue is otherwise named for it here (its prompt opens with the note
+    // about the issue's text), but that name stays on this computer.
+    name: clipName(name) || (sourceOf(source)?.title ? clipName(sourceOf(source).title) : undefined),
+    named: Boolean(clipName(name)),
+    prompt: text,
+    queue,
+    worktree,
+    branch: worktree && branch ? branch : null,
+    model: model || null,
+    permission: thread && (permission ?? settings.get().defaultPermission?.[agent]) === "edits" ? "ask" : (permission ?? settings.get().defaultPermission?.[agent] ?? "ask"),
+    // The one launch path that is the person's own: New task, and setup's first task.
+    by: "person",
+  });
+  if (thread) slackThreads.bind(started.id, slackAttach);
+  journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: shown, ...(sourceOf(source) ? { source: sourceOf(source) } : {}) });
+  return { session: started };
+}
+
 /** One action on a Needs-you item; the item's own description says which apply. */
 async function act(key, actionId, { text = null, proof = null, option = null, fromWindow = false } = {}) {
   const [source, id, step] = String(key).split(":");
   // A teammate's request and anything in the inbox are answered in the window, never from the tray or the pill.
-  if ((source === "team" || source === "inbox") && !fromWindow) throw new Error("answer this in Sochen Board's window");
+  if ((source === "team" || source === "inbox" || source === "slack") && !fromWindow) throw new Error("answer this in Sochen Board's window");
+  // An approval raised by a turn that carries a Slack message is answered in the window too.
+  if (source === "task" && !fromWindow && ["approve", "deny", "answer"].includes(actionId) && inbox?.steered(id)) throw new Error("this turn carries a Slack message: answer it in Sochen Board's window");
+  if (source === "slack") {
+    if (actionId === "slackDismiss") return slackMentions?.dismiss(id);
+    throw new Error("start it from its own form");
+  }
   if (source === "inbox") {
     if (!inbox) throw new Error("that message is gone");
     if (actionId === "inboxApprove") return void (await inbox.approve(id));
@@ -1641,41 +1693,7 @@ function registerIpc() {
   });
   // Needs you past the top the windows are sent.
   handle("needs:all", () => ({ needs: needsNow(liveSessions(), runList()) }));
-  mutation("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null, slackAttach = null }) => {
-    if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
-    let text = String(prompt ?? "").trim();
-    if (!text) throw new Error("say what the agent should do");
-    if (permission && !PERMISSIONS.has(permission)) throw new Error(`unknown permission mode: ${permission}`);
-    const files = (Array.isArray(attachments) ? attachments : []).filter((f) => typeof f === "string" && existsSync(f));
-    // Attachments reach the agent as paths it can read itself.
-    if (files.length) text += `\n\nAttached files:\n${files.map((f) => `- ${f}`).join("\n")}`;
-    // An attached Slack thread (the person ticked it in the preview): added here, not by the page, and the task asks before it edits.
-    const shown = text;
-    const thread = slackAttach ? slackThreads.textFor(slackAttach) : null;
-    if (slackAttach && !thread) throw new Error("that Slack attach has expired; attach the thread again");
-    if (thread) text += `\n\n${thread}`;
-    await settings.addRepo(cwd);
-    const started = await fleet.launchTask({
-      agent,
-      cwd,
-      // A name the person typed is the one teammates may see. A task from an
-      // issue is otherwise named for it here (its prompt opens with the note
-      // about the issue's text), but that name stays on this computer.
-      name: clipName(name) || (sourceOf(source)?.title ? clipName(sourceOf(source).title) : undefined),
-      named: Boolean(clipName(name)),
-      prompt: text,
-      queue,
-      worktree,
-      branch: worktree && branch ? branch : null,
-      model: model || null,
-      permission: thread && (permission ?? settings.get().defaultPermission?.[agent]) === "edits" ? "ask" : (permission ?? settings.get().defaultPermission?.[agent] ?? "ask"),
-      // The one launch path that is the person's own: New task, and setup's first task.
-      by: "person",
-    });
-    if (thread) slackThreads.bind(started.id, slackAttach);
-    journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: shown, ...(sourceOf(source) ? { source: sourceOf(source) } : {}) });
-    return { session: started };
-  });
+  mutation("task:start", (spec) => startTask(spec));
   mutation("task:answer", (id, optionId, text) => {
     session(id).answerPermission(optionId, text);
     journal.add({ type: "answered", from: "app", id });
@@ -1866,6 +1884,74 @@ function registerIpc() {
   mutation("slack:postResult", async (id) => slackThreads.postResult(String(id), ownTask(String(id)).snapshot()));
   mutation("slack:postSummary", (id, text) => slackThreads.postSummary(String(id), text));
   mutation("slack:auto", (id, on) => slackThreads.setAuto(String(id), Boolean(on)));
+  // Slack mentions: the listener, its app-level token, the offers to start a task, the owner's own Slack id and a task's status message.
+  const mentionSettings = () => settings.get().slackMentions ?? { listen: false, link: null };
+  const slackAppView = () => {
+    const bot = integrations.list().find((i) => i.id === "slack");
+    return {
+      keyring: integrations.keyring(),
+      hasToken: integrations.slackApp.has(),
+      listen: mentionSettings().listen === true,
+      bot: Boolean(bot?.connected && bot.values?.mode === "bot"),
+      socket: slackSocket.state(),
+      link: slackMentions.link(),
+    };
+  };
+  handle("slack:app", () => ({ app: slackAppView() }));
+  mutation("slack:app:token", async (token) => {
+    await integrations.slackApp.connect(token);
+    // A replaced token is a new socket (the old one is closed with the old token's rotation in Slack).
+    if (mentionSettings().listen === true) {
+      slackSocket.stop();
+      slackSocket.start();
+    }
+    return { app: slackAppView() };
+  });
+  mutation("slack:app:listen", async (on) => {
+    if (on === true && !integrations.slackApp.has()) throw new Error("add the app-level token first");
+    await settings.set({ slackMentions: { ...mentionSettings(), listen: on === true } });
+    if (on === true) slackSocket.start();
+    else slackSocket.stop();
+    return { app: slackAppView() };
+  });
+  mutation("slack:app:remove", async () => {
+    slackSocket.stop();
+    await integrations.slackApp.disconnect();
+    await settings.set({ slackMentions: { ...mentionSettings(), listen: false } });
+    return { app: slackAppView() };
+  });
+  // An offer to start a task, as the form shows it: the thread, the repos, and the agents that may be started from Slack.
+  handle("slack:offer", (id) => ({
+    offer: slackMentions.offer(String(id)),
+    repos: settings.get().repos.filter((r) => existsSync(r.path)).map((r) => ({ path: r.path, name: basename(r.path) })),
+    agents: catalog().filter((a) => a.available && !a.assistant).map((a) => ({ id: a.id, label: a.label, use: a.use, permissions: startPermissions(a.id, (a.permissions ?? []).map((p) => p.id ?? p)) })).filter((a) => a.permissions.length),
+    defaultAgent: settings.get().defaultAgent ?? null,
+  }));
+  // Only the main window's click starts a task from Slack, as with a handoff.
+  ipcMain.handle("slack:offer:start", async (event, input = {}) => {
+    if (!onOrigin(event.senderFrame?.url, pageOrigin()) || !full || full.isDestroyed() || event.sender !== full.webContents) return { error: "start it in Sochen Board's window" };
+    try {
+      const { id, repo, agent, prompt, permission = null, ticked = [] } = input ?? {};
+      if (!repo || !settings.get().repos.some((x) => x.path === repo)) throw new Error("pick one of your repos");
+      const info = catalog().find((a) => a.id === agent && a.available && !a.assistant);
+      if (!info) throw new Error("pick one of your agents that is set up");
+      const held = startRules(agent, permission);
+      if (!startPermissions(agent, (info.permissions ?? []).map((p) => p.id ?? p)).includes(held)) throw new Error(`${info.label} cannot run in ${held} mode`);
+      const attach = slackMentions.claim(String(id), ticked);
+      const { session } = await startTask({ agent, cwd: repo, prompt, permission: held, slackAttach: attach.attachId });
+      slackMentions.dismiss(String(id));
+      pushState();
+      return { ok: true, taskId: session.id };
+    } catch (err) {
+      return { error: String(err?.message ?? err) };
+    }
+  });
+  mutation("slack:check", (id) => slackMentions.check(String(id)));
+  mutation("slack:link:begin", (userId) => slackMentions.beginLink(userId));
+  mutation("slack:link:confirm", (code) => slackMentions.confirmLink(code));
+  mutation("slack:link:clear", () => slackMentions.clearLink());
+  handle("slack:status", (id) => ({ status: slackStatus.view(String(id)) }));
+  mutation("slack:status:set", (id, on) => slackStatus.setOn(String(id), on === true));
   mutation("run:answer", (runId, step, approve, text, proof) => answerRun(runId, step, approve, text, proof));
   mutation("run:cancel", (runId) => orchestrator?.cancel(runId));
   mutation("run:retry", (runId) => orchestrator?.retry(runId));
@@ -1917,7 +2003,8 @@ function registerIpc() {
     // The CI gate and the yes to pushing change only through ci:gate and a push's own confirmation.
     // The approved test commands change only through the Needs-you answer (test-trust.mjs).
     // The browser's settings change only through browser:settings, which checks each value.
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, browser: _browser, testApprovals: _approvals, ...patch } = input;
+    // Slack mentions change only through the slack:* calls, which check the token and the person's code.
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, slackMentions: _mentions, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, browser: _browser, testApprovals: _approvals, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
@@ -2436,6 +2523,26 @@ if (refusedSwitch) {
       log,
     });
     slackThreads = createSlackThreads({ integrations: () => integrations.slackThreads(), journal, store, log });
+    // @mentions of the Slack app over Socket Mode. Off until the person adds the app-level token and turns it on;
+    // nothing runs from a mention without their click, and nothing is kept for when the board is closed.
+    slackMentions = createSlackMentions({
+      threads: slackThreads,
+      api: () => integrations.slackThreads(),
+      inbox: () => inbox,
+      liveIds: () => [...fleet.sessions.keys()],
+      settings,
+      notify: (offer) => notifier?.team({ key: `slack:${offer.id}`, kind: "team", yourMove: true, taskId: null, project: null, title: "A Slack mention wants to start a task", body: "Open Needs you to look at the thread." }),
+      log,
+    });
+    slackStatus = createSlackStatus({ threads: slackThreads, api: () => integrations.slackThreads(), journal, store, link: () => settings.get().slackMentions?.link ?? null, log });
+    slackSocket = createSlackSocket({
+      open: () => integrations.slackApp.socketUrl(),
+      onMention: (m) => slackMentions.onMention(m).finally(pushState),
+      onEdit: (edit) => slackMentions.onEdit(edit),
+      onChange: () => pushState(),
+      log,
+    });
+    if (settings.get().slackMentions?.listen === true && integrations.slackApp.has()) slackSocket.start();
     // CI of pushed task branches: read with the GitHub connection's token, pushed with the person's own git.
     ci = createCi({
       settings,
@@ -2535,6 +2642,7 @@ if (refusedSwitch) {
           openTarget({ runId });
         }
       },
+      windowOnly: (id) => Boolean(inbox?.steered(id)),
       icon: existsSync(ICON) ? ICON : null,
       log,
     });
@@ -2649,6 +2757,7 @@ if (refusedSwitch) {
     pages?.close();
     // Takes the hook endpoint file away, so Claude Code's hooks go quiet.
     hookServer?.close();
+    slackSocket?.stop();
     inboxMcp?.stop();
   });
   app.on("will-quit", () => store?.close());

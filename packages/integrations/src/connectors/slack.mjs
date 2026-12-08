@@ -40,6 +40,17 @@
  *   https://docs.slack.dev/reference/methods/conversations.info
  *   https://docs.slack.dev/reference/methods/users.info
  *
+ *   Mentions (Socket Mode): apps.connections.open with the app-level token
+ *   (xapp-, scope connections:write) returns a wss:// address on slack.com;
+ *   the board connects, acknowledges each envelope and takes app_mention
+ *   events (app_mentions:read). A mention's thread is read by its ids (the
+ *   same reads as a pasted link), the one status message is chat.update, and
+ *   the link code goes by conversations.open and chat.postMessage (im:write).
+ *   https://docs.slack.dev/apis/events-api/using-socket-mode
+ *   https://docs.slack.dev/reference/methods/apps.connections.open
+ *   https://docs.slack.dev/reference/methods/chat.update
+ *   https://docs.slack.dev/reference/methods/conversations.open
+ *
  *   Rate limits: about one message a second per channel; a 429 carries
  *   Retry-After, webhooks included (http.mjs waits it out). conversations.
  *   history is Tier 3 for an app made for its own workspace, but one call a
@@ -50,6 +61,7 @@
  */
 import { IntegrationError } from "../http.mjs";
 import { tagOf } from "../message.mjs";
+import { socketUrl } from "../slack-socket.mjs";
 import { HISTORY_SCOPE, THREAD_SCOPES, authorKind, clipThread, parseThreadLink, tickedByDefault } from "../slack-thread.mjs";
 
 const API = "https://slack.com/api";
@@ -119,7 +131,7 @@ export const slack = {
   docs: "https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks",
   secret: {
     label: "Webhook address or bot token",
-    hint: "An incoming webhook for one channel, or a bot token (xoxb-…) with chat:write; add channels:history to let a retry check it did not post already, and for a factory to take work from a channel (groups:history for a private one). To attach a pasted thread to a task and post its result back: channels:history, groups:history, users:read and chat:write, and channels:read and groups:read to show the channel's name and whether another organisation shares it. Only a bot token is used for threads, never a user token (xoxp-).",
+    hint: "An incoming webhook for one channel, or a bot token (xoxb-…) with chat:write; add channels:history to let a retry check it did not post already, and for a factory to take work from a channel (groups:history for a private one). To attach a pasted thread to a task and post its result back: channels:history, groups:history, users:read and chat:write, and channels:read and groups:read to show the channel's name and whether another organisation shares it. To be @mentioned in a thread (Socket Mode, with a separate app-level token, xapp-): app_mentions:read, and im:write for the link code. Only a bot token is used for threads, never a user token (xoxp-).",
   },
   fields: [
     { key: "mode", label: "Post with", options: [["webhook", "An incoming webhook"], ["bot", "A bot token"]] },
@@ -135,6 +147,11 @@ export const slack = {
       ? [
           "A Slack thread link you paste into a task: only when you click Attach, it reads that thread and its authors' names and shows them to you; only the messages you tick go to the agent, and so to its vendor.",
           "When a task with an attached thread ends, one fixed line (passed, failed or stopped, the test counts, a push or pull request link) can be posted to that thread, on your click or if you tick it for the task. Never the agent's own words unless you preview and send them.",
+        ]
+      : []),
+    ...(config.mode === "bot"
+      ? [
+          "Slack mentions, only if you add an app-level token and turn them on: the board keeps one socket open to Slack (wss://….slack.com), and an @mention of the app in a thread shows in Needs you. Nothing starts or reaches an agent without your click. With a thread's status message on, one message there is edited with fixed fields only (state, step and test counts, a pull request link). A link code goes by direct message to the Slack user id you name.",
         ]
       : []),
     "Never your code, prompts or agent replies unless you tick them.",
@@ -306,6 +323,58 @@ export const slack = {
         who = { teamId: res.data.team_id ?? null, team: res.data.team ?? null, host, userId: res.data.user_id ?? null, scopes: scopes ? scopes.split(",").map((s) => s.trim()).filter(Boolean) : null };
         return who;
       }
+      /** The thread's preview from its ids: shared by a pasted link and a Socket Mode mention. */
+      async function load(parsed, me) {
+        needScope(HISTORY_SCOPE[parsed.channel[0]]);
+        needScope("users:read");
+        // The thread, oldest first, a page at a time; stops a little past the caps.
+        const raw = [];
+        let cursor = null;
+        for (let page = 0; page < 5; page++) {
+          const data = await scoped("conversations.replies", { channel: parsed.channel, ts: parsed.threadTs, limit: 100, ...(cursor ? { cursor } : {}) });
+          raw.push(...(data.messages ?? []));
+          cursor = data.has_more ? data.response_metadata?.next_cursor || null : null;
+          if (!cursor || raw.length > 120) break;
+        }
+        // Joins, leaves and other events are not words anyone wrote.
+        const said = raw.filter((m) => m?.ts && (!m.subtype || ["bot_message", "thread_broadcast", "file_share"].includes(m.subtype)));
+        if (!said.length) throw new IntegrationError("slack: that thread has no messages the app can read", { service: "slack", code: "empty_thread", permanent: true });
+        const users = new Map(); // per read, so a long thread asks about each author once
+        const userOf = async (id) => {
+          if (!users.has(id)) {
+            try {
+              users.set(id, (await scoped("users.info", { user: id })).user ?? null);
+            } catch (err) {
+              if (err.code === "missing_scope") throw err;
+              users.set(id, null);
+            }
+          }
+          return users.get(id);
+        };
+        const { messages, truncated } = clipThread(said);
+        const out = [];
+        for (const m of messages) {
+          const user = m.user && !m.bot_id ? await userOf(m.user) : null;
+          const kind = authorKind(m, user, me.teamId);
+          const name = user?.profile?.display_name || user?.real_name || user?.name || m.bot_profile?.name || m.username || m.user || "unknown";
+          out.push({ ts: m.ts, author: m.user ?? m.bot_id ?? null, name: String(name), kind, text: String(m.text ?? ""), files: (m.files ?? []).map((f) => String(f?.name ?? f?.title ?? "file")).slice(0, 10), tick: tickedByDefault(kind) });
+        }
+        // The channel's name and whether it is shared: not worth failing the preview for.
+        let channel = { id: parsed.channel, name: null, shared: null };
+        try {
+          const c = (await scoped("conversations.info", { channel: parsed.channel })).channel ?? {};
+          channel = { id: parsed.channel, name: c.name ?? null, shared: Boolean(c.is_ext_shared || c.is_pending_ext_shared) };
+        } catch {
+          // the preview says the sharing could not be checked
+        }
+        let permalink = null;
+        try {
+          permalink = (await read("chat.getPermalink", { channel: parsed.channel, message_ts: parsed.threadTs })).permalink ?? null;
+        } catch {
+          // a link is a nicety
+        }
+        return { workspace: me.team, teamId: me.teamId, channel, threadTs: parsed.threadTs, linkedTs: parsed.ts, permalink, messages: out, truncated };
+      }
       return {
         identity,
         /**
@@ -321,55 +390,65 @@ export const slack = {
           if (!me.host || `${parsed.workspace}.slack.com` !== me.host) {
             throw new IntegrationError(`slack: that link is for another workspace; this connection is ${me.host ?? "unknown"}`, { service: "slack", code: "other_workspace", permanent: true });
           }
-          needScope(HISTORY_SCOPE[parsed.channel[0]]);
-          needScope("users:read");
-          // The thread, oldest first, a page at a time; stops a little past the caps.
-          const raw = [];
-          let cursor = null;
-          for (let page = 0; page < 5; page++) {
-            const data = await scoped("conversations.replies", { channel: parsed.channel, ts: parsed.threadTs, limit: 100, ...(cursor ? { cursor } : {}) });
-            raw.push(...(data.messages ?? []));
-            cursor = data.has_more ? data.response_metadata?.next_cursor || null : null;
-            if (!cursor || raw.length > 120) break;
-          }
-          // Joins, leaves and other events are not words anyone wrote.
-          const said = raw.filter((m) => m?.ts && (!m.subtype || ["bot_message", "thread_broadcast", "file_share"].includes(m.subtype)));
-          if (!said.length) throw new IntegrationError("slack: that thread has no messages the app can read", { service: "slack", code: "empty_thread", permanent: true });
-          const users = new Map(); // per read, so a long thread asks about each author once
-          const userOf = async (id) => {
-            if (!users.has(id)) {
-              try {
-                users.set(id, (await scoped("users.info", { user: id })).user ?? null);
-              } catch (err) {
-                if (err.code === "missing_scope") throw err;
-                users.set(id, null);
-              }
+          return load(parsed, me);
+        },
+        /**
+         * The thread a Socket Mode mention came from, by its ids (no link to
+         * parse): the same read and the same preview, for the connected
+         * workspace's own events only.
+         */
+        async readById({ channel: id, threadTs, teamId }) {
+          const me = await identity();
+          if (!teamId || teamId !== me.teamId) throw new IntegrationError("slack: that event is for another workspace than the connected one", { service: "slack", code: "other_workspace", permanent: true });
+          if (!CHANNEL_ID.test(String(id ?? "")) || !/^\d{10}\.\d{6}$/.test(String(threadTs ?? ""))) throw new IntegrationError("slack: not a thread", { service: "slack", code: "bad_link", permanent: true });
+          return load({ channel: id, ts: threadTs, threadTs }, me);
+        },
+        /**
+         * Who wrote, from the event's own user and team ids: users.info for
+         * the flags (guest, bot), authorKind for the class. Anything that
+         * cannot be read is "unknown", which is never delivered.
+         */
+        async author({ user, userTeam = null, botId = null }) {
+          const me = await identity();
+          let info = null;
+          if (user && !botId) {
+            try {
+              info = (await scoped("users.info", { user })).user ?? null;
+            } catch (err) {
+              if (err.code === "missing_scope") throw err;
             }
-            return users.get(id);
-          };
-          const { messages, truncated } = clipThread(said);
-          const out = [];
-          for (const m of messages) {
-            const user = m.user && !m.bot_id ? await userOf(m.user) : null;
-            const kind = authorKind(m, user, me.teamId);
-            const name = user?.profile?.display_name || user?.real_name || user?.name || m.bot_profile?.name || m.username || m.user || "unknown";
-            out.push({ ts: m.ts, author: m.user ?? m.bot_id ?? null, name: String(name), kind, text: String(m.text ?? ""), files: (m.files ?? []).map((f) => String(f?.name ?? f?.title ?? "file")).slice(0, 10), tick: tickedByDefault(kind) });
           }
-          // The channel's name and whether it is shared: not worth failing the preview for.
-          let channel = { id: parsed.channel, name: null, shared: null };
-          try {
-            const c = (await scoped("conversations.info", { channel: parsed.channel })).channel ?? {};
-            channel = { id: parsed.channel, name: c.name ?? null, shared: Boolean(c.is_ext_shared || c.is_pending_ext_shared) };
-          } catch {
-            // the preview says the sharing could not be checked
-          }
-          let permalink = null;
-          try {
-            permalink = (await read("chat.getPermalink", { channel: parsed.channel, message_ts: parsed.threadTs })).permalink ?? null;
-          } catch {
-            // a link is a nicety
-          }
-          return { workspace: me.team, teamId: me.teamId, channel, threadTs: parsed.threadTs, linkedTs: parsed.ts, permalink, messages: out, truncated };
+          const kind = authorKind({ bot_id: botId, user_team: userTeam }, info, me.teamId);
+          const name = info?.profile?.display_name || info?.real_name || info?.name || user || "unknown";
+          return { kind, name: String(name), teamId: me.teamId };
+        },
+        /** One message as Slack has it now, for "edited since": { text, edited }, or null when it cannot be read. */
+        async messageNow({ channel: id, ts }) {
+          // A reply's read also returns its thread's first message, so ask for two and pick the one by its ts.
+          const data = await scoped("conversations.replies", { channel: id, ts, limit: 2, inclusive: true, oldest: ts, latest: ts });
+          const m = (data.messages ?? []).find((x) => x?.ts === ts);
+          return m ? { text: String(m.text ?? ""), edited: Boolean(m.edited) } : null;
+        },
+        /** Edit the one status message: chat.update, in the workspace the thread was read from. */
+        async update({ channel: to, ts, teamId, text }) {
+          const me = await identity();
+          if (!teamId || teamId !== me.teamId) throw new IntegrationError("slack: this thread is in another workspace than the connected one", { service: "slack", code: "other_workspace", permanent: true });
+          if (!CHANNEL_ID.test(String(to ?? "")) || !/^\d{10}\.\d{6}$/.test(String(ts ?? ""))) throw new IntegrationError("slack: an edit needs the message it came from", { service: "slack", permanent: true });
+          needScope("chat:write");
+          const res = await call("chat.update", { channel: to, ts, text: String(text ?? "") });
+          return { id: res.data.ts ?? ts };
+        },
+        /** A direct message to one user id (the link code): conversations.open, then a post. Needs im:write. */
+        async direct({ user, text }) {
+          await identity();
+          if (!/^[UW][A-Z0-9]{2,20}$/.test(String(user ?? ""))) throw new IntegrationError("slack: that is not a Slack user id (it looks like U0123ABCD)", { service: "slack", permanent: true });
+          needScope("im:write");
+          const opened = await call("conversations.open", { users: user }).catch((err) => {
+            throw err.code === "missing_scope" ? missing("im:write") : err;
+          });
+          const dm = opened.data.channel?.id;
+          if (!CHANNEL_ID.test(String(dm ?? ""))) throw new IntegrationError("slack: Slack did not open a direct message", { service: "slack", permanent: true });
+          await call("chat.postMessage", { channel: dm, text: String(text ?? ""), unfurl_links: false, unfurl_media: false });
         },
         /**
          * A post in that same thread, in the connected workspace only
@@ -456,6 +535,16 @@ export const slack = {
       actions,
       // Attach a pasted thread and answer in it: bot tokens only.
       thread: bot ? threadsSource() : null,
+      /** Socket Mode: made with the app-level token (xapp-) instead; opens one socket address. */
+      socket: {
+        async open() {
+          if (!/^xapp-/.test(String(token ?? ""))) throw new IntegrationError("slack: Socket Mode needs the app-level token (xapp-…), not a bot or user token", { service: "slack", code: "app_token_only", permanent: true });
+          const res = await call("apps.connections.open", {});
+          const url = socketUrl(res.data.url);
+          if (!url) throw new IntegrationError("slack: Slack gave a socket address that is not its own", { service: "slack", permanent: true });
+          return url;
+        },
+      },
     };
   },
 };

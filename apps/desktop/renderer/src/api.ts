@@ -441,13 +441,13 @@ export type Tone = "pass" | "failed" | "plain" | "needs" | "working";
 /** One thing waiting on the person, with what can be done about it. */
 export interface NeedItem {
   key: string;
-  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd";
+  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "slack";
   id: string;
   name: string;
   step?: string;
   /** For a limit hit: the agent to continue with (the one click opens the switch preview). */
   switch?: { kind: "out" | "back"; to: string; toLabel: string };
-  kind: "switch" | "testcmd" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question";
+  kind: "switch" | "testcmd" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start";
   tier: number;
   since: string | null;
   title: string;
@@ -466,6 +466,10 @@ export interface NeedItem {
   note: string | null;
   failing: string[];
   queue: string[];
+  /** Answered in the main window only: never from the tray, the pill or a notification. */
+  windowOnly?: boolean;
+  /** A message that came from a Slack mention. */
+  slack?: boolean;
 }
 
 export interface DigestItem {
@@ -1097,6 +1101,30 @@ export interface SlackTask {
   summary?: string | null;
 }
 
+/** The listener for Slack mentions, as Settings shows it. Never a token. */
+export interface SlackApp {
+  keyring: { ok: boolean; weak?: boolean; fallback?: boolean; reason: string | null };
+  hasToken: boolean;
+  listen: boolean;
+  /** Slack is connected with a bot token (xoxb-), which mentions need. */
+  bot: boolean;
+  socket: { status: "off" | "connecting" | "connected" | "refused" | "error"; reason: string | null; connections: number | null; since: string | null };
+  link: { userId: string | null; pending: boolean };
+}
+/** One mention that would start a task: the thread as the preview shows it, and what may be started. */
+export interface SlackOffer {
+  offer: { id: string; author: { name: string; kind: SlackKind }; mentionTs: string; thread: Omit<SlackPreview, "id"> & { id: null } };
+  repos: { path: string; name: string }[];
+  agents: { id: string; label: string; use: string; permissions: string[] }[];
+  defaultAgent: string | null;
+}
+export interface SlackStatusView {
+  attached: boolean;
+  allowed?: boolean;
+  on?: boolean;
+  posted?: boolean;
+}
+
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
 
 /** The in-app browser (main/browser.mjs). Main owns the tabs; the page draws the interface and sends what the person did. */
@@ -1273,6 +1301,18 @@ export interface Bridge {
   slackPostResult(id: string): Result<{ text: string }>;
   slackPostSummary(id: string, text: string): Result<{ text: string }>;
   slackAuto(id: string, on: boolean): Result;
+  slackApp(): Result<{ app: SlackApp }>;
+  slackAppToken(token: string): Result<{ app: SlackApp }>;
+  slackAppListen(on: boolean): Result<{ app: SlackApp }>;
+  slackAppRemove(): Result<{ app: SlackApp }>;
+  slackOffer(id: string): Result<SlackOffer>;
+  slackOfferStart(spec: { id: string; repo: string; agent: string; prompt: string; permission: string | null; ticked: string[] }): Result<{ taskId: string }>;
+  slackCheck(id: string): Result<{ edited: boolean }>;
+  slackLinkBegin(userId: string): Result<{ sent: boolean }>;
+  slackLinkConfirm(code: string): Result<{ userId: string }>;
+  slackLinkClear(): Result;
+  slackStatus(id: string): Result<{ status: SlackStatusView }>;
+  slackStatusSet(id: string, on: boolean): Result;
   teamCreate(spec: { server: string; teamName: string; name: string }): Result;
   teamJoin(spec: { code: string; name: string }): Result;
   teamName(name: string): Result;

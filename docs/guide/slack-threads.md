@@ -102,3 +102,5 @@ channel (`/invite`).
   [Slack's note](https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps).
 
 For setting up the token, see [Integrations](integrations.md#slack-incoming-webhook-or-bot-token).
+To start a task or steer one by mentioning the app in a thread, see
+[@Sochen in Slack](slack-mentions.md).

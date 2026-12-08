@@ -13,6 +13,7 @@ import { CI_LABEL, CiMark, CiPane } from "../Ci";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
 import { AttachThread, SlackPostBack, type Attached } from "../Slack";
+import { SlackStatusBox } from "../SlackMentions";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
 import { HandOffDialog } from "../Handoff";
@@ -538,6 +539,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
         <div className="composer">
           <QueueEditor s={s} />
           <SlackPostBack id={id} status={s.status} doneAt={s.doneAt ?? null} />
+          <SlackStatusBox id={id} />
           <form
             onSubmit={(e) => {
               e.preventDefault();

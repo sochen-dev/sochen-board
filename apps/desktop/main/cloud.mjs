@@ -211,7 +211,9 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
       try {
         const redirect = `http://127.0.0.1:${port}/callback`;
         const url = new URL(`${authBase}/authorize`);
-        url.search = new URLSearchParams({ response_type: "code", client_id: config.clientId, redirect_uri: redirect, scope: SCOPES.join(" "), state, code_challenge: challenge, code_challenge_method: "S256", resource }).toString();
+        // prompt=consent: Sochen shows its consent page on every Connect, even when the app was allowed before. Sochen accepts
+        // the board's install key only within minutes of that approval, so a reconnect without it could not register a new key.
+        url.search = new URLSearchParams({ prompt: "consent", response_type: "code", client_id: config.clientId, redirect_uri: redirect, scope: SCOPES.join(" "), state, code_challenge: challenge, code_challenge_method: "S256", resource }).toString();
         await openExternal(url.href);
         const granted = await code;
         const t = await tokenRequest({ grant_type: "authorization_code", code: granted, redirect_uri: redirect, code_verifier: verifier });

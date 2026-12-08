@@ -161,7 +161,11 @@ export function startInboxMcp({ inbox, browser = null, sochen = null, log = () =
           if (!browserTasks.has(taskId)) return reply({ content: [{ type: "text", text: "The cloud browser is for tasks a person started and is watching. This task was started by something else, so it has no cloud browser." }], isError: true });
           if (!sochen?.offered()) return reply({ content: [{ type: "text", text: "Sochen Cloud isn't connected, so there is no cloud browser." }], isError: true });
           if (!sid || sessions.get(sid) !== taskId) return { expired: true };
-          return reply(await sochen.call(taskId, msg.params.name, msg.params.arguments ?? {}, { signal }));
+          // The same hold as the browser tools: the one connection the task's agent opened, not anyone who read its token.
+          const state = browser ? browser.grantState(taskId, sid) : "none";
+          if (state === "none") return { expired: true };
+          if (state === "other") return reply({ content: [{ type: "text", text: "Another connection holds this task's tools, so this one may not use the cloud browser." }], isError: true });
+          return reply(await sochen.call(taskId, msg.params.name, msg.params.arguments ?? {}, { signal, holds: () => browser.touch(taskId, sid) }));
         }
         if (typeof msg.params?.name === "string" && msg.params.name.startsWith("browser_")) {
           if (!browserTasks.has(taskId)) return reply({ content: [{ type: "text", text: "The browser is for tasks a person started and is watching. This task was started by something else, so it has no browser." }], isError: true });

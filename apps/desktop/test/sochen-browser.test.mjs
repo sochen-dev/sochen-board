@@ -93,11 +93,34 @@ describe("the cloud browser tools", () => {
     assert.equal(sochen.pending().length, 0);
   });
 
+  it("start one job for calls sent side by side, keep the link from the agent, and stop when the connection loses its hold", async () => {
+    let release;
+    const gate = new Promise((r) => (release = r));
+    const waiting = { status: 200, body: { job_id: JOB, status: "waiting_for_you", approval_url: `${origin}/chat/abc` } };
+    const { sochen, calls } = setup({ sleep: () => gate, replies: [{ status: 202, body: { job_id: JOB, status: "waiting_for_you" } }, waiting, waiting] });
+    let held = true;
+    const first = sochen.call("t1", "sochen_browser", { goal: "read the pricing page" }, { holds: () => held });
+    const second = await sochen.call("t1", "sochen_browser", { goal: "read the pricing page" });
+    assert.equal(second.isError, true);
+    assert.equal(calls.filter((c) => c.init?.method === "POST").length, 1);
+    const status = await sochen.call("t1", "sochen_browser_status", { job_id: JOB });
+    assert.ok(!JSON.stringify(status).includes("/chat/"));
+    held = false;
+    release();
+    assert.match((await first).content[0].text, /Stopped waiting/);
+  });
+
   it("answer a connection from before the permission with the reconnect message, without calling Sochen", async () => {
     const { sochen, calls } = setup({ scope: "cloud:computer credits:read" });
     const r = await sochen.call("t1", "sochen_browser", { goal: "read the pricing page" });
     assert.equal(r.content[0].text, "Reconnect Sochen Cloud in Settings to let agents use the cloud browser.");
     assert.equal(calls.length, 0);
+  });
+
+  it("strip characters that hide or reorder an answer's text", () => {
+    const fenced = fenceAnswer("pay\u202Eevil\u200B now\u2066x\u2069");
+    assert.ok(!/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(fenced));
+    assert.match(fenced, /payevil nowx/);
   });
 
   it("send the board's own task name, retry once with the same key, and never put the token in what the agent sees", async () => {

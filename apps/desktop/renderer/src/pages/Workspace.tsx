@@ -7,7 +7,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { drawPacer } from "../../../shared/draw-pace.mjs";
 import { applyThread } from "../../../shared/thread-ops.mjs";
-import { api, clock, folderName, isError, stepLine, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadLog, type ThreadMessage } from "../api";
+import { api, clock, folderName, isError, stepLine, type AgentRecord, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadLog, type ThreadMessage } from "../api";
 import { useConfirm } from "../Confirm";
 import { CI_LABEL, CiMark, CiPane } from "../Ci";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
@@ -18,9 +18,10 @@ import type { Navigate } from "../Shell";
 import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
 import { HandOffDialog } from "../Handoff";
 import { SwitchAgent, SwitchOffer } from "../Switch";
+import { useBrowser } from "../useBrowser";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
-type Tab = "diff" | "terminal" | "preview" | "ci";
+type Tab = "diff" | "terminal" | "preview" | "ci" | "browser";
 
 /** Save a patch of this task's UI state (the main process coalesces writes). */
 const save = (id: string, patch: Partial<Record<keyof TaskUi, unknown>>) => api().uiSet(id, patch);
@@ -924,6 +925,36 @@ function TerminalPane({ s }: { s: Session }) {
   );
 }
 
+/** What the task's own browser handed its agent: how much page text and how many pictures, from which sites. Sizes and places only. */
+function BrowserReadPane({ s, tick }: { s: Session; tick: number }) {
+  const [rec, setRec] = useState<AgentRecord | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api().agentBrowserRecord(s.id).then((r) => alive && !isError(r) && setRec(r.record));
+    return () => {
+      alive = false;
+    };
+  }, [s.id, tick]);
+  const kb = (n: number) => (n < 1024 ? `${n} B` : `${Math.round(n / 1024)} KB`);
+  if (!rec || rec.empty) return <div className="tab-body"><span className="muted">This task's browser has handed its agent nothing yet.</span></div>;
+  return (
+    <div className="tab-body" style={{ overflow: "auto" }}>
+      <p>
+        What this task's browser handed {rec.agent ?? "its agent"}: <b>{rec.reads} page read{rec.reads === 1 ? "" : "s"}</b>, <b>{kb(rec.textChars ?? 0)}</b> of page text{(rec.pictures ?? 0) > 0 && <>, <b>{rec.pictures} picture{rec.pictures === 1 ? "" : "s"}</b> ({kb(rec.pictureBytes ?? 0)})</>}, {rec.actions} click{rec.actions === 1 ? "" : "s"}, keystrokes and page changes.
+      </p>
+      <p className="hint">All of it goes on to the vendor of {rec.agent ?? "the agent"} with the rest of the conversation. The page's own words are not kept here, only where it came from and how much. The browser's sign-ins are none: it holds nothing of yours.</p>
+      {(rec.sites?.length ?? 0) > 0 && (
+        <p className="hint">Sites: {rec.sites!.map((x) => `${x.origin} (${x.n})`).join(", ")}</p>
+      )}
+      <ul className="plain" aria-label="Recent calls">
+        {rec.recent!.map((r, i) => (
+          <li key={i} className="mono hint">{clock(r.at)} · {r.op}{r.url ? ` · ${r.url}` : ""} · {r.ok ? kb(r.chars + r.pictureBytes) : "refused"}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function PreviewPane({ s, onRun }: { s: Session; onRun: () => void }) {
   const url = s.run?.status === "running" ? s.run.url : null;
   if (!url) {
@@ -1143,6 +1174,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
   const stored = state.history.find((h) => h.id === taskId) ?? null;
   const [ui, setUi] = useState<TaskUi | null>(null);
   const [tab, setTab] = useState<Tab>("diff");
+  const { view: browserView } = useBrowser();
 
   useEffect(() => {
     api().uiEnter(taskId).then((r) => {
@@ -1180,6 +1212,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
 
   const diffCount = s.changes ? `+${s.changes.added} −${s.changes.removed}` : null;
   const ciLine = state.ci?.tasks[s.id] ?? null;
+  const read = browserView?.agent.records[s.id] ?? null;
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: "1 1 auto" }}>
       <Header s={s} state={state} go={go} />
@@ -1192,6 +1225,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
               ["terminal", "Terminal", s.run?.status === "running" ? "running" : null],
               ["preview", "Preview", s.run?.port ? `:${s.run.port}` : null],
               ["ci", "CI", ciLine ? CI_LABEL[ciLine.state] : null],
+              ...(read ? ([["browser", "Browser", `${read.reads} read${read.reads === 1 ? "" : "s"}`]] as const) : []),
             ] as const).map(([id, label, count]) => (
               <button key={id} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} id={`tab-${id}`} onClick={() => pick(id)}>
                 {label}
@@ -1205,6 +1239,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
             {tab === "terminal" && <TerminalPane s={s} />}
             {tab === "preview" && <PreviewPane s={s} onRun={() => api().run(s.id)} />}
             {tab === "ci" && <CiPane s={s} state={state} />}
+            {tab === "browser" && <BrowserReadPane s={s} tick={read ? read.reads + read.actions + read.pictures : 0} />}
           </div>
         </section>
       </div>

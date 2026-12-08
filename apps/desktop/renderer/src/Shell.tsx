@@ -51,7 +51,7 @@ const SECTIONS: { route: Route; label: string; icon: () => React.ReactElement; k
   { route: "browser", label: "Browser", icon: BrowserIcon, key: "" },
 ];
 
-function TitleBar({ state, nav, onJump, dock, onBrowser }: { state: AppState; nav: Nav; onJump: () => void; dock: boolean; onBrowser: () => void }) {
+function TitleBar({ state, nav, onJump, dock, onBrowser, agentsBrowsing = false }: { state: AppState; nav: Nav; onJump: () => void; dock: boolean; onBrowser: () => void; agentsBrowsing?: boolean }) {
   const [maximized, setMaximized] = useState(state.window.maximized);
   useEffect(() => api().onWindow((w) => setMaximized(w.maximized)), []);
   const task = nav.taskId ? state.sessions.find((s) => s.id === nav.taskId) ?? state.history.find((h) => h.id === nav.taskId) : null;
@@ -95,7 +95,7 @@ function TitleBar({ state, nav, onJump, dock, onBrowser }: { state: AppState; na
         </button>
       )}
       {state.settings.setupDone !== false && (
-        <button className="icon-btn" aria-label="Browser (Ctrl B)" aria-pressed={dock || nav.route === "browser"} title="Browser beside your agents (Ctrl B)" onClick={onBrowser}><BrowserIcon /></button>
+        <button className="icon-btn" aria-label={`Browser (Ctrl B)${agentsBrowsing ? ", an agent is browsing" : ""}`} aria-pressed={dock || nav.route === "browser"} title={agentsBrowsing ? "An agent is browsing. Browser beside your agents (Ctrl B)" : "Browser beside your agents (Ctrl B)"} onClick={onBrowser}><BrowserIcon />{agentsBrowsing && <span className="browser-dot agent" aria-hidden="true" />}</button>
       )}
       {state.me.name && <span className="user ellipsis" title="Your name, as teammates see it. Change it in Settings.">{state.me.name}</span>}
       <div className="winctl">
@@ -183,7 +183,7 @@ export function Shell({ state }: { state: AppState }) {
   const [dock, setDock] = useState(false);
   const [dockWidth, setDockWidth] = useState<number | null>(null);
   const [resizing, setResizing] = useState(false);
-  const { view: browserView, ui: browserUi } = useBrowser();
+  const { view: browserView, ui: browserUi, watch: browserWatch } = useBrowser();
   const widthRef = useRef(0);
 
   const go = useCallback<Navigate>((to) => {
@@ -215,6 +215,11 @@ export function Shell({ state }: { state: AppState }) {
     if (browserUi?.type === "toggle") toggleBrowser();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [browserUi?.n]);
+  // An agent opened a tab: the browser opens beside the page so the person can watch (unless it is already a page of its own).
+  useEffect(() => {
+    if (browserWatch && nav.route !== "browser") setDock(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [browserWatch?.n]);
   useEffect(() => {
     if (dock && browserView && dockWidth === null) setDockWidth(browserView.settings.dockWidth);
   }, [dock, browserView, dockWidth]);
@@ -312,7 +317,7 @@ export function Shell({ state }: { state: AppState }) {
       page = <Integrations go={go} />;
       break;
     case "browser":
-      page = browserView ? <BrowserPane view={browserView} ui={browserUi} layout="page" /> : null;
+      page = browserView ? <BrowserPane view={browserView} ui={browserUi} watch={browserWatch} layout="page" /> : null;
       break;
     case "factory":
       page = <FactoryPage key={nav.start ? "start" : "list"} state={state} go={go} start={nav.start} />;
@@ -327,7 +332,7 @@ export function Shell({ state }: { state: AppState }) {
   return (
     <ConfirmHost user={state.me.name} platform={state.platform}>
       <div className="app">
-        <TitleBar state={state} nav={nav} onJump={() => setSwitching(true)} dock={dock} onBrowser={toggleBrowser} />
+        <TitleBar state={state} nav={nav} onJump={() => setSwitching(true)} dock={dock} onBrowser={toggleBrowser} agentsBrowsing={Boolean(browserView?.agent.tasks.some((t) => t.tabs.length > 0))} />
         <UpdateBanner updates={state.updates} />
         {state.settings.setupDone === false ? (
           <div className="body">
@@ -341,7 +346,7 @@ export function Shell({ state }: { state: AppState }) {
               <>
                 <div className="dock-resize" role="separator" aria-orientation="vertical" aria-label="Resize the browser (arrow keys)" tabIndex={0} onPointerDown={startResize} onKeyDown={nudgeResize} />
                 <aside className="browser-dock" style={{ width: dockWidth ?? browserView.settings.dockWidth }} aria-label="Browser">
-                  <Suspense fallback={null}><BrowserPane view={browserView} ui={browserUi} layout="split" dragging={resizing} onClose={() => setDock(false)} /></Suspense>
+                  <Suspense fallback={null}><BrowserPane view={browserView} ui={browserUi} watch={browserWatch} layout="split" dragging={resizing} onClose={() => setDock(false)} /></Suspense>
                 </aside>
               </>
             )}

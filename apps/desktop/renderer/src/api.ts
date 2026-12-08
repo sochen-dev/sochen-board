@@ -441,13 +441,13 @@ export type Tone = "pass" | "failed" | "plain" | "needs" | "working";
 /** One thing waiting on the person, with what can be done about it. */
 export interface NeedItem {
   key: string;
-  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "slack";
+  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "browserform" | "slack";
   id: string;
   name: string;
   step?: string;
   /** For a limit hit: the agent to continue with (the one click opens the switch preview). */
   switch?: { kind: "out" | "back"; to: string; toLabel: string };
-  kind: "switch" | "testcmd" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start";
+  kind: "switch" | "testcmd" | "browserform" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start";
   tier: number;
   since: string | null;
   title: string;
@@ -1205,7 +1205,54 @@ export interface BrowserSettings {
   pinned: string[];
   dockWidth: number;
 }
+/** The tabs agents drive on their own (main/agent-browser.mjs): one group per task, apart from the person's own tabs. */
+export interface AgentTab {
+  id: number;
+  title: string;
+  url: string;
+  origin: string;
+  secure: boolean;
+  loading: boolean;
+  discarded: boolean;
+  popup: boolean;
+  waiting: boolean;
+}
+export interface AgentTask {
+  taskId: string;
+  name: string;
+  agent: string | null;
+  /** The person stopped it: the task's tabs are closed and its browser tools refuse until it is let back on. */
+  stopped: boolean;
+  tabs: AgentTab[];
+}
+export interface AgentBrowserSettings {
+  devServer: boolean;
+  publicSites: boolean;
+  deniedSites: string[];
+}
+/** What a task's browser handed its agent: sizes and places only. It goes on to the agent's vendor with the rest of the conversation. */
+export interface AgentRecord {
+  empty: boolean;
+  agent: string | null;
+  reads?: number;
+  actions?: number;
+  pictures?: number;
+  refused?: number;
+  textChars?: number;
+  pictureBytes?: number;
+  sites?: { origin: string; n: number }[];
+  recent?: { at: string; op: string; url: string; chars: number; pictureBytes: number; ok: boolean }[];
+}
+export interface AgentBrowserView {
+  settings: AgentBrowserSettings;
+  builtIn: string[];
+  /** Per task, how much the browser has handed its agent (the page for it is the task's Browser tab). */
+  records: Record<string, { reads: number; actions: number; pictures: number; textChars: number }>;
+  tasks: AgentTask[];
+}
 export interface BrowserView {
+  /** The agents' tabs, a separate group from the tabs above. */
+  agent: AgentBrowserView;
   active: number | null;
   tabs: BrowserTab[];
   prompts: BrowserPrompt[];
@@ -1395,6 +1442,10 @@ export interface Bridge {
   browserAnswer(spec: { id: string; choice: string }): Result;
   browserSettings(patch: Partial<BrowserSettings>): Result;
   browserHistory(): Result<{ history: { url: string; title: string; at: string }[] }>;
+  agentBrowserDo(spec: { action: "stop" | "resume" | "close"; taskId: string; tabId?: number }): Result;
+  agentBrowserRecord(taskId: string): Result<{ record: AgentRecord }>;
+  agentBrowserBounds(rect: { x: number; y: number; width: number; height: number; visible: boolean; tabId?: number }): Result;
+  agentBrowserSettings(patch: Partial<AgentBrowserSettings>): Result;
   panelHeight(height: number): void;
   openFull(go?: Go): void;
   openPanel(): void;
@@ -1408,7 +1459,7 @@ export interface Bridge {
   onState(fn: (state: Partial<AppState>) => void): () => void;
   onThread(fn: (msg: ThreadMessage) => void): () => void;
   onGo(fn: (go: Go) => void): () => void;
-  onBrowser(fn: (msg: { view: BrowserView; ui?: BrowserUi }) => void): () => void;
+  onBrowser(fn: (msg: { view: BrowserView; ui?: BrowserUi; watch?: { taskId: string; tabId: number } }) => void): () => void;
   onWindow(fn: (w: { maximized: boolean; focused: boolean }) => void): () => void;
 }
 

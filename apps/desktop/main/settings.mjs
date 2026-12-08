@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
+import { AGENT_BROWSER_DEFAULTS } from "./agent-browser-policy.mjs";
 import { BROWSER_DEFAULTS } from "./browser-policy.mjs";
 
 export const DEFAULTS = {
@@ -88,6 +89,10 @@ export const DEFAULTS = {
   // addresses and the split's width (browser-policy.mjs checks them). Never a cookie or a login: its session
   // is in memory, so those are gone when the app quits. Changed only through browser:settings.
   browser: BROWSER_DEFAULTS,
+  // Agents browsing on their own (agent-browser.mjs): the task's dev server, public https sites, and the person's
+  // own list of sites that are off, on top of the built-in one. Changed only through agentbrowser:settings, which
+  // checks each value. The file can only make it stricter in effect: a bad value reads as the default for that key.
+  agentBrowser: AGENT_BROWSER_DEFAULTS,
 };
 
 /**

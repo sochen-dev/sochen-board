@@ -31,6 +31,7 @@ const READS = new Set([
   "cloud:view", "cloud:credits", "cloud:computer", "cloud:terminal:open", "cloud:terminal:input", "cloud:terminal:resize", "cloud:terminal:close", "cloud:openLink",
   // The browser pushes its own state to its own page (browser.mjs), never the board's.
   "browser:state", "browser:open", "browser:do", "browser:bounds", "browser:answer", "browser:settings", "browser:history",
+  "agentbrowser:do", "agentbrowser:bounds", "agentbrowser:settings", "agentbrowser:record",
 ]);
 
 test("a teammate's request, a handoff and the inbox are answered only from the main window", () => {

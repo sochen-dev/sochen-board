@@ -223,3 +223,41 @@ test("an agent may have only MAX_PENDING messages waiting, and ask only MAX_ASKS
   // Needs you holds just those: the flood stopped at the tool.
   assert.equal(inbox.needs().length, MAX_PENDING);
 });
+
+test("the browser tools go only to a task a person started: not a workflow, factory, schedule, queue, handoff, message, teammate or restart", async (t) => {
+  const { inbox } = setup();
+  const calls = [];
+  const browser = {
+    toolsOn: () => true,
+    tools: () => [{ name: "browser_open", description: "x", inputSchema: { type: "object" } }],
+    grant: (task, sid) => (calls.push(["grant", task, sid]), true),
+    grantState: () => "held",
+    call: async (task, sid, name) => (calls.push(["call", task, name]), { content: [{ type: "text", text: "ok" }] }),
+    revokeTask() {},
+    revokeSid() {},
+  };
+  const server = await startInboxMcp({ inbox, browser });
+  t.after(() => server.stop());
+  const names = async (opened) => {
+    const init = await rpc(server.url, opened.token, "initialize", { protocolVersion: "2025-06-18" });
+    const sid = init.headers["mcp-session-id"];
+    const r = await call(server.url, { headers: { authorization: `Bearer ${opened.token}`, "mcp-session-id": sid }, body: { jsonrpc: "2.0", id: 2, method: "tools/list" } });
+    return { sid, names: r.body.result.tools.map((x) => x.name) };
+  };
+  const person = server.open("t1", { by: "person" });
+  assert.equal(person.browser, true);
+  const mine = await names(person);
+  assert.ok(mine.names.includes("browser_open"));
+  for (const by of ["workflow", "factory", "schedule", "queue", "review", "handoff", "message", "teammate", "restart", null, undefined]) {
+    const opened = server.open("t2", { by });
+    assert.equal(opened.browser, false, String(by));
+    const other = await names(opened);
+    assert.ok(!other.names.some((n) => n.startsWith("browser_")), `${by} is offered no browser tool`);
+    const r = await call(server.url, { headers: { authorization: `Bearer ${opened.token}`, "mcp-session-id": other.sid }, body: { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_open", arguments: { url: "https://example.com/" } } } });
+    assert.equal(r.body.result.isError, true, String(by));
+    assert.match(r.body.result.content[0].text, /started by something else/);
+  }
+  assert.deepEqual(calls.filter((c) => c[0] === "call"), [], "no browser call reached the browser for a task nobody was watching");
+  assert.ok(calls.some((c) => c[0] === "grant" && c[1] === "t1"));
+  assert.ok(!calls.some((c) => c[0] === "grant" && c[1] === "t2"));
+});

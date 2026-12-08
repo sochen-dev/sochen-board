@@ -84,16 +84,33 @@ export const AGENT_BROWSER_DEFAULTS = {
   publicSites: true,
   /** Sites the person added to the built-in list of sites that are off. */
   deniedSites: [],
+  /** Handovers: only ever stricter (see strictHandover). */
+  handover: { off: false, minutes: 30, idleMinutes: 5 },
 };
 
 /** The settings after a change, each value checked; unknown keys dropped. */
+/**
+ * The handover part of the settings. A file can only turn handovers off or shorten the two times (cap 30, pause 5
+ * minutes): anything longer, or anything else, reads as the compiled-in value. (handover-policy.mjs has the same rule
+ * for the runtime; this one keeps it through a save.)
+ */
+function strictHandover(input) {
+  const i = input && typeof input === "object" ? input : {};
+  const shorter = (v, max) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 1 && n < max ? Math.floor(n) : max;
+  };
+  return { off: i.off === true, minutes: shorter(i.minutes, 30), idleMinutes: shorter(i.idleMinutes, 5) };
+}
+
 export function cleanAgentBrowserSettings(input, previous = AGENT_BROWSER_DEFAULTS) {
   const base = { ...AGENT_BROWSER_DEFAULTS, ...(previous ?? {}) };
   const i = input && typeof input === "object" ? input : {};
-  const out = { devServer: base.devServer !== false, publicSites: base.publicSites !== false, deniedSites: cleanDenyList(base.deniedSites) };
+  const out = { devServer: base.devServer !== false, publicSites: base.publicSites !== false, deniedSites: cleanDenyList(base.deniedSites), handover: strictHandover(base.handover) };
   if ("devServer" in i) out.devServer = i.devServer === true;
   if ("publicSites" in i) out.publicSites = i.publicSites === true;
   if ("deniedSites" in i) out.deniedSites = cleanDenyList(i.deniedSites);
+  if ("handover" in i) out.handover = strictHandover(i.handover);
   return out;
 }
 

@@ -21,6 +21,14 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
   const { act, error, busy } = useAct();
   const [text, setText] = useState("");
   useEffect(() => setText(""), [item.key]);
+  // A question about a tab the person handed over: its buttons wake after a moment, nothing is focused, and no letter key answers it.
+  const [woke, setWoke] = useState(!item.guarded);
+  useEffect(() => {
+    setWoke(!item.guarded);
+    if (!item.guarded) return;
+    const t = setTimeout(() => setWoke(true), 1200);
+    return () => clearTimeout(t);
+  }, [item.key, item.guarded]);
   const agent = item.agentLabel ?? item.meta.split(" · ")[0];
   const risky = item.actions.some((a) => a.risky);
   const needsText = item.actions.some((a) => a.needsText);
@@ -111,9 +119,9 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
           <button className="btn primary" style={{ height: 34 }} onClick={() => { requestSwitch(item.id, item.switch!.to); open(); }}>Continue with {item.switch.toLabel}</button>
         )}
         {item.actions.filter((a) => !a.needsText).map((a) => (
-          <button key={a.id} className={`btn ${a.primary ? "primary" : ""}`} style={{ height: 34 }} disabled={busy} onClick={() => act(item, a)}>
+          <button key={a.id} className={`btn ${a.primary ? "primary" : ""}`} style={{ height: 34 }} disabled={busy || !woke} tabIndex={item.guarded ? -1 : undefined} onClick={() => act(item, a)}>
             {a.label}
-            {a.primary && <kbd>A</kbd>}
+            {a.primary && !item.guarded && <kbd>A</kbd>}
           </button>
         ))}
         {item.source !== "testcmd" && item.source !== "slack" && item.source !== "browserform" && item.source !== "cloudjob" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
@@ -151,6 +159,8 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector(".scrim")) return;
       if (!items.length) return;
+      // No key answers a question about a handed-over tab: a stray press must not approve it.
+      const guarded = Boolean(current?.guarded);
       const move = (d: number) => {
         const next = items[Math.min(items.length - 1, Math.max(0, index + d))];
         setPickedKey(next.key);
@@ -159,6 +169,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
       const key = e.key.toLowerCase();
       if (key === "j") move(1);
       else if (key === "k") move(-1);
+      else if (guarded && (key === "a" || key === "d")) return;
       else if (key === "a" && (current?.kind === "team-handoff" || current?.kind === "slack-start")) acceptRef.current?.click();
       else if (key === "a" && current) {
         const a = current.actions.find((x) => x.primary && !x.needsText);

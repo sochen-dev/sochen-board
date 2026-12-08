@@ -52,6 +52,7 @@ const RESOLVE_TTL_MS = 30_000;
  *   blocked(tab, info)     told when a request was cancelled, for the agent's next answer
  *   refused(tab, what)     told when a permission or download was refused
  *   live()                 whether this task may browse now (false once the person stopped it)
+ *   refine(verdict, { details, url, tab })  optional: a handed-over tab's own say on a verdict that was not a block
  *   marked()               whether the task holds page text from a handed-over tab (agentRequest's `marked`)
  *   trace(details, verdict) optional: every request, for the recorded-requests check
  */
@@ -129,7 +130,9 @@ export function configureAgentSession(ses, host, { log = () => {}, now = Date.no
     const needsLookup = addressClass(hostname) === "public" && /^https?:|^wss?:/i.test(url);
     const targetClass = needsLookup ? await classOf(hostname) : null;
     const top = details.resourceType === "mainFrame" ? url : tab.url;
-    const verdict = agentRequest({ url, method: details.method, resourceType: details.resourceType, top, devOrigins, allowedOrigins: host.allowedOrigins?.() ?? null, boardPorts: ports, targetClass, settings: host.settings(), marked: host.marked?.() === true });
+    let verdict = agentRequest({ url, method: details.method, resourceType: details.resourceType, top, devOrigins, allowedOrigins: host.allowedOrigins?.() ?? null, boardPorts: ports, targetClass, settings: host.settings(), marked: host.marked?.() === true });
+    // A handed-over tab's session refines the verdict with where its handover is (signing in, armed, paused); a block stands.
+    if (verdict.action !== "block" && host.refine) verdict = host.refine(verdict, { details, url, tab });
     if (verdict.action === "block") {
       host.blocked?.(tab, { ...verdict, url, resourceType: details.resourceType });
       return { cancel: true, reason: verdict.reason };

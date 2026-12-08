@@ -468,6 +468,8 @@ export interface NeedItem {
   queue: string[];
   /** Answered in the main window only: never from the tray, the pill or a notification. */
   windowOnly?: boolean;
+  /** A question about a handed-over tab: buttons wake after a moment, no shortcut key answers it. */
+  guarded?: boolean;
   /** A message that came from a Slack mention. */
   slack?: boolean;
 }

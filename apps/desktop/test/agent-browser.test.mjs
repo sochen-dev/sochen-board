@@ -32,7 +32,10 @@ test("the person's list cannot take a built-in site off the list", () => {
 });
 
 test("settings: each switch is its own, unknown keys are dropped, and the tools are on while either is", () => {
-  assert.deepEqual(cleanAgentBrowserSettings({ publicSites: false, nope: 1 }), { devServer: true, publicSites: false, deniedSites: [] });
+  assert.deepEqual(cleanAgentBrowserSettings({ publicSites: false, nope: 1 }), { devServer: true, publicSites: false, deniedSites: [], handover: { off: false, minutes: 30, idleMinutes: 5 } });
+  // A file can only make handovers stricter.
+  assert.deepEqual(cleanAgentBrowserSettings({ handover: { off: false, minutes: 999, idleMinutes: 60 } }).handover, { off: false, minutes: 30, idleMinutes: 5 });
+  assert.deepEqual(cleanAgentBrowserSettings({ handover: { off: true, minutes: 10 } }).handover, { off: true, minutes: 10, idleMinutes: 5 });
   assert.ok(toolsOn({ devServer: false, publicSites: true }));
   assert.ok(!toolsOn({ devServer: false, publicSites: false }));
   assert.deepEqual(cleanAgentBrowserSettings(undefined), AGENT_BROWSER_DEFAULTS);

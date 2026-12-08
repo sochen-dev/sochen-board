@@ -133,6 +133,8 @@ export function contextHooks({ fleetUrl, fleetToken = null, id }) {
 export const INBOX_SERVER = "sochen-inbox";
 export const INBOX_TOOLS = ["send_message", "list_inbox", "ask_person"];
 /** The browser tools the same server offers a task a person started (main/agent-browser.mjs). Their own checks decide what waits for the person. */
+/** A handed-over tab's tools. The board offers them only to a task in "ask" or "read-only"; each action asks the person before it runs. */
+export const HANDOVER_TOOLS = ["handover_status", "handover_read", "handover_scroll", "handover_click", "handover_type", "handover_enter", "handover_select", "handover_navigate"];
 export const BROWSER_TOOLS = ["browser_open", "browser_read", "browser_click", "browser_type", "browser_select", "browser_scroll", "browser_back", "browser_close", "browser_screenshot", "browser_tabs"];
 /** The cloud browser tools, offered with them while Sochen Cloud is connected (main/sochen-browser.mjs). A job runs only after the person says yes in the Sochen app. */
 export const SOCHEN_TOOLS = ["sochen_browser", "sochen_browser_status"];
@@ -339,7 +341,7 @@ export function createClaudeDriver({ id, cwd, fleetUrl, fleetToken, settingSourc
     if (fleetUrl) args.push("--permission-prompt-tool", "mcp__sochen__permission");
     // The inbox's own tools need no permission prompt: whatever they send
     // waits for the person wherever it could make anything happen.
-    if (inbox) args.push("--allowedTools", [...INBOX_TOOLS, ...(inbox.browser ? [...BROWSER_TOOLS, ...SOCHEN_TOOLS] : [])].map((t) => `mcp__${INBOX_SERVER}__${t}`).join(","));
+    if (inbox) args.push("--allowedTools", [...INBOX_TOOLS, ...(inbox.browser ? [...BROWSER_TOOLS, ...HANDOVER_TOOLS, ...SOCHEN_TOOLS] : [])].map((t) => `mcp__${INBOX_SERVER}__${t}`).join(","));
 
     // No API keys (they would bill the API, not the subscription), no
     // other vendor's keys, and no nesting marker (Claude Code refuses to

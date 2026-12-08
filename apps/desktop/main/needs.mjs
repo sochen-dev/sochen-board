@@ -255,6 +255,35 @@ export function testCommandItem(p) {
   };
 }
 
+/** A form an agent's page wants to send to a public site: what it would send, and nothing sent until the person says. */
+export function browserFormItem(f) {
+  return {
+    key: `browserform:${f.id}`,
+    source: "browserform",
+    id: f.id,
+    name: `Form to ${f.host}`,
+    tier: 0,
+    since: f.since,
+    kind: "browserform",
+    title: f.title,
+    meta: `${f.host} · an agent's browser`,
+    agentLabel: f.agent ?? "Agent",
+    project: null,
+    command: f.command,
+    detail: "Nothing has been sent. The page is waiting, and the form is dropped if you do not answer in a few minutes. Passwords and anything named like a secret are not shown. This browser holds no sign-ins, so what is sent is anonymous: what you see here, and your computer's address.",
+    state: "send?",
+    chips: [{ text: "nothing sent until you answer", tone: "plain" }],
+    reply: false,
+    note: null,
+    failing: [],
+    queue: [],
+    actions: [
+      { id: "formDeny", label: "Don't send" },
+      { id: "formSend", label: "Send it" },
+    ],
+  };
+}
+
 /** A task that waits on the person in the store, but is no longer running. */
 export function storedItem(row) {
   return {

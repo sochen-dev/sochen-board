@@ -53,7 +53,7 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
           {item.failing.map((f) => <span key={f}><span className="x" aria-hidden="true">✗</span>{f}</span>)}
         </div>
       )}
-      {(item.kind === "permission" || item.kind === "testcmd") && <div className="cmdline">{item.command}</div>}
+      {(item.kind === "permission" || item.kind === "testcmd" || item.kind === "browserform") && <div className="cmdline" style={{ whiteSpace: "pre-wrap" }}>{item.command}</div>}
       {item.detail && item.kind !== "held" && <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{item.detail}</p>}
       {item.queue.length > 0 && (
         <div className="label">
@@ -94,8 +94,8 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
             {a.primary && <kbd>A</kbd>}
           </button>
         ))}
-        {item.source !== "testcmd" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
-        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
+        {item.source !== "testcmd" && item.source !== "browserform" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
+        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "browserform" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </section>

@@ -65,7 +65,11 @@ agent. Read them before your first change.
   `handoff.mjs` (what a handoff carries, and the prompt it starts with).
   The inbox is `inbox.mjs` (who may make an agent act, delivery between
   turns, events in the store) and `inbox-mcp.mjs` (its tools for launched
-  agents: MCP over HTTP on 127.0.0.1, a token per task). The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
+  agents: MCP over HTTP on 127.0.0.1, a token per task). Slack @mentions are
+  `slack-socket.mjs` (the Socket Mode listener, one per Slack app),
+  `slack-mentions.mjs` (offers to start a task, the owner's link) and
+  `slack-status.mjs` (one edited status line per bound task, fixed fields);
+  a mention reaches a task only through `inbox.mjs` `receiveSlack`. The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
   icons` writes every icon file from it.
 
 - `crates/pagefault` (Rust, the root `Cargo.toml` workspace with a

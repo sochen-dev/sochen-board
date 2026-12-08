@@ -10,10 +10,12 @@ import { useAct } from "../act";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip } from "../ui";
 import { HandoffAccept } from "../Handoff";
+import { SlackStart, useSlackCheck } from "../SlackMentions";
+import { requestSwitch } from "../Switch";
 
 /** Where an item opens: its run, Team, the inbox or its task. */
 const openOf = (item: NeedItem): Parameters<Navigate>[0] =>
-  item.source === "run" ? { route: "workflows", runId: item.id } : item.source === "team" ? { route: "team" } : item.source === "inbox" ? { route: "inbox" } : item.source === "testcmd" ? { route: "needs" } : { route: "task", taskId: item.id };
+  item.source === "run" ? { route: "workflows", runId: item.id } : item.source === "team" ? { route: "team" } : item.source === "inbox" ? { route: "inbox" } : item.source === "testcmd" || item.source === "slack" ? { route: "needs" } : { route: "task", taskId: item.id };
 
 function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; user: string | null; go: Navigate; replyRef: React.RefObject<HTMLInputElement | null>; acceptRef: React.RefObject<HTMLButtonElement | null> }) {
   const { act, error, busy } = useAct();
@@ -23,6 +25,23 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
   const risky = item.actions.some((a) => a.risky);
   const needsText = item.actions.some((a) => a.needsText);
   const open = () => go(openOf(item));
+  // A Slack message held for Deliver is looked at once in Slack, to say if it was edited since it came in.
+  useSlackCheck(item.slack ? item.id : null);
+  // A mention that would start a task: the thread to tick, a repo and an agent, and the prompt, all in view.
+  if (item.kind === "slack-start") {
+    return (
+      <section className="decision" aria-label="Decision" aria-live="polite">
+        <div className="row">
+          <AgentChip label="Slack" />
+          <span className="muted">{item.meta}{item.since ? ` · ${ago(item.since)} ago` : ""}</span>
+        </div>
+        <h2>{item.title}</h2>
+        {item.chips.length > 0 && <div className="chips">{item.chips.map((c) => <Chip key={c.text} tone={c.tone}>{c.text}</Chip>)}</div>}
+        {item.note && <p className="muted" style={{ margin: 0 }}>{item.note}</p>}
+        <SlackStart id={item.id} go={go} acceptRef={acceptRef} />
+      </section>
+    );
+  }
   // A handoff is accepted with a choice of repo and agent, and its first prompt in view.
   if (item.kind === "team-handoff") {
     return (
@@ -88,14 +107,17 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
         </form>
       )}
       <div className="decide-row">
+        {item.kind === "switch" && item.switch && (
+          <button className="btn primary" style={{ height: 34 }} onClick={() => { requestSwitch(item.id, item.switch!.to); open(); }}>Continue with {item.switch.toLabel}</button>
+        )}
         {item.actions.filter((a) => !a.needsText).map((a) => (
           <button key={a.id} className={`btn ${a.primary ? "primary" : ""}`} style={{ height: 34 }} disabled={busy} onClick={() => act(item, a)}>
             {a.label}
             {a.primary && <kbd>A</kbd>}
           </button>
         ))}
-        {item.source !== "testcmd" && item.source !== "browserform" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
-        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "browserform" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
+        {item.source !== "testcmd" && item.source !== "slack" && item.source !== "browserform" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
+        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "slack" || item.source === "browserform" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </section>
@@ -137,7 +159,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
       const key = e.key.toLowerCase();
       if (key === "j") move(1);
       else if (key === "k") move(-1);
-      else if (key === "a" && current?.kind === "team-handoff") acceptRef.current?.click();
+      else if (key === "a" && (current?.kind === "team-handoff" || current?.kind === "slack-start")) acceptRef.current?.click();
       else if (key === "a" && current) {
         const a = current.actions.find((x) => x.primary && !x.needsText);
         if (a) act(current, a);

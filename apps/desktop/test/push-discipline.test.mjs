@@ -26,7 +26,7 @@ const READS = new Set([
   "integrations:sendTest", "integrations:browse", "integrations:item", "run:checkpoints", "repo:inspect", "files:pick",
   "team:savePatch", "team:copyResult", "agents:describe", "agents:openDocs", "copy", "hooks:plan", "needs:all", "task:copyFileDiff",
   "app:openLicences", "app:openReleases", "git:openInstall", "workflows:example", "handoff:draft", "handoff:get",
-  "ci:task", "ci:repo", "ci:openLink", "slack:preview", "slack:confirm", "slack:task",
+  "ci:task", "ci:repo", "ci:openLink", "slack:preview", "slack:confirm", "slack:task", "task:switchPreview", "slack:app", "slack:offer", "slack:status",
   // The browser pushes its own state to its own page (browser.mjs), never the board's.
   "browser:state", "browser:open", "browser:do", "browser:bounds", "browser:answer", "browser:settings", "browser:history",
   "agentbrowser:do", "agentbrowser:bounds", "agentbrowser:settings",
@@ -37,8 +37,13 @@ test("a teammate's request, a handoff and the inbox are answered only from the m
   // needs:act and handoff:accept check which window asks, in the main process, not on the page's word.
   assert.match(source, /ipcMain\.handle\("needs:act",[\s\S]{0,400}event\.sender === full\.webContents/);
   assert.match(source, /ipcMain\.handle\("handoff:accept",[\s\S]{0,300}event\.sender !== full\.webContents/);
-  assert.match(body("act"), /\(source === "team" \|\| source === "inbox"\) && !fromWindow/);
+  assert.match(body("act"), /\(source === "team" \|\| source === "inbox" \|\| source === "slack"\) && !fromWindow/);
   assert.match(source, /\{ \.\.\.\(payload \?\? \{\}\), fromWindow \}/, "the page cannot claim to be the window");
+});
+
+test("a start from a Slack mention is made only from the main window, and approvals of a Slack-steered turn too", () => {
+  assert.match(source, /ipcMain\.handle\("slack:offer:start",[\s\S]{0,300}event\.sender !== full\.webContents/);
+  assert.match(body("act"), /source === "task" && !fromWindow[\s\S]{0,200}inbox\?\.steered\(id\)/);
 });
 
 test("handle() itself never pushes state; mutation() does, after the change", () => {

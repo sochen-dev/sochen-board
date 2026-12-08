@@ -13,9 +13,11 @@ import { CI_LABEL, CiMark, CiPane } from "../Ci";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
 import { AttachThread, SlackPostBack, type Attached } from "../Slack";
+import { SlackStatusBox } from "../SlackMentions";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
 import { HandOffDialog } from "../Handoff";
+import { SwitchAgent, SwitchOffer } from "../Switch";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
 type Tab = "diff" | "terminal" | "preview" | "ci";
@@ -243,9 +245,9 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
       <div className="bubble">{cell.prompt}</div>
       {cell.steer === "after-stop" && <span className="hint steer-mark">Sent after stopping the turn before</span>}
       <div className="agent-line">
-        <AgentChip label={agent} />
-        <span className="who">{agent}</span>
-        <span className="muted">{model ?? ""}{cell.promptAt ? ` · ${clock(cell.promptAt)}` : ""}</span>
+        <AgentChip label={cell.agent ?? agent} />
+        <span className="who">{cell.agent ?? agent}</span>
+        <span className="muted">{cell.model ?? model ?? ""}{cell.promptAt ? ` · ${clock(cell.promptAt)}` : ""}</span>
       </div>
       {firstBlock > 0 && (
         <button className="btn small quiet show-earlier" onClick={more}>
@@ -537,6 +539,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
         <div className="composer">
           <QueueEditor s={s} />
           <SlackPostBack id={id} status={s.status} doneAt={s.doneAt ?? null} />
+          <SlackStatusBox id={id} />
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1101,6 +1104,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
             )
           )}
           {r?.url && r.status === "running" && <button className="link mono" onClick={() => api().openPreview(s.id)}>{r.url.replace(/^https?:\/\//, "")}</button>}
+          {!s.external && <SwitchAgent s={s} />}
           {!s.external && (
             <button className="btn" title={`Write to this task's agent: it gets your message as its next prompt, after its turn. ${s.inboxTools ? "It has the inbox tools, so it can write back." : `It has no inbox tools, so it cannot write back${s.inboxOff ? ` (${s.inboxOff})` : ""}.`}`} onClick={() => go({ route: "inbox", address: `task:${s.id}` })}>Message…</button>
           )}
@@ -1126,6 +1130,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
         </div>
       </div>
       <Evidence s={s} />
+      {!s.external && <SwitchOffer s={s} />}
       {state.conflicts[s.id]?.length ? <div className="ws-overlap"><OverlapNote overlaps={state.conflicts[s.id]} long /></div> : null}
       {error && <span className="error" role="alert">{error}</span>}
       {handingOff && <HandOffDialog s={s} state={state} onClose={() => setHandingOff(false)} />}

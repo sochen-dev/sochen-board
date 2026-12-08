@@ -42,6 +42,16 @@ release; please update before reporting.
   0.1.0 stays classical until everyone updates, and in a team that
   switched from 0.1.0 whose keys are whose is only as sure as the old
   algorithms until you compare fingerprints again ([why](docs/teams.md#post-quantum-protection)).
+- **Slack @mentions.** Off until you add an app-level token and turn it on.
+  A mention starts nothing and reaches no agent without your click in the
+  main window. Who wrote it is known only from the event's own user and team
+  ids; guests, external authors, bots and unknown authors are shown and
+  never delivered, and a later edit is never delivered. The board listens
+  from the main process only while it is open (nothing is replayed), and
+  disconnects if another board is connected to the same Slack app. Status
+  messages are fixed fields only, off by default, and never posted to a
+  channel shared with another organisation. See
+  [@Sochen in Slack](docs/guide/slack-mentions.md).
 - **The browser.** Tabs are sandboxed pages in a separate in-memory
   session, with no access to the app, to the board's own ports or (unless
   you allow a site) to your local network. Logins are forgotten when you
@@ -101,5 +111,12 @@ release; please update before reporting.
   stops opening sites after 60 days for that reason. It is not a place for
   anything you would not sign in to in a normal browser on this computer
   ([the browser](docs/guide/browser.md#limits-to-know-about)).
+- The words of a Slack message are other people's. They are fenced and the
+  turn that carries them is held to asking for Claude Code only; for every
+  other agent the fence and the agent's own sandbox are the only guards, so
+  a task started from Slack for them is read-only, and a message you deliver
+  to one is your choice. A stolen app-level token (`xapp-`) lets someone
+  receive a share of your Slack app's events, not forge one; rotate it as
+  [the guide](docs/guide/slack-mentions.md#rotate-the-app-level-token) says.
 - A command you set in place of an agent runs as you, with your
   environment: Sochen Board doesn't sandbox it.

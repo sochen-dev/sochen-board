@@ -1392,6 +1392,13 @@ export function createAgentBrowser({ electron, sessions = null, onRecord = () =>
     call,
     grant,
     grantState,
+    /** Keeps this connection's hold alive while it waits on a long call (the cloud browser): true while it holds the task. */
+    touch: (taskId, sid) => {
+      const g = grants.get(String(sid));
+      if (!g || g.taskId !== String(taskId) || grantState(taskId, sid) !== "held") return false;
+      g.at = now();
+      return true;
+    },
     revokeSid: (sid) => grants.delete(sid),
     revokeTask,
     /** The tools on offer now: none when both switches are off. */

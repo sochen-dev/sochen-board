@@ -2,11 +2,13 @@
 
 Sochen Board has a small browser built in, so you can read the docs, a
 Slack thread or a video beside the task you are working on, without leaving
-the board. It is for you. **Your agents do not drive your tabs and cannot
-see them or your logins**: no tool, no MCP server and no tab list of yours
-reaches an agent. (A task you started can browse on its own, in tabs of its
-own that have none of your logins; see
-[Agents browsing on their own](#agents-browsing-on-their-own).)
+the board. It is for you. **Your own tabs and logins are never given to an
+agent**: no tool, no MCP server and no tab list of yours reaches one. Two
+things are separate from that. A task you started can browse on its own, in
+tabs of its own that have none of your logins (see
+[Agents browsing on their own](#agents-browsing-on-their-own)). And you can
+hand one site to one task, signed in again in a tab of its own (see
+[Tab handover](#tab-handover)).
 
 Open it with `Ctrl B`, the **Browser** button in the title bar, or
 **Browser** in the sidebar. It sits beside the task you are looking at;
@@ -182,7 +184,8 @@ makes to its own servers.
 - **No site-specific disguise.** The browser says what it is. A few sites
   (some sign-in pages) refuse unfamiliar browsers; see Signing in.
 - **Not in this version:** passwords, sync, extensions, and sharing one of
-  your tabs (or its logins) with an agent.
+  your own tabs (or its logins) with an agent. A tab you hand over is a
+  new tab you sign in to again, not one of these.
 
 ## Agents browsing on their own
 
@@ -306,6 +309,80 @@ changes in that moment is a gap. Everything runs as you on your computer, so
 the same-user limit above applies to the agent's tabs too. Stop is the button
 and `Esc` in the browser's own page; it works while the board's window has
 focus.
+
+## Tab handover
+
+You can hand one site to one task, so the agent can read and use it as you:
+your tracker, your analytics, a dashboard. It is for Linux for now; other
+systems show "Not on this system yet" and nothing else.
+
+**Who can get one.** A Claude Code task you started yourself, in "Ask before
+edits" or "Read-only". Codex and ACP agents never get one. Neither does a
+task a workflow, a factory, a schedule, a queue, a handoff, a message or a
+teammate started. You need a registered passkey or security key, and the
+kernel's `ptrace_scope` must be 1 or more (the board checks it every time).
+
+**How it goes.**
+
+1. On the task's Browser tab, give the site's address and press **Hand over
+   a tab**. Your key is asked. A new tab opens in a session of its own, in
+   memory, under a name used once.
+2. Sign in there yourself. Nothing is copied from your other tabs. The agent
+   has nothing yet: its handover tools refuse until you arm the tab.
+3. Press **Arm with my key**. The board clears the cookies and storage of
+   every other site from that session, binds the grant to the agent's own
+   connection and marks the task. A password field or sign-in page pauses it.
+4. The agent can read for free. Every click, text, Enter, choice and address
+   asks you in Needs you. The prompt is drawn by the board: the site, the
+   element, the exact text or address. Its buttons wake after a moment and
+   no key answers it. If the page changed while you read it, nothing is done.
+5. It ends when you press **Take it back** or **Stop** (`Esc` in the tab, or
+   `Ctrl+Alt+Shift+S` anywhere), when the task ends, or after 30 minutes. It
+   pauses after 5 minutes without you, and when you use the tab yourself the
+   agent waits. Resuming asks for your key. The board offers the site's own
+   sign-out first when it knows it. Then the tab closes and the session is
+   cleared.
+
+**What the task is held to.** From the first arming until it ends it cannot
+run on its own, its mode cannot be raised, its messages to other tasks and
+teammates wait for you, its own browser tabs ask for every address and every
+text, and what it read stays out of the context link and the handoff draft
+unless you write it in. Typed text is one line; Enter is a separate request.
+
+**What is never offered.** Password, one-time-code and card fields; consent
+and permission screens; account, security, billing, sharing and admin pages;
+downloads; file pickers; the clipboard; new windows; permissions. The tab
+stays on the site you handed over: any other address asks, and a no pauses
+it. An address the agent writes with a query or a fragment is shown to you in
+full. A short list of sites known to block or ban automated use is switched
+off, and the settings can add to it. The settings file can switch handovers
+off or shorten the 30 and 5 minutes. It cannot lengthen them.
+
+**What is recorded.** Each action, its target, the address, the time and who
+approved it, in the task's journal and under **What was done in your name**
+on the Browser tab, with a note of how much page text went on to the agent's
+vendor. Typed text is recorded as a length, not the words.
+
+**What it cannot fix.**
+
+- It hands over the account on that site. Whatever that login can see, the
+  agent can read.
+- Page text can try to steer the agent. Every action asks you, but a
+  button's label can lie, and the board cannot tell what a page does after a
+  click.
+- What the agent reads goes on to its vendor with the rest of the
+  conversation. Secrets that are not in a password field can slip through.
+- Do not hand over mail, password managers, banks or cloud consoles.
+- Programs running as you can read this app's memory, and so the login,
+  while it is open. The `ptrace_scope` check helps on kernels that have it;
+  it is not a guarantee. The site keeps your session until you sign out of it.
+- The mark on a task is not restored if the app restarts. Linux gives the
+  app no screen-lock event, so the pause after 5 minutes is the backstop.
+  Sign-in popups do not work, and pickers built into a page (the File System
+  Access API) are not blocked.
+- The lists of pages that are never read go by address, title and text and
+  will miss some. Those pages still ask every time.
+- The site sees your account being driven, and may limit or lock it.
 
 ## Cloud browser jobs
 

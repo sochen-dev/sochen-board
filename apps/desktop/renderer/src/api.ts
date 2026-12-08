@@ -441,13 +441,13 @@ export type Tone = "pass" | "failed" | "plain" | "needs" | "working";
 /** One thing waiting on the person, with what can be done about it. */
 export interface NeedItem {
   key: string;
-  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "browserform" | "slack";
+  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "browserform" | "cloudjob" | "slack";
   id: string;
   name: string;
   step?: string;
   /** For a limit hit: the agent to continue with (the one click opens the switch preview). */
   switch?: { kind: "out" | "back"; to: string; toLabel: string };
-  kind: "switch" | "testcmd" | "browserform" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start";
+  kind: "switch" | "testcmd" | "browserform" | "cloudjob" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start";
   tier: number;
   since: string | null;
   title: string;

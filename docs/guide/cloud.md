@@ -8,8 +8,8 @@ Sochen Board sends nothing to Sochen.
 ## Connect
 
 Connect opens your browser at sochen.dev to sign in and allow the app. The sign-in is the standard
-authorization-code flow with PKCE, for Sochen's cloud address only, with three permissions: a terminal on
-your computer, reading your credits, and staying signed in. It does **not** get your chats, memory or
+authorization-code flow with PKCE, for Sochen's cloud address only, with four permissions: a terminal on
+your computer, the cloud browser, reading your credits, and staying signed in. It does **not** get your chats, memory or
 other connections, and it cannot raise your daily limit, buy credits, change your plan or approve
 anything: those exist only in the Sochen app.
 
@@ -51,7 +51,17 @@ before it opens. A paste has its control characters removed, and a paste with a 
 asks before it is sent. Only the app's main window can use these functions, not the terminal frame or
 another app window.
 
+## Cloud browser jobs
+
+When Sochen Cloud is connected, an agent in a task you started can ask your Sochen cloud browser to do a job on the web, with the `sochen_browser` tool. Other tasks don't get it.
+
+- **Every run waits for your OK in the Sochen app.** The job shows in Needs you as "Waiting on you in Sochen", with one button that opens Sochen's page. Sochen Board has no approve button and can't say yes for you. If you say no, nothing runs and nothing is charged.
+- **It needs a Plus or Pro plan and credits on Sochen.** If the plan or the credits are missing, the agent is told what Sochen said, with Sochen's link.
+- **Reconnect once if you connected before this.** The job needs a new permission. In Integrations, disconnect Sochen Cloud and connect it again. Until then the agent is told to ask you to reconnect.
+- **Answers are untrusted text.** What comes back was written from web pages. It reaches the agent inside a fence, marked as information and not instructions.
+- One job at a time per task. The sign-in token stays in the board's main process; the agent never sees it.
+
 ## Not in this version
 
-Sochen-paid models on the computer, a screen pane, a browser tool for agents, and agents starting
+Sochen-paid models on the computer, a screen pane, and agents starting
 computers. Agents can't use your Sochen sign-in or start a computer.

@@ -116,8 +116,8 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
             {a.primary && <kbd>A</kbd>}
           </button>
         ))}
-        {item.source !== "testcmd" && item.source !== "slack" && item.source !== "browserform" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
-        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "slack" || item.source === "browserform" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
+        {item.source !== "testcmd" && item.source !== "slack" && item.source !== "browserform" && item.source !== "cloudjob" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
+        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "slack" || item.source === "browserform" || item.source === "cloudjob" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </section>

@@ -24,6 +24,10 @@
  * tabs of the task its token names, whatever its arguments say. They are
  * offered only while the setting is on, and refused when it is off.
  *
+ * When Sochen Cloud is connected, a task a person started is also offered sochen_browser and
+ * sochen_browser_status (sochen-browser.mjs): a job for the person's cloud browser, which Sochen runs only
+ * after the person says yes in the Sochen app. Nothing here can say yes for them.
+ *
  * Spec: https://modelcontextprotocol.io/specification/2025-06-18/basic/transports
  * (Streamable HTTP; a server may answer a POST with one JSON response).
  */
@@ -31,6 +35,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { MAX_MESSAGE } from "./inbox.mjs";
 import { loopbackRefusal } from "./loopback-guard.mjs";
+import { TOOL_NAMES as SOCHEN_TOOLS } from "./sochen-browser.mjs";
 
 export const PATH = "/mcp";
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -106,19 +111,21 @@ export async function callTool(inbox, taskId, name, args = {}) {
 /** MCP sessions one task may hold at once; reconnects past this drop the oldest that holds no browser. */
 const SESSIONS_PER_TASK = 4;
 
-export function startInboxMcp({ inbox, browser = null, log = () => {}, host = "127.0.0.1" }) {
+export function startInboxMcp({ inbox, browser = null, sochen = null, log = () => {}, host = "127.0.0.1" }) {
   const tokens = new Map(); // sha256(token) → task id
   const byTask = new Map(); // task id → sha256(token)
   // MCP sessions: an id the server gives at `initialize`, in memory on both sides, never in a file or an
   // environment variable. The browser tools are tied to the session that took the task's browser, not to
   // the bearer token, which every agent on this computer can read from files and process environments.
   const sessions = new Map(); // session id → task id
+  const waiting = new Map(); // session id → the calls in flight on it, to stop them when it ends
   // Tasks a person started: only these are offered the browser tools. A task started by a workflow, a factory, a schedule,
   // a queue, a handoff, a message, a teammate or an automatic restart is not (nobody is watching its tabs).
   const browserTasks = new Set();
   const forget = (taskId) => {
     for (const [sid, t] of sessions) if (t === taskId) sessions.delete(sid);
     browser?.revokeTask(taskId);
+    sochen?.endTask(taskId);
   };
   let port = 0;
 
@@ -127,7 +134,7 @@ export function startInboxMcp({ inbox, browser = null, log = () => {}, host = "1
     return m ? (tokens.get(hash(m[1])) ?? null) : null;
   };
 
-  async function rpc(msg, taskId, sid) {
+  async function rpc(msg, taskId, sid, signal) {
     // Anything but an object (null, a number, a list inside a batch) is no request, and has no id to answer.
     const request = msg !== null && typeof msg === "object" && !Array.isArray(msg);
     const id = request && (typeof msg.id === "string" || typeof msg.id === "number") ? msg.id : null;
@@ -148,8 +155,14 @@ export function startInboxMcp({ inbox, browser = null, log = () => {}, host = "1
       case "ping":
         return reply({});
       case "tools/list":
-        return reply({ tools: [...TOOLS, ...(browserTasks.has(taskId) ? (browser?.tools() ?? []) : [])] });
+        return reply({ tools: [...TOOLS, ...(browserTasks.has(taskId) ? (browser?.tools() ?? []) : []), ...(browserTasks.has(taskId) && sochen?.offered() ? sochen.tools() : [])] });
       case "tools/call":
+        if (SOCHEN_TOOLS.includes(msg.params?.name)) {
+          if (!browserTasks.has(taskId)) return reply({ content: [{ type: "text", text: "The cloud browser is for tasks a person started and is watching. This task was started by something else, so it has no cloud browser." }], isError: true });
+          if (!sochen?.offered()) return reply({ content: [{ type: "text", text: "Sochen Cloud isn't connected, so there is no cloud browser." }], isError: true });
+          if (!sid || sessions.get(sid) !== taskId) return { expired: true };
+          return reply(await sochen.call(taskId, msg.params.name, msg.params.arguments ?? {}, { signal }));
+        }
         if (typeof msg.params?.name === "string" && msg.params.name.startsWith("browser_")) {
           if (!browserTasks.has(taskId)) return reply({ content: [{ type: "text", text: "The browser is for tasks a person started and is watching. This task was started by something else, so it has no browser." }], isError: true });
           if (!browser?.toolsOn()) return reply({ content: [{ type: "text", text: "Agent browsing is turned off in Sochen Board's settings." }], isError: true });
@@ -182,6 +195,9 @@ export function startInboxMcp({ inbox, browser = null, log = () => {}, host = "1
       res.end(body ? JSON.stringify(body) : undefined);
     };
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    // A call that waits (the cloud browser) stops when its connection closes or its session ends.
+    const stopped = new AbortController();
+    res.on("close", () => stopped.abort());
     // A browser always says where a request comes from; agents' clients do not.
     const refusal = loopbackRefusal(req, port);
     if (refusal) return send(403, { error: refusal });
@@ -194,6 +210,8 @@ export function startInboxMcp({ inbox, browser = null, log = () => {}, host = "1
       if (sid && sessions.get(sid) === taskId) {
         sessions.delete(sid);
         browser?.revokeSid(sid);
+        for (const c of waiting.get(sid) ?? []) c.abort();
+        waiting.delete(sid);
       }
       return send(200, { ok: true });
     }
@@ -228,7 +246,18 @@ export function startInboxMcp({ inbox, browser = null, log = () => {}, host = "1
         // The first connection with this task's token gets its browser; a second while that one is live gets none, and it is logged.
         if (browser && browserTasks.has(taskId) && !browser.grant(taskId, mine)) log(`inbox tools: a second connection for task ${taskId} asked for its browser; refused`);
       }
-      const answer = await rpc(m, taskId, mine);
+      // Tied to this request and to its session: the session's DELETE stops it too.
+      const link = new AbortController();
+      const stop = () => link.abort();
+      stopped.signal.addEventListener("abort", stop, { once: true });
+      if (mine) (waiting.get(mine) ?? waiting.set(mine, new Set()).get(mine)).add(link);
+      let answer;
+      try {
+        answer = await rpc(m, taskId, mine, link.signal);
+      } finally {
+        stopped.signal.removeEventListener("abort", stop);
+        waiting.get(mine)?.delete(link);
+      }
       if (answer?.expired) return send(404, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "session ended: initialize again" } });
       if (answer) answers.push(answer);
     }

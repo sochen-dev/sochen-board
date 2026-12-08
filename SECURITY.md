@@ -55,6 +55,10 @@ release; please update before reporting.
   messages are fixed fields only, off by default, and never posted to a
   channel shared with another organisation. See
   [@Sochen in Slack](docs/guide/slack-mentions.md).
+- **Cloud browser jobs.** The board can't approve them: every run waits
+  for your OK in the Sochen app, and the board only opens that page. The
+  Sochen token stays in the main process. Answers are fenced as untrusted
+  text.
 - **The browser.** Tabs are sandboxed pages in a separate in-memory
   session, with no access to the app, to the board's own ports or (unless
   you allow a site) to your local network. Logins are forgotten when you

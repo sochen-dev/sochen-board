@@ -103,6 +103,9 @@ export async function callTool(inbox, taskId, name, args = {}) {
  * Listen on 127.0.0.1. Resolves to `{ url, open(taskId), close(taskId), stop() }`;
  * `open` gives a task its address and a fresh token, which the fleet hands its driver.
  */
+/** MCP sessions one task may hold at once; reconnects past this drop the oldest that holds no browser. */
+const SESSIONS_PER_TASK = 4;
+
 export function startInboxMcp({ inbox, browser = null, log = () => {}, host = "127.0.0.1" }) {
   const tokens = new Map(); // sha256(token) → task id
   const byTask = new Map(); // task id → sha256(token)
@@ -214,7 +217,12 @@ export function startInboxMcp({ inbox, browser = null, log = () => {}, host = "1
     let issued = null;
     for (const m of batch ? body : [body]) {
       let mine = sid;
-      if (m && typeof m === "object" && m.method === "initialize" && sessions.size < 64) {
+      if (m && typeof m === "object" && m.method === "initialize") {
+        // A client that reconnects again and again keeps at most a few sessions per task: the oldest that holds no browser goes.
+        const mineNow = [...sessions].filter(([, t]) => t === taskId).map(([s]) => s);
+        for (const old of mineNow.slice(0, Math.max(0, mineNow.length - (SESSIONS_PER_TASK - 1)))) {
+          if (browser?.grantState(taskId, old) !== "held") sessions.delete(old);
+        }
         mine = issued = randomBytes(16).toString("hex");
         sessions.set(mine, taskId);
         // The first connection with this task's token gets its browser; a second while that one is live gets none, and it is logged.

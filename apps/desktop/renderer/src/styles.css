@@ -195,7 +195,8 @@ select.field { padding-right: 6px; }
   border: 1px solid var(--control); background: var(--bg); color: var(--ink-3); text-align: left;
 }
 .jump:hover { color: var(--ink-2); }
-.user { font-size: 12px; color: var(--ink-3); }
+.user { font-size: 12px; color: var(--ink-3); display: inline-flex; align-items: center; gap: 6px; }
+.avatar { flex: none; border-radius: 50%; object-fit: cover; background: var(--raised); color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; font-weight: 600; }
 .winctl { display: flex; align-self: stretch; }
 .winctl button { width: 46px; border: 0; background: transparent; color: var(--ink-2); display: flex; align-items: center; justify-content: center; }
 .winctl button:hover { background: var(--hover); color: var(--ink); }

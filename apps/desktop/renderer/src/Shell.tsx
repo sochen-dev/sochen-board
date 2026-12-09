@@ -19,6 +19,7 @@ import { Switcher } from "./Switcher";
 import { StateMark } from "./ui";
 import { UpdateBanner } from "./Updates";
 import { CiMark } from "./Ci";
+import { Avatar } from "./SochenAccount";
 import { LimitMeter } from "./pages/Limits";
 
 // Pages opened now and then load when first opened; the timeline, a task, Needs you and Threads come with the window.
@@ -97,7 +98,12 @@ function TitleBar({ state, nav, onJump, dock, onBrowser, agentsBrowsing = false 
       {state.settings.setupDone !== false && (
         <button className="icon-btn" aria-label={`Browser (Ctrl B)${agentsBrowsing ? ", an agent is browsing" : ""}`} aria-pressed={dock || nav.route === "browser"} title={agentsBrowsing ? "An agent is browsing. Browser beside your agents (Ctrl B)" : "Browser beside your agents (Ctrl B)"} onClick={onBrowser}><BrowserIcon />{agentsBrowsing && <span className="browser-dot agent" aria-hidden="true" />}</button>
       )}
-      {state.me.name && <span className="user ellipsis" title="Your name, as teammates see it. Change it in Settings.">{state.me.name}</span>}
+      {(state.me.name || state.me.sochenAccount.connected) && (
+        <span className="user ellipsis" title="Your name, as teammates see it. Change it in Settings.">
+          {state.me.sochenAccount.connected && <Avatar profile={state.me.sochen} name={state.me.name} />}
+          {state.me.name}
+        </span>
+      )}
       <div className="winctl">
         <button aria-label="Minimize" title="Minimize" onClick={() => api().minimize()}><Minimize /></button>
         <button aria-label={maximized ? "Restore" : "Maximize"} title={maximized ? "Restore" : "Maximize"} onClick={() => api().maximize()}>

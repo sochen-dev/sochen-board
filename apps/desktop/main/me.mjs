@@ -27,8 +27,13 @@ export function suggestName({ login = "", fullName = null } = {}) {
   return word.split(/[._-]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ").slice(0, 60);
 }
 
-/** The name to show: the one chosen in setup or Settings, else the one given in a team, else none. */
-export function displayName(settings, teamName = null) {
+/**
+ * The name to show: the Sochen account's, when signed in and the person has not turned that off; else the one chosen in
+ * setup or Settings, else the one given in a team, else none.
+ */
+export function displayName(settings, teamName = null, sochenName = null) {
+  const sochen = typeof sochenName === "string" ? sochenName.trim() : "";
+  if (sochen && settings?.useSochenName !== false) return sochen.slice(0, 60);
   const chosen = typeof settings?.displayName === "string" ? settings.displayName.trim() : "";
   if (chosen) return chosen.slice(0, 60);
   const team = typeof teamName === "string" ? teamName.trim() : "";

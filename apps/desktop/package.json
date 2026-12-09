@@ -57,7 +57,7 @@
     "vite": "^7.0.0"
   },
   "sochenCloud": {
-    "clientId": ""
+    "clientId": "sochen-board"
   },
   "build": {
     "appId": "dev.sochen.board",

@@ -59,6 +59,7 @@ import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations, localBases } from "./integrations.mjs";
 import { cloudConfig } from "./cloud-config.mjs";
 import { createCloud } from "./cloud.mjs";
+import { createProfile } from "./profile.mjs";
 import { createSochenBrowser } from "./sochen-browser.mjs";
 import { createSlackMentions, startPermissions, startRules } from "./slack-mentions.mjs";
 import { createSlackSocket } from "./slack-socket.mjs";
@@ -167,6 +168,7 @@ let slackThreads = null; // Slack threads attached to tasks, and the result post
 let slackMentions = null; // @mentions of the app: offers to start a task, messages to a bound one, the owner's link (slack-mentions.mjs)
 let slackSocket = null; // the Socket Mode listener that hears them (slack-socket.mjs)
 let sochenBrowser = null; // the cloud browser tools for agents (sochen-browser.mjs)
+let profile = null; // the Sochen account's name, email and picture (profile.mjs)
 let cloud = null; // Sochen Cloud: the connection and the terminal on the cloud coding computer (cloud.mjs); idle until Connect
 let slackStatus = null; // one edited status message per bound task, when its switch is on (slack-status.mjs)
 let team = null; // this computer's team, if any (team.mjs)
@@ -282,8 +284,17 @@ function tagFor(repo) {
 }
 
 
-/** The name the person chose, else the one they gave their team; never the OS login. */
-const displayName = () => nameOf(settings?.get(), team?.data?.name ?? null);
+/** The Sochen account's name while signed in (unless turned off), else the one the person chose, else the one they gave their team; never the OS login. */
+const displayName = () => nameOf(settings?.get(), team?.data?.name ?? null, profile?.view().profile?.name ?? null);
+
+/** Signed in to Sochen Cloud, read from settings: cheap enough for every state the windows are sent (the tokens are not opened). */
+const signedInToSochen = () => Boolean(cloud?.enabled() && settings?.get().cloud?.connected);
+
+/** What the windows know of the Sochen account: whether it is offered, whether signed in, and the profile. */
+function sochenAccount() {
+  const { profile: shown, notShared } = profile?.view() ?? { profile: null, notShared: false };
+  return { sochen: shown, useSochenName: settings?.get().useSochenName !== false, sochenAccount: { enabled: Boolean(cloud?.enabled()), connected: signedInToSochen(), notShared } };
+}
 
 function teammates() {
   return team?.view().teammates ?? [];
@@ -592,13 +603,14 @@ function sliceValues(names) {
       agents,
       editors,
       // The hook token stays in this process; integrations are asked for on their own.
-      settings: { ...settings.get(), integrations: undefined },
+      // The Sochen profile (with its picture) goes in me.sochen, not twice.
+      settings: { ...settings.get(), integrations: undefined, cloud: { ...settings.get().cloud, profile: undefined } },
       hooks: { on: Boolean(settings.get().terminalSessions), error: hookError },
       context: contextHelp?.status() ?? null,
       updates: updates?.view() ?? null,
       loginItem: { supported: Boolean(loginItem.kind), reason: loginItem.reason },
       git: gitInfo,
-      me: { name: displayName(), suggested: SUGGESTED_NAME },
+      me: { name: displayName(), suggested: SUGGESTED_NAME, ...sochenAccount() },
       passkeys: passkeyCount(),
       platform: process.platform,
       appVersion: app.getVersion(),
@@ -1048,6 +1060,7 @@ function showFull(go = null) {
     for (const event of ["show", "restore"]) full.on(event, () => browser?.setWindowShown(true));
     full.on("blur", markAway);
     full.on("focus", () => {
+      profile?.onFocus();
       noteReturn();
       pushState();
     });
@@ -2024,6 +2037,11 @@ function registerIpc() {
     await inCloud().connect();
     return { cloud: cloud.view() };
   });
+  mutation("cloud:profile:sync", async () => {
+    inCloud();
+    const result = await profile.sync();
+    return { result, cloud: cloud.view() };
+  });
   mutation("cloud:disconnect", async () => {
     await inCloud().disconnect();
     return { cloud: cloud.view() };
@@ -2149,6 +2167,7 @@ function registerIpc() {
     const { hookToken, hookPort, terminalSessions, integrations: _ignored, slackMentions: _mentions, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, cloud: _cloud, browser: _browser, agentBrowser: _agentBrowser, testApprovals: _approvals, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
+    if ("useSochenName" in patch) patch.useSochenName = patch.useSochenName !== false;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
     if ("contextHelp" in patch) patch.contextHelp = patch.contextHelp === true;
     if ("apiKeyAgents" in patch) patch.apiKeyAgents = cleanApiKeyAgents(patch.apiKeyAgents);
@@ -2716,6 +2735,7 @@ if (refusedSwitch) {
     cloud = createCloud({
       secrets,
       config: cloudConfig({ pkg: JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), env: process.env, packaged: app.isPackaged }),
+      onConnection: (on) => profile?.connection(on),
       getState: () => settings.get().cloud ?? {},
       setState: (next) => settings.set({ cloud: { ...(settings.get().cloud ?? {}), ...next } }),
       openExternal: (url) => shell.openExternal(url),
@@ -2724,6 +2744,15 @@ if (refusedSwitch) {
       },
       log,
     });
+    profile = createProfile({
+      fetchMe: () => cloud.profile(),
+      connected: signedInToSochen,
+      read: () => settings.get().cloud?.profile ?? null,
+      write: (next) => settings.set({ cloud: { ...(settings.get().cloud ?? {}), profile: next } }),
+      onChange: () => pushState(),
+      log,
+    });
+    profile.start();
     // CI of pushed task branches: read with the GitHub connection's token, pushed with the person's own git.
     ci = createCi({
       settings,
@@ -3002,6 +3031,7 @@ if (refusedSwitch) {
     // Takes the hook endpoint file away, so Claude Code's hooks go quiet.
     hookServer?.close();
     slackSocket?.stop();
+    profile?.stop();
     cloud?.closeTerminal("closed");
     inboxMcp?.stop();
   });

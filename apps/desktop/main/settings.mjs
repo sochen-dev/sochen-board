@@ -68,6 +68,8 @@ export const DEFAULTS = {
   teamPlainVault: false,
   // The name the person chose: the title bar, the tray, what teammates see. Null until they choose.
   displayName: null,
+  // Show the name from the person's Sochen account instead, while they are signed in (profile.mjs). On unless false.
+  useSochenName: true,
   // The first-run setup is done or skipped. A settings file from before the setup counts as done.
   setupDone: true,
   // Draw with the graphics card. Off: Chromium draws in software, for a graphics

@@ -17,6 +17,7 @@ Short pages for using Sochen Board, in the order you will need them.
    [CI](ci.md): push a task, see its CI as a pipeline, wait for green before merging.
 8. [Teams](teams.md): the Linux keyring, running your own relay, and handing a task off.
    [Inbox](inbox.md): messages between you, your agents and teammates.
+   [Helpers](helpers.md): a task's agent starts other agents as helper threads, with your OK.
 9. [Context help](context-help.md)
 10. [The browser](browser.md): a small browser beside your task; logins are forgotten on quit.
    [Sochen Cloud](cloud.md): a terminal on your Sochen computer; nothing connects until you click Connect.

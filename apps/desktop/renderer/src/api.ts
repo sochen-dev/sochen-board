@@ -101,6 +101,8 @@ export interface Session {
   /** "interactive": every prompt comes from you; nothing is queued or sent on its own. */
   use?: AgentUse;
   worktree: { branch: string; repo: string } | null;
+  /** The task this one is a helper for, when another task's agent started it. */
+  helperOf?: { id: string; name: string } | null;
   ports: { base: number; last: number } | null;
   run: RunState | null;
   /** Whether the agent was given the inbox tools (send_message, list_inbox, ask_person). */
@@ -442,13 +444,15 @@ export type Tone = "pass" | "failed" | "plain" | "needs" | "working";
 /** One thing waiting on the person, with what can be done about it. */
 export interface NeedItem {
   key: string;
-  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "browserform" | "cloudjob" | "slack";
+  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "browserform" | "cloudjob" | "slack" | "crew";
   id: string;
+  /** For a helper ask: the task whose agent wants it. */
+  taskId?: string;
   name: string;
   step?: string;
   /** For a limit hit: the agent to continue with (the one click opens the switch preview). */
   switch?: { kind: "out" | "back"; to: string; toLabel: string };
-  kind: "switch" | "testcmd" | "browserform" | "cloudjob" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start";
+  kind: "switch" | "testcmd" | "browserform" | "cloudjob" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start" | "crew-start";
   tier: number;
   since: string | null;
   title: string;

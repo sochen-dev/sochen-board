@@ -19,6 +19,7 @@ import type { Navigate } from "../Shell";
 import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
 import { HandOffDialog } from "../Handoff";
 import { SwitchAgent, SwitchOffer } from "../Switch";
+import { CrewLines } from "../Crew";
 import { useBrowser } from "../useBrowser";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
@@ -1170,6 +1171,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
       </div>
       <Evidence s={s} />
       {!s.external && <SwitchOffer s={s} />}
+      <CrewLines s={s} state={state} go={go} />
       {state.conflicts[s.id]?.length ? <div className="ws-overlap"><OverlapNote overlaps={state.conflicts[s.id]} long /></div> : null}
       {error && <span className="error" role="alert">{error}</span>}
       {handingOff && <HandOffDialog s={s} state={state} onClose={() => setHandingOff(false)} />}

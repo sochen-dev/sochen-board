@@ -130,7 +130,10 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
   const showTasks = nav.route === "task" || nav.route === "threads";
   const byRepo = useMemo(() => {
     const groups = new Map<string, AppState["sessions"]>();
-    for (const s of state.sessions) {
+    // A helper sits right under the task it belongs to.
+    const ids = new Set(state.sessions.map((s) => s.id));
+    const ordered = state.sessions.filter((s) => !s.helperOf || !ids.has(s.helperOf.id)).flatMap((s) => [s, ...state.sessions.filter((h) => h.helperOf?.id === s.id)]);
+    for (const s of ordered) {
       const repo = folderName(repoOf(s));
       groups.set(repo, [...(groups.get(repo) ?? []), s]);
     }
@@ -160,7 +163,7 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
           <div key={repo} className="side-list" aria-label={`Tasks in ${repo}`}>
             <span className="nav-head mono">{repo}</span>
             {sessions.map((s) => (
-              <button key={s.id} aria-current={nav.taskId === s.id ? "true" : undefined} title={[s.name, stepLine(s.step)].filter(Boolean).join("\n")} onClick={() => go({ route: "task", taskId: s.id })}>
+              <button key={s.id} style={s.helperOf ? { paddingLeft: 22 } : undefined} aria-current={nav.taskId === s.id ? "true" : undefined} title={[s.name, s.helperOf ? `Helper for ${s.helperOf.name}` : null, stepLine(s.step)].filter(Boolean).join("\n")} onClick={() => go({ route: "task", taskId: s.id })}>
                 <StateMark s={s} />
                 <span className="grow ellipsis">{s.name}</span>
                 {state.ci?.tasks[s.id] && <CiMark state={state.ci.tasks[s.id].state} />}

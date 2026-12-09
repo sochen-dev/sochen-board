@@ -541,7 +541,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
             </div>
           </div>
         )}
-        {working && s?.activity && <p className="muted" role="status">{agent} is {s.activity.text}…</p>}
+        {working && s?.status !== "blocked" && s?.activity && <p className="muted" role="status">{agent} is {s.activity.text}…</p>}
       </div>
       {s && (
         <div className="composer">

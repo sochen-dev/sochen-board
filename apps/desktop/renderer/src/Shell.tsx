@@ -20,6 +20,7 @@ import { StateMark } from "./ui";
 import { UpdateBanner } from "./Updates";
 import { CiMark } from "./Ci";
 import { Avatar } from "./SochenAccount";
+import { ChunkGuard } from "./ChunkGuard";
 import { LimitMeter } from "./pages/Limits";
 
 // Pages opened now and then load when first opened; the timeline, a task, Needs you and Threads come with the window.
@@ -342,18 +343,18 @@ export function Shell({ state }: { state: AppState }) {
         <UpdateBanner updates={state.updates} />
         {state.settings.setupDone === false ? (
           <div className="body">
-            <main className="content" id="main"><Suspense fallback={null}><Setup state={state} go={go} /></Suspense></main>
+            <main className="content" id="main"><ChunkGuard><Suspense fallback={null}><Setup state={state} go={go} /></Suspense></ChunkGuard></main>
           </div>
         ) : (
           // With the browser docked beside the page, the sidebar becomes a rail of icons so the page keeps its room.
           <div className={`body${dock && browserView && nav.route !== "browser" ? " docked" : ""}`}>
             <Sidebar state={state} nav={nav} go={go} />
-            <main className="content" id="main"><Suspense fallback={null}>{page}</Suspense></main>
+            <main className="content" id="main"><ChunkGuard><Suspense fallback={null}>{page}</Suspense></ChunkGuard></main>
             {dock && browserView && nav.route !== "browser" && (
               <>
                 <div className="dock-resize" role="separator" aria-orientation="vertical" aria-label="Resize the browser (arrow keys)" tabIndex={0} onPointerDown={startResize} onKeyDown={nudgeResize} />
                 <aside className="browser-dock" style={{ width: dockWidth ?? browserView.settings.dockWidth }} aria-label="Browser">
-                  <Suspense fallback={null}><BrowserPane view={browserView} ui={browserUi} watch={browserWatch} layout="split" dragging={resizing} onClose={() => setDock(false)} /></Suspense>
+                  <ChunkGuard><Suspense fallback={null}><BrowserPane view={browserView} ui={browserUi} watch={browserWatch} layout="split" dragging={resizing} onClose={() => setDock(false)} /></Suspense></ChunkGuard>
                 </aside>
               </>
             )}

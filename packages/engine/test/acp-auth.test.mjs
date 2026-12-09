@@ -295,7 +295,8 @@ test("the .codex rule follows a symlinked folder to its real repo, and spares th
     mkdirSync(join(repo, ".codex"));
     mkdirSync(join(repo, "src"));
     mkdirSync(join(root, "elsewhere"));
-    symlinkSync(join(repo, "src"), join(root, "elsewhere", "link"), "dir");
+    // A junction on Windows: a "dir" symlink there needs admin or Developer Mode.
+    symlinkSync(join(repo, "src"), join(root, "elsewhere", "link"), process.platform === "win32" ? "junction" : "dir");
     assert.equal(projectSettingsIn(codex, join(root, "elsewhere", "link"), join(root, "nobody")), join(repo, ".codex"));
     // The home folder's .codex: the person's own when the work is in a folder below it, outside any repo...
     const home = join(root, "home");

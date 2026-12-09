@@ -64,6 +64,7 @@ const KNOWN = {
   present: () => say("plan", "showing you its plan", "showed you its plan"),
   think: () => say("other", "thinking", "thought it through"),
   helper: () => say("helper", "working with a helper agent", "worked with a helper agent"),
+  tools: () => say("other", "looking up its tools", "looked up its tools"),
   service: (o) => say("other", o ? `using ${o}` : "using a connected tool", o ? `used ${o}` : "used a connected tool"),
   other: () => say("other", "working", "used a tool"),
 };
@@ -75,8 +76,30 @@ const CLAUDE = {
   Bash: "run", PowerShell: "run", BashOutput: "output", KillShell: "stop", KillBash: "stop",
   Grep: "search", Glob: "find",
   WebFetch: "fetch", WebSearch: "web",
-  TodoWrite: "plan", ExitPlanMode: "present",
+  TodoWrite: "plan", ExitPlanMode: "present", ToolSearch: "tools",
   Task: "helper", Agent: "helper",
+};
+
+/**
+ * Sochen Board's own tools (the sochen-inbox server, drivers/claude.mjs INBOX_SERVER), in the
+ * person's words: which page an agent opened matters more than which server it asked.
+ */
+const BOARD = {
+  browser_open: (i) => { const h = hostOf(first(i, "url")); return say("web", h ? `opening ${h}` : "opening a page", h ? `opened ${h}` : "opened a page"); },
+  browser_read: () => say("web", "reading a page", "read a page"),
+  browser_click: () => say("web", "clicking on a page", "clicked on a page"),
+  browser_type: () => say("web", "typing into a page", "typed into a page"),
+  browser_select: () => say("web", "choosing on a page", "chose on a page"),
+  browser_scroll: () => say("web", "scrolling a page", "scrolled a page"),
+  browser_back: () => say("web", "going back a page", "went back a page"),
+  browser_close: () => say("web", "closing a tab", "closed a tab"),
+  browser_screenshot: () => say("web", "taking a screenshot of a page", "took a screenshot of a page"),
+  browser_tabs: () => say("web", "looking at its tabs", "looked at its tabs"),
+  sochen_browser: () => say("web", "asking Sochen's cloud browser", "asked Sochen's cloud browser"),
+  sochen_browser_status: () => say("web", "checking on Sochen's cloud browser", "checked on Sochen's cloud browser"),
+  send_message: () => say("other", "sending a message", "sent a message"),
+  list_inbox: () => say("other", "reading its inbox", "read its inbox"),
+  ask_person: () => say("other", "asking you", "asked you"),
 };
 
 /** ACP's tool kinds, and the lower-case names some agents send instead. */
@@ -103,6 +126,10 @@ export function toolAction(name, input = {}, { cwd = null } = {}) {
   const file = relativeIn(cwd, first(i, "file_path", "notebook_path", "path"));
   const files = Number.isInteger(i.files) ? i.files : Array.isArray(i.changes) ? i.changes.length : null;
   const target = files !== null && files !== 1 ? plural(files, "file") : file;
+
+  // The board's own tools, by Claude Code's name (mcp__sochen-inbox__browser_open) or Codex's (sochen-inbox.browser_open).
+  const own = raw.match(/^(?:mcp__sochen-inbox__|sochen-inbox\.)(\w+)$/);
+  if (own && BOARD[own[1]]) return BOARD[own[1]](i);
 
   // A connected tool server: Claude Code's mcp__server__tool, Codex's server.tool.
   const mcp = raw.match(/^mcp__([^_]+(?:_[^_]+)*?)__/) ?? (raw.includes(".") && !raw.includes(" ") ? [null, raw.split(".")[0]] : null);

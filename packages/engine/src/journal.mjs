@@ -132,7 +132,8 @@ export function digest(events) {
   const turns = events.filter((e) => e.type === "turn");
   const red = turns.filter((e) => e.verdict === "red");
   return {
-    green: all.filter((e) => e.verdict === "green").length,
+    // A turn whose tests waited for the person's OK is journaled when it ends, and a "recheck" when they then pass.
+    green: events.filter((e) => (isTurn(e) || e.type === "recheck") && e.verdict === "green").length,
     red: red.length,
     redNames: [...new Set(red.map((e) => e.name))].slice(0, 3),
     errors: turns.filter((e) => e.stopReason === "error").length,

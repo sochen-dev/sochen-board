@@ -904,6 +904,9 @@ export class AgentSession extends EventEmitter {
     if (this.status !== "checking") return true;
     this.status = "done";
     this.doneAt = now();
+    // The turn itself was journaled as "unapproved", which is not green. Its tests have a verdict now, so the log says so:
+    // a "recheck" counts toward the day's green (journal.mjs) but is not a second turn, and it happens once per held turn.
+    if (this.verified?.verdict === "green") this.emit("event", { type: "recheck", verdict: "green" });
     if (this.held && !this.held.limit) this.held = null;
     if (this.queue.length) {
       const gate = this.gate();

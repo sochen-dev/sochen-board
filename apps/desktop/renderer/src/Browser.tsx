@@ -9,9 +9,9 @@
  * Main owns the tabs (main/browser.mjs). This sends what the person did and
  * draws what main says.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ago, isError, type AgentTab, type AgentTask, type BrowserPrompt, type BrowserTab, type BrowserUi, type BrowserView } from "./api";
-import { ArrowLeft, ArrowRight, Clock, Close, Download, Lock, OpenOut, PictureInPicture, Pin, Plus, Reload, Search, SettingsIcon, Sound } from "./icons";
+import { ArrowLeft, ArrowRight, Clock, Close, Download, Lock, More, OpenOut, PictureInPicture, Pin, Plus, Reload, Search, SettingsIcon, Sound } from "./icons";
 import { useAction } from "./ui";
 import { HandoverBar, HandoverNotes } from "./Handover";
 
@@ -68,6 +68,9 @@ export function BrowserPane({ view, ui, watch = null, layout, dragging = false, 
   const addressRef = useRef<HTMLInputElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const tablist = useRef<HTMLDivElement>(null);
+  // The narrow browser keeps its less used buttons in a row of their own, opened with More.
+  const [more, setMore] = useState(false);
   const covered = useCovered();
   const active = view.tabs.find((t) => t.id === view.active) ?? null;
   const mine = view.prompts.filter((p) => p.tabId === active?.id);
@@ -83,6 +86,11 @@ export function BrowserPane({ view, ui, watch = null, layout, dragging = false, 
   const ready = !panel && !picker && !covered && !dragging && view.age.state !== "block";
   const hasView = Boolean(!watching && active && active.url && !active.page && ready);
   const agentView = Boolean(watching && frontTab && !frontTab.discarded && ready);
+
+  // The tab you are on stays in sight when there are more tabs than fit.
+  useEffect(() => {
+    tablist.current?.querySelector(".browser-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [view.active, view.tabs.length]);
 
   // A browser with no tab opens one to type in.
   useEffect(() => {
@@ -233,6 +241,16 @@ export function BrowserPane({ view, ui, watch = null, layout, dragging = false, 
   const shown = active && !editing ? parts(active) : null;
   const local = active ? LOCAL.test(shown?.origin ?? "") : false;
   const age = view.age;
+  const toggle = (p: NonNullable<Panel>) => setPanel(panel === p ? null : p);
+  const extras: { label: string; short: string; title: string; icon: ReactNode; disabled?: boolean; pressed?: boolean; onClick: () => void }[] = [
+    { label: "Float the video (picture in picture)", short: "Float video", title: "Float the video: it keeps playing over the board", icon: <PictureInPicture />, disabled: !active?.url || Boolean(active?.page), pressed: active?.pip, onClick: () => doTab({ action: "pip" }) },
+    { label: active?.pinned ? "Unpin this tab" : "Pin this tab", short: active?.pinned ? "Unpin" : "Pin", title: active?.pinned ? "Unpin this tab" : "Pin this tab: it comes back, asleep, next time", icon: <Pin />, disabled: !active?.url?.startsWith("https:"), pressed: active?.pinned, onClick: () => doTab({ action: "pin", on: !active?.pinned }) },
+    { label: "Open in your browser", short: "Your browser", title: "Open this page in your own browser (for a site that will not let you sign in here)", icon: <OpenOut />, disabled: !active?.url?.startsWith("https:") || Boolean(active?.page), onClick: () => doTab({ action: "openInBrowser" }) },
+    { label: "Find in page (Ctrl F)", short: "Find", title: "Find in page (Ctrl F)", icon: <Search />, disabled: !active?.url || Boolean(active?.page), onClick: () => { setFindOpen(true); setTimeout(() => findRef.current?.select(), 0); } },
+    { label: "History", short: "History", title: "History, kept in memory until you quit", icon: <Clock />, pressed: panel === "history", onClick: () => toggle("history") },
+    { label: "Downloads", short: "Downloads", title: "Downloads", icon: <Download />, pressed: panel === "downloads", onClick: () => toggle("downloads") },
+    { label: "Browser settings and privacy", short: "Settings", title: "Settings and privacy", icon: <SettingsIcon />, pressed: panel === "settings", onClick: () => toggle("settings") },
+  ];
 
   return (
     <div className={`browser-pane ${layout}`} onKeyDown={onKey} aria-label="Browser">
@@ -245,7 +263,17 @@ export function BrowserPane({ view, ui, watch = null, layout, dragging = false, 
         </div>
       )}
 
-      <div className="browser-tabs" role="tablist" aria-label="Open tabs">
+      <div className="browser-tabs">
+      <div
+        className="browser-tablist"
+        role="tablist"
+        aria-label="Open tabs"
+        ref={tablist}
+        // No scrollbar: the wheel moves the strip sideways, and the tab you are on is kept in sight.
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+        }}
+      >
         {view.tabs.map((t) => {
           const waiting = view.prompts.some((p) => p.tabId === t.id) || view.notices.some((n) => n.tabId === t.id);
           return (
@@ -274,7 +302,8 @@ export function BrowserPane({ view, ui, watch = null, layout, dragging = false, 
             </div>
           );
         })}
-        <button className="icon-btn" aria-label="New tab (Ctrl T)" title="New tab (Ctrl T)" onClick={() => { setPanel(null); run(api().browserDo({ action: "new" })); setEditing(true); setText(""); setTimeout(() => addressRef.current?.focus(), 0); }}>
+      </div>
+        <button className="icon-btn browser-newtab" aria-label="New tab (Ctrl T)" title="New tab (Ctrl T)" onClick={() => { setPanel(null); run(api().browserDo({ action: "new" })); setEditing(true); setText(""); setTimeout(() => addressRef.current?.focus(), 0); }}>
           <Plus />
         </button>
         {onClose && (
@@ -363,14 +392,20 @@ export function BrowserPane({ view, ui, watch = null, layout, dragging = false, 
             />
           )}
         </form>
-        <button className="icon-btn" aria-label="Float the video (picture in picture)" title="Float the video: it keeps playing over the board" disabled={!active?.url || Boolean(active?.page)} aria-pressed={active?.pip} onClick={() => doTab({ action: "pip" })}><PictureInPicture /></button>
-        <button className="icon-btn" aria-label={active?.pinned ? "Unpin this tab" : "Pin this tab"} title={active?.pinned ? "Unpin this tab" : "Pin this tab: it comes back, asleep, next time"} disabled={!active?.url?.startsWith("https:")} aria-pressed={active?.pinned} onClick={() => doTab({ action: "pin", on: !active?.pinned })}><Pin /></button>
-        <button className="icon-btn" aria-label="Open in your browser" title="Open this page in your own browser (for a site that will not let you sign in here)" disabled={!active?.url?.startsWith("https:") || Boolean(active?.page)} onClick={() => doTab({ action: "openInBrowser" })}><OpenOut /></button>
-        <button className="icon-btn" aria-label="Find in page (Ctrl F)" title="Find in page (Ctrl F)" disabled={!active?.url || Boolean(active?.page)} onClick={() => { setFindOpen(true); setTimeout(() => findRef.current?.select(), 0); }}><Search /></button>
-        <button className="icon-btn" aria-label="History" title="History, kept in memory until you quit" aria-pressed={panel === "history"} onClick={() => setPanel(panel === "history" ? null : "history")}><Clock /></button>
-        <button className="icon-btn" aria-label="Downloads" title="Downloads" aria-pressed={panel === "downloads"} onClick={() => setPanel(panel === "downloads" ? null : "downloads")}><Download /></button>
-        <button className="icon-btn" aria-label="Browser settings and privacy" title="Settings and privacy" aria-pressed={panel === "settings"} onClick={() => setPanel(panel === "settings" ? null : "settings")}><SettingsIcon /></button>
+        <div className="browser-extras">{extras.map((x) => <button key={x.label} className="icon-btn" aria-label={x.label} title={x.title} disabled={x.disabled} aria-pressed={x.pressed} onClick={x.onClick}>{x.icon}</button>)}</div>
+        <button className="icon-btn browser-more" aria-label="More" title="More: picture in picture, pin, find, history, downloads, settings" aria-expanded={more} aria-pressed={more} onClick={() => setMore(!more)}><More /></button>
       </div>
+      {more && !watching && (
+        // A row of its own, not a menu: a site is a native view over the page, and would cover a menu.
+        <div className="browser-bar browser-extras-row" role="group" aria-label="More">
+          {extras.map((x) => (
+            <button key={x.label} className="btn small quiet" title={x.title} disabled={x.disabled} aria-pressed={x.pressed} onClick={x.onClick}>
+              {x.icon}
+              {x.short}
+            </button>
+          ))}
+        </div>
+      )}
       {error && <div className="browser-bar error-bar" role="alert">{error}</div>}
 
       {findOpen && active && (

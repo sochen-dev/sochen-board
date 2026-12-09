@@ -83,4 +83,5 @@ export const Pin = () => <Svg size={13}><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"
 export const OpenOut = () => <Svg size={14}><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5" /></Svg>;
 export const Clock = () => <Svg size={14}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></Svg>;
 export const Download = () => <Svg size={14}><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></Svg>;
+export const More = () => <Svg size={14} sw={2.6}><path d="M5 12h.01M12 12h.01M19 12h.01" /></Svg>;
 export const Sound = () => <Svg size={12}><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7" /></Svg>;

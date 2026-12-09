@@ -132,14 +132,14 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
   const u = state.usage;
   return (
     <nav className="sidebar" aria-label="Sidebar">
-      <button className="new-task" onClick={() => go({ route: "new" })}>
+      <button className="new-task" title="New task (Ctrl N)" onClick={() => go({ route: "new" })}>
         <Plus />
         <span className="grow">New task</span>
         <kbd className="muted">Ctrl N</kbd>
       </button>
       <div className="nav">
         {SECTIONS.map(({ route, label, icon: Icon }) => (
-          <button key={route} aria-current={nav.route === route || (route === "threads" && nav.route === "task") ? "page" : undefined} onClick={() => go({ route })}>
+          <button key={route} title={label} aria-current={nav.route === route || (route === "threads" && nav.route === "task") ? "page" : undefined} onClick={() => go({ route })}>
             <Icon />
             <span className="grow">{label}</span>
             {route === "needs" && state.counts.needs > 0 && <span className="badge" aria-label={`${state.counts.needs} need you`}>{state.counts.needs}</span>}
@@ -339,7 +339,8 @@ export function Shell({ state }: { state: AppState }) {
             <main className="content" id="main"><Suspense fallback={null}><Setup state={state} go={go} /></Suspense></main>
           </div>
         ) : (
-          <div className="body">
+          // With the browser docked beside the page, the sidebar becomes a rail of icons so the page keeps its room.
+          <div className={`body${dock && browserView && nav.route !== "browser" ? " docked" : ""}`}>
             <Sidebar state={state} nav={nav} go={go} />
             <main className="content" id="main"><Suspense fallback={null}>{page}</Suspense></main>
             {dock && browserView && nav.route !== "browser" && (

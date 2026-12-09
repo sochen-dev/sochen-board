@@ -71,7 +71,7 @@ import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
 import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
 import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
 import { boundNeeds, browserFormItem, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine, testCommandItem } from "./needs.mjs";
-import { TestTrust } from "./test-trust.mjs";
+import { TestTrust, recheckWaiting } from "./test-trust.mjs";
 import { createNotifier } from "./notify.mjs";
 import { NotificationGate, limitItemOf } from "./notify-policy.mjs";
 import { cleanCaps, limitsView, meterOf, withCap } from "./plan-limits.mjs";
@@ -1365,7 +1365,7 @@ async function act(key, actionId, { text = null, proof = null, option = null, fr
     const waiting = await testTrust.decide(id, actionId === "testcmdRun" ? "run" : "skip");
     journal.add({ type: "test-command", repo: waiting.repo, decision: actionId === "testcmdRun" ? "run" : "skip" });
     // Turns that waited for this OK get their verdict now.
-    for (const s of fleet.list()) if ((s.worktree?.repo ?? s.cwd) === waiting.repo) await s.recheckTests?.().catch((err) => log(`recheck: ${err.message}`));
+    await recheckWaiting(fleet, waiting.key, log);
     return;
   }
   if (source === "task") {

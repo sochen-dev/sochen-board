@@ -138,7 +138,7 @@ export function contextHooks({ fleetUrl, fleetToken = null, id }) {
 
 /** The app's inbox as Claude Code's MCP config names it, and its tools (the desktop's main/inbox-mcp.mjs). */
 export const INBOX_SERVER = "sochen-inbox";
-export const INBOX_TOOLS = ["send_message", "list_inbox", "ask_person"];
+export const INBOX_TOOLS = ["send_message", "list_inbox", "ask_person", "list_helpers", "start_helper", "helper_result", "stop_helper"];
 /** The browser tools the same server offers a task a person started (main/agent-browser.mjs). Their own checks decide what waits for the person. */
 /** A handed-over tab's tools. The board offers them only to a task in "ask" or "read-only"; each action asks the person before it runs. */
 export const HANDOVER_TOOLS = ["handover_status", "handover_read", "handover_scroll", "handover_click", "handover_type", "handover_enter", "handover_select", "handover_navigate"];

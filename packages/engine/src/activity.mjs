@@ -10,6 +10,7 @@
  * is "working", never its raw name.
  */
 import { isAbsolute, relative, sep } from "node:path";
+import { agentEntry } from "./agents/registry.mjs";
 
 /** A file inside the task's folder, named from that folder with forward
     slashes; anything outside it keeps its full path. */
@@ -85,6 +86,10 @@ const CLAUDE = {
  * person's words: which page an agent opened matters more than which server it asked.
  */
 const BOARD = {
+  list_helpers: () => say("helper", "looking at which helpers it can start", "looked at which helpers it can start"),
+  start_helper: (i) => { const a = agentEntry(first(i, "agent"))?.label ?? first(i, "agent"); return say("helper", a ? `starting a ${a} helper` : "starting a helper", a ? `started a ${a} helper` : "started a helper"); },
+  helper_result: (i) => (Number(i?.wait_seconds) > 0 ? say("helper", "waiting on a helper", "waited on a helper") : say("helper", "reading a helper's result", "read a helper's result")),
+  stop_helper: () => say("helper", "stopping a helper", "stopped a helper"),
   browser_open: (i) => { const h = hostOf(first(i, "url")); return say("web", h ? `opening ${h}` : "opening a page", h ? `opened ${h}` : "opened a page"); },
   browser_read: () => say("web", "reading a page", "read a page"),
   browser_click: () => say("web", "clicking on a page", "clicked on a page"),

@@ -96,3 +96,10 @@ test("the board's own browser tools say which site, never just the server's name
   // Another server's tool is still told by its server.
   assert.equal(toolAction("mcp__github__create_issue", {}).past, "used github");
 });
+
+test("the helper tools are told as a helper being started, waited on and read", () => {
+  assert.deepEqual(toolAction("mcp__sochen-inbox__start_helper", { agent: "codex" }), { group: "helper", now: "starting a Codex helper", past: "started a Codex helper" });
+  assert.equal(toolAction("sochen-inbox.helper_result", { helper: "task:a1", wait_seconds: 30 }).now, "waiting on a helper");
+  assert.equal(toolAction("sochen-inbox.helper_result", { helper: "task:a1" }).past, "read a helper's result");
+  assert.equal(toolAction("mcp__sochen-inbox__stop_helper", {}).now, "stopping a helper");
+});

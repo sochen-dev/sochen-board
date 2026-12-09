@@ -51,6 +51,7 @@ import { startHookServer } from "./hook-server.mjs";
 import { buildHandoff, defaultSummary, exclusive, handoffPrompt, mergeCodeWarning, mergeFlags, patchStats, repoChoices, sealedSize, steeringFiles, steeringWarning, HANDOFF_LIMIT } from "./handoff.mjs";
 import { Inbox, fleetTasks, whoWrote } from "./inbox.mjs";
 import { startInboxMcp } from "./inbox-mcp.mjs";
+import { Crew, helperPrompt } from "./crew.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
 import { createContextHelp } from "./context-help.mjs";
 import { createEffects } from "./effects.mjs";
@@ -173,6 +174,7 @@ let cloud = null; // Sochen Cloud: the connection and the terminal on the cloud 
 let slackStatus = null; // one edited status message per bound task, when its switch is on (slack-status.mjs)
 let team = null; // this computer's team, if any (team.mjs)
 let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
+let crew = null; // helper threads one task's agent starts, with the person's OK (crew.mjs)
 let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inbox-mcp.mjs)
 let updates = null; // the daily update check: on unless the person said no (updates.mjs)
 let askedAboutUpdates = false;
@@ -396,6 +398,40 @@ function inboxTeam() {
   };
 }
 
+/**
+ * Start a helper's task for `parentId`'s agent (crew.mjs has the person's OK and the limits). Its own worktree is
+ * branched from the parent's current HEAD, in the same repo; a shared one sits in the parent's folder, read-only.
+ * `by: "helper"` means no browser for it and nothing an interactive agent's terms forbid.
+ */
+async function launchHelper({ parentId, agent, task, title, share }) {
+  const parent = fleet.get(parentId);
+  if (!parent) throw new Error("that task is gone");
+  const info = catalog().find((a) => a.id === agent);
+  const modes = (info?.permissions ?? []).map((p) => p.id ?? p);
+  // A helper runs as any task of its agent does (the person's own default for it); a shared folder is read-only, always.
+  const wanted = settings.get().defaultPermission?.[agent];
+  const permission = share ? "read-only" : modes.includes(wanted) ? wanted : ["ask", "read-only", "edits"].find((m) => modes.includes(m)) ?? modes[0] ?? "ask";
+  const repo = share ? null : await repoRoot(parent.cwd);
+  const prompt = helperPrompt({ parentName: parent.name, parentAgent: parent.label, task, share: !repo });
+  const common = { agent, name: title, named: false, prompt, queue: [], permission, by: "helper", helperOf: { id: parent.id, name: parent.name } };
+  let started;
+  if (repo) {
+    // Branched from where the parent's branch is now, not from where the repo's own HEAD is.
+    const base = await git(parent.cwd, ["rev-parse", "HEAD"]);
+    started = await fleet.launchTask({ ...common, cwd: parent.worktree?.repo ?? repo, worktree: true, base });
+  } else {
+    if (!modes.includes("read-only")) throw new Error(`${info?.label ?? agent} has no read-only mode, and this folder is not a git repo, so it has no worktree of its own to give it.`);
+    started = await fleet.launchTask({ ...common, permission: "read-only", cwd: parent.cwd, worktree: false, shareCheckout: true });
+  }
+  journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? parent.cwd, prompt: task, helperOf: parent.id });
+  return { id: started.id, shared: !started.worktree };
+}
+
+/** A notification for a helper the person is asked to allow: which task and agent, and what it asks. */
+function crewNote(ask) {
+  return { key: `crew:${ask.id}`, kind: "team", yourMove: true, taskId: null, project: null, title: `${ask.agent} in "${ask.taskName}" wants to start a ${ask.helperLabel} helper`, body: "Open Needs you to allow or deny it." };
+}
+
 /** A notification for a message that waits on the person: who, never what it says. */
 function inboxNote(m) {
   return {
@@ -553,6 +589,7 @@ function needsNow(sessions, runs) {
     ...needsQueue({ sessions, runs, stored: storedNeeds() }),
     ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: forRequests.agent?.label ?? null, refusal: forRequests.reason }),
     ...inboxNeeds(),
+    ...(crew?.pending() ?? []),
     ...(slackMentions?.needs() ?? []),
     ...(testTrust?.pending().map(testCommandItem) ?? []),
     ...(agentBrowser?.pending().map(browserFormItem) ?? []),
@@ -1343,7 +1380,7 @@ async function startTask({ agent, cwd, prompt, name = null, queue = [], worktree
 async function act(key, actionId, { text = null, proof = null, option = null, fromWindow = false } = {}) {
   const [source, id, step] = String(key).split(":");
   // A teammate's request and anything in the inbox are answered in the window, never from the tray or the pill.
-  if ((source === "team" || source === "inbox" || source === "slack") && !fromWindow) throw new Error("answer this in Sochen Board's window");
+  if ((source === "team" || source === "inbox" || source === "slack" || source === "crew") && !fromWindow) throw new Error("answer this in Sochen Board's window");
   // An approval raised by a turn that carries a Slack message is answered in the window too.
   if (source === "task" && !fromWindow && ["approve", "deny", "answer"].includes(actionId) && inbox?.steered(id)) throw new Error("this turn carries a Slack message: answer it in Sochen Board's window");
   if (source === "task" && !fromWindow && ["approve", "deny", "answer"].includes(actionId) && fleet.get(id)?.marked) throw new Error("this task holds text from a tab you handed over: answer it in Sochen Board's window");
@@ -1357,6 +1394,12 @@ async function act(key, actionId, { text = null, proof = null, option = null, fr
     if (actionId === "inboxDrop") return inbox.drop(id);
     if (actionId === "inboxAnswer") return void (await inbox.answer(id, String(text ?? "")));
     throw new Error(`unknown action ${actionId}`);
+  }
+  if (source === "crew") {
+    // The person's OK for a helper: only their click in the window starts one. An agent has no way to say it.
+    const choice = { crewAllow: "once", crewAllowTask: "task", crewDeny: "deny" }[actionId];
+    if (!crew || !choice) throw new Error(`unknown action ${actionId}`);
+    return crew.decide(id, choice);
   }
   if (source === "browserform") {
     // A form an agent's page wants to send is answered in the window, never from the tray, the pill or a notification.
@@ -1829,7 +1872,10 @@ function registerIpc() {
   mutation("task:editQueued", (id, index, text) => ownTask(id).editQueued(index, text));
   mutation("task:moveQueued", (id, from, to) => ownTask(id).moveQueued(from, to));
   mutation("task:sendNext", (id) => (stepIn(id), session(id).sendNext()));
-  mutation("task:cancel", (id) => session(id).cancel());
+  mutation("task:cancel", async (id) => {
+    session(id).cancel();
+    await crew?.parentEnded(String(id), "cancel");
+  });
   mutation("task:close", (id) => {
     closeTask(id);
     journal.add({ type: "closed", id });
@@ -1856,7 +1902,10 @@ function registerIpc() {
   });
   mutation("task:merge", (id, proof) => merge(id, proof));
   mutation("task:discard", async (id) => {
-    await ownTask(id).discard();
+    const s = ownTask(id);
+    // Its helpers go first, worktrees and all, as discarding a task does.
+    await crew?.parentEnded(String(id), "discard");
+    await s.discard();
     fleet.close(id);
     journal.add({ type: "discarded", id });
   });
@@ -1932,7 +1981,7 @@ function registerIpc() {
     try {
       const fromWindow = Boolean(full && !full.isDestroyed() && event.sender === full.webContents);
       // A question about a handed-over tab is answered from the main window's own top-level page, as the handover channels are.
-      if (String(key).startsWith("browserform:") && event.senderFrame !== event.sender.mainFrame) return { error: "refused" };
+      if ((String(key).startsWith("browserform:") || String(key).startsWith("crew:")) && event.senderFrame !== event.sender.mainFrame) return { error: "refused" };
       const result = await act(key, actionId, { ...(payload ?? {}), fromWindow });
       pushState();
       return { ok: true, ...(result ?? {}) };
@@ -2869,6 +2918,16 @@ if (refusedSwitch) {
       inbox = new Inbox({ store, tasks: inboxTasks(), team: inboxTeam(), person: displayName, log });
       // Messages reach a task between turns only: as its next prompt once a turn ends.
       inbox.follow(fleet);
+      crew = new Crew({
+        fleet,
+        agents: catalog,
+        refusal: (agent) => fleet.refusal({ agent, by: "helper" }),
+        launch: launchHelper,
+        journal,
+        notify: (ask) => notifier?.team(crewNote(ask)),
+        log,
+      }).follow();
+      crew.on("change", () => pushState());
       inbox.on("change", (m) => {
         if (m && (m.state === "held" || m.state === "asked")) notifier?.team(inboxNote(m));
         pushState();
@@ -2883,7 +2942,7 @@ if (refusedSwitch) {
           openExternal: (url) => shell.openExternal(url),
           onChange: () => pushState(),
         });
-        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, isMarked: (id) => Boolean(fleet.get(id)?.marked), peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
+        inboxMcp = await startInboxMcp({ inbox, crew, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, isMarked: (id) => Boolean(fleet.get(id)?.marked), peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
         // A task's tokens, and everything its agent holds in the browser, end together.
         fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), reset: (id) => inboxMcp.reset(id), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
       } catch (err) {

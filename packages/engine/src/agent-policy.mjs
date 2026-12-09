@@ -103,6 +103,7 @@ export const STARTED_BY = {
   review: "a second-agent review",
   handoff: "a handoff from another agent",
   message: "a message from another agent",
+  helper: "a helper started by another agent",
   teammate: "a teammate's request",
   restart: "an automatic retry or restart",
 };

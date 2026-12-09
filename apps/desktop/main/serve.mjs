@@ -10,6 +10,7 @@
  */
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { loopbackRefusal } from "./loopback-guard.mjs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 
 export const TOKEN_HEADER = "x-sochen-token";
@@ -70,6 +71,26 @@ export function devServerUrl({ packaged, env = process.env }) {
 }
 
 /**
+ * Whether a page may navigate (or be redirected) to `url`. The top frame
+ * stays on the app's own origin. A frame inside it may also go to a task's
+ * local dev server (the Preview tab), loopback http only. `devtools:` is
+ * allowed in a development run so the inspector keeps working.
+ */
+export function navigationAllowed(url, { origin, isMainFrame = true, packaged = false } = {}) {
+  if (onOrigin(url, origin)) return true;
+  let u;
+  try {
+    u = new URL(String(url));
+  } catch {
+    return false;
+  }
+  if (!packaged && u.protocol === "devtools:") return true;
+  if (isMainFrame) return false;
+  if (u.href === "about:blank") return true;
+  return u.protocol === "http:" && !u.username && !u.password && ["localhost", "127.0.0.1"].includes(u.hostname);
+}
+
+/**
  * Whether `url` is on exactly `origin` (scheme, host and port), by
  * parsing it: a prefix check would let `http://localhost:4000@elsewhere/`
  * or `http://localhost:40001/` through.
@@ -104,6 +125,9 @@ export function fileFor(root, urlPath) {
 export function servePages({ root, token, csp = null }) {
   const server = createServer(async (req, res) => {
     const fail = (status) => res.writeHead(status, { "content-type": "text/plain" }).end(String(status));
+    // The app's own pages may name themselves as the origin; no other site may.
+    const port = server.address()?.port;
+    if (loopbackRefusal(req, port, { origins: [`http://localhost:${port}`, `http://127.0.0.1:${port}`] })) return fail(403);
     if (req.headers[TOKEN_HEADER] !== token) return fail(403);
     if (req.method !== "GET" && req.method !== "HEAD") return fail(405);
     const file = fileFor(root, req.url);

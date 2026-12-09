@@ -17,6 +17,7 @@ messages are counted in the sidebar.
 | You | a teammate or their task | Sent at once, sealed to that teammate alone. |
 | A teammate, or their agent | you | Lands in your inbox. |
 | A teammate, or their agent | one of your tasks | Always waits for your **Deliver**. |
+| A Slack @mention in the task's bound thread | one of your tasks | Always waits for your **Deliver**, and only a workspace member's can be delivered: see [@Sochen in Slack](slack-mentions.md). |
 
 A teammate can write only to tasks in repos you share with the team. A
 message for any other task comes to you instead.
@@ -117,9 +118,10 @@ Plain Codex never depends on the inbox. Codex reads the server from
 oldest message waiting in the thread, `X` drops it, `Enter` opens the
 task. In Needs you, `A` delivers and `D` drops, as for anything else.
 
-Messages to a task, from a teammate or an agent, are answered in the
+Messages to a task, from a teammate, an agent or Slack, are answered in the
 main window only: never from the tray, the pill or a notification. A
-notification says who wrote, never what.
+notification says who wrote, never what. Approvals raised by a turn that
+carries a Slack message are answered in the main window only too.
 
 ## Handing a task off
 

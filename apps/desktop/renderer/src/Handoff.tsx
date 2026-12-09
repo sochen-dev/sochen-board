@@ -68,6 +68,7 @@ export function HandOffDialog({ s, state, onClose }: { s: Session; state: AppSta
             </label>
             <div className="part">
               <label className="check"><input type="checkbox" checked={parts.summary} onChange={tick("summary")} /> <b>Summary</b> <span className="hint">the plan and the agent's last reply; edit it as you like</span></label>
+              {parts.summary && draft?.held && <span className="hint" role="note">{draft.held}</span>}
               {parts.summary && <textarea className="field" rows={8} aria-label="Summary" value={summary} onChange={(e) => setSummary(e.target.value)} />}
             </div>
             <div className="part">

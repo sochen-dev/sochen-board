@@ -51,3 +51,14 @@ test("a queued prompt goes out at Stop only when the tests are green", async () 
   assert.deepEqual(await held.handle({ ...base, hook_event_name: "Stop" }), {});
   assert.match(held.get("claude:abc").snapshot().held.reason, /tests red/);
 });
+
+test("a terminal session's queue is held, and says why, while its test command waits for the person's OK", async () => {
+  const asked = [];
+  const unapproved = async (cwd, options) => (asked.push(options), { verdict: "unapproved", reason: "tests not run: the test command needs your OK" });
+  const ext = new ExternalSessions({ verify: unapproved, testTrust: { check: () => "pending" } });
+  await ext.handle({ ...base, hook_event_name: "UserPromptSubmit", prompt: "fix it" });
+  ext.get("claude:abc").enqueue("now add a test");
+  assert.deepEqual(await ext.handle({ ...base, hook_event_name: "Stop" }), {});
+  assert.equal(ext.get("claude:abc").snapshot().held.reason, "tests not run: the test command needs your OK");
+  assert.ok(asked[0].trust);
+});

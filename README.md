@@ -4,11 +4,12 @@
 
 # Sochen Board
 
-**Run your coding agents side by side, on your own computer.**
+**Your agents, your plans, your logins. Sochen Board gives them one desk.**
 
-An open-source agent development environment (ADE) for Windows and Linux.
-Run Claude Code, Codex and 16 more agents at once, approve what they ask
-from one place, and move on only when your repo's own tests pass.
+An open-source desktop app for Windows and Linux. It is not an agent: it
+runs the official agent CLIs you already installed, unmodified. Run Claude
+Code, Codex and 16 more at once, approve what they ask from one place, and
+move on only when your repo's own tests pass.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![Platforms: Windows and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-informational)
@@ -34,9 +35,13 @@ from one place, and move on only when your repo's own tests pass.
 
 ## Why Sochen Board?
 
-Coding agents are good at a task at a time. Running five of them at once
-is where it gets messy: terminals everywhere, prompts waiting for an
-answer you never saw, and "done" that only means the agent said so.
+Sochen Board is not an agent and not a harness. It runs the official agent
+CLIs you already installed and pay for, unmodified, on your own plan and
+with your own logins, and gives them one desk. It never reads, stores or
+forwards their sign-ins. Coding agents are good at a task at a time.
+Running five of them at once is where it gets messy: terminals
+everywhere, prompts waiting for an answer you never saw, and "done" that
+only means the agent said so.
 
 Sochen Board is one window for all of it:
 
@@ -73,6 +78,7 @@ Sochen Board is one window for all of it:
 | **Teams** | Optional. See teammates' tasks, get warned when two tasks touch the same files, ask for a review. End-to-end encrypted through a small relay you run yourself, with hybrid post-quantum (ML-KEM-768 + X25519, ML-DSA-65 + Ed25519) for team encryption. |
 | **Hand off a task** | Send a task to a teammate: you tick what goes (a summary, the diff, the base commit, a note). They read all of it before they accept, the whole diff included, with files that steer agents or run code called out; if they accept, their own agent carries on in a worktree at that commit with the diff applied. |
 | **Inbox** | You, your agents and teammates write to each other instead of copying text between windows. Agents get `send_message`, `list_inbox` and `ask_person` (Claude Code, Codex 0.46.0 or later, ACP agents that take HTTP MCP servers). A message reaches an agent only between turns, and one that would make it act, from another agent or a teammate, waits for your OK. |
+| **Browser** | A small built-in browser beside your task (`Ctrl B`): read the docs, a Slack thread or a video without leaving the board. Logins are forgotten when you quit; your own tabs and logins are never given to an agent. An agent can browse on its own, in tabs of its own with no logins that you can watch and stop (see [the browser](docs/guide/browser.md#agents-browsing-on-their-own)). On Linux you can hand one site to one task, signed in again in a tab of its own, with every action asking you (see [Tab handover](docs/guide/browser.md#tab-handover)). |
 | **Context help** | Off until you turn it on. Long sessions keep the file views, output and errors they still need when their history is compacted, through [pagefault](docs/guide/context-help.md), a local server that ships with the app. |
 
 ## Screenshots
@@ -199,7 +205,9 @@ has no crash reporter, and has no account to sign in to.
 
 - **What it sends:** requests to services you connected (with your
   token, when you use them); encrypted updates to your team's relay, if
-  you join a team; and the update check, only if you say yes.
+  you join a team; and the update check, which is on by default (once
+  a day, a request to GitHub for this project's releases, no ID) and
+  which you can turn off in Settings.
 - **What it listens on:** only `127.0.0.1`, each listener with its own
   per-run secret.
 - **Your keys:** each agent gets only its own sign-in and key variables;
@@ -235,7 +243,7 @@ trustworthy.
 - [Install](docs/guide/install.md) · [Sign in to your agents](docs/guide/agents.md) · [Which agents can run on their own](docs/guide/agent-use.md)
 - [Your first task](docs/guide/first-task.md) · [Approvals and passkeys](docs/guide/approvals.md)
 - [Workflows](docs/guide/workflows.md) · [Factories](docs/guide/factories.md) · [Integrations](docs/guide/integrations.md)
-- [Teams](docs/guide/teams.md) ([threat model](docs/teams.md)) · [Context help](docs/guide/context-help.md)
+- [Teams](docs/guide/teams.md) ([threat model](docs/teams.md)) · [Context help](docs/guide/context-help.md) · [Browser](docs/guide/browser.md)
 - [Privacy](docs/guide/privacy.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
 ## Contributing

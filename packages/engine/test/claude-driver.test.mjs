@@ -255,3 +255,56 @@ test("an ACP agent refuses a permission mode it cannot keep", () => {
   assert.throws(() => fleet.launch({ agent, cwd: process.cwd(), permission: "edits" }), /only runs with permission "ask"/);
   assert.equal(fleet.list().length, 0);
 });
+
+test("holdAsk: a task that edits freely asks for one turn, confirmed before anything is sent, then goes back", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "sochen-claude-"));
+  const fleet = new Fleet({ record: true, recordDir: dir });
+  fleets.push(fleet);
+  const s = fleet.get(fleet.launch({ agent: "claude", cwd: process.cwd(), name: "hold", permission: "edits" }).id);
+  await until(() => s.status === "idle");
+  const modeNow = async () => {
+    const turns = s.turns;
+    s.prompt("modes");
+    await until(() => s.turns > turns && s.status !== "working" && s.status !== "checking");
+    return /mode: (\S+)/.exec(s.snapshot().lastReply)?.[1];
+  };
+  assert.equal(await modeNow(), "acceptEdits");
+  await s.holdAsk();
+  assert.equal(await modeNow(), "default");
+  // The held turn is over: back to what the task was started with.
+  assert.equal(await modeNow(), "acceptEdits");
+  // While a turn runs it cannot be held.
+  s.prompt("slow");
+  await assert.rejects(s.holdAsk(), /wait for the agent to finish/);
+});
+
+test("a task that may be handed a tab starts in Claude Code's default mode and with its own memory off; the same task started by anything else does not", async () => {
+  assert.deepEqual(claudePermissionArgs("ask", { handover: true }), ["--permission-mode", "default"]);
+  assert.deepEqual(claudePermissionArgs("read-only", { handover: true }), ["--permission-mode", "plan"]);
+  assert.deepEqual(claudePermissionArgs("edits", { handover: true }), ["--permission-mode", "acceptEdits"]);
+  assert.deepEqual(claudePermissionArgs("ask"), []);
+  const dir = await mkdtemp(join(tmpdir(), "sochen-claude-"));
+  const mcp = { open: (id, o) => ({ url: "http://127.0.0.1:9/mcp", token: `token-for-${id}`, browser: o.by === "person" }), close: () => {} };
+  const fleet = new Fleet({ record: false, recordDir: dir, defaults: { mcp } });
+  fleets.push(fleet);
+  const flagsOf = async (opts) => {
+    const snap = fleet.launch({ agent: "claude", cwd: process.cwd(), verify: false, ...opts });
+    const s = fleet.get(snap.id);
+    await until(() => s.status === "idle");
+    s.prompt("show your flags, memory env");
+    await until(() => s.status === "done");
+    return s.snapshot().lastReply;
+  };
+  const eligible = await flagsOf({ name: "eligible", by: "person", permission: "ask" });
+  assert.match(eligible, /--permission-mode default/);
+  assert.match(eligible, /memory env: 1/);
+  const settingsFile = /--settings (\S+)/.exec(eligible)[1];
+  assert.equal(JSON.parse(await readFile(settingsFile, "utf8")).autoMemoryEnabled, false);
+  assert.match(await flagsOf({ name: "plan", by: "person", permission: "read-only" }), /--permission-mode plan/);
+  const edits = await flagsOf({ name: "edits", by: "person", permission: "edits" });
+  assert.doesNotMatch(edits, /--permission-mode default/);
+  assert.match(edits, /memory env: unset/);
+  const other = await flagsOf({ name: "other", by: "schedule", permission: "ask" });
+  assert.doesNotMatch(other, /--permission-mode/);
+  assert.match(other, /memory env: unset/);
+});

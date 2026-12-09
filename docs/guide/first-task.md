@@ -79,6 +79,18 @@ manager its lockfile names; `cargo test`, `go test ./...` or
 one on your `PATH`). `.sochen.json` can also name the dev server **Run**
 starts: `{ "test": "pnpm test", "run": "pnpm dev --port $PORT" }`.
 
+**It runs only a command you approved.** An agent can edit `.sochen.json`
+or the `package.json` test script in its worktree, and your tests run
+outside any sandbox, as you. So the first time Sochen Board finds a test
+command for a repo, and again whenever it changes (the line, the script
+behind `pnpm test`, or the folder it runs in), it does not run it. It
+adds an item to **Needs you** with the exact command: **Run it** (`A`) or
+**Don't run** (`D`). Until you answer, the turn reads "tests not run: the
+test command needs your OK", which is neither green nor red, and the next
+queued prompt waits. Your answer is kept per repo in Sochen Board's own
+data folder, never in the repo, and is asked in the window only. After an
+update from a version that ran tests without asking, each repo asks once.
+
 ## Finishing
 
 When the task is done and green, **Merge** brings it into the branch you

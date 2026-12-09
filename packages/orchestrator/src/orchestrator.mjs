@@ -224,6 +224,8 @@ export class Orchestrator extends EventEmitter {
    *   how agent steps reach agents; FleetRunner in the app
    * @param {{ now(): number, setTimeout(fn: () => void, ms: number): unknown, clearTimeout(t: unknown): void }} [options.clock]
    * @param {(cwd: string, opts: object) => Promise<object|null>} [options.verify] the test gate's runner
+   * @param {{ check(repo: string, command: object): "approved" | "declined" | "pending" }} [options.testTrust]
+   *   which test command the person approved per repo; a gate runs no other (engine/test-trust.mjs)
    * @param {() => boolean} [options.canStart] false holds new and resumed runs (on battery, say)
    * @param {{ pausedFor(agent: string): null | { kind: string, until: string | null, reason: string } }} [options.planLimits]
    *   the agents' plan limits as they report them: an agent step whose agent is
@@ -242,6 +244,7 @@ export class Orchestrator extends EventEmitter {
     runner = null,
     clock = systemClock,
     verify = verifyRepo,
+    testTrust = null,
     agents = knownAgents(),
     policyOf = policyFor,
     accountOf = agentFamily,
@@ -266,6 +269,7 @@ export class Orchestrator extends EventEmitter {
     this.runner = runner;
     this.clock = clock;
     this.verify = verify;
+    this.testTrust = testTrust;
     this.agents = agents;
     // Which agents may run with no one at the keyboard (agent-policy.mjs).
     this.policyOf = policyOf;
@@ -1802,7 +1806,10 @@ const EFFECTS = {
       const { step, run } = found;
       const cwd = this.cwdOf(run, step);
       const tree = await treeOf(cwd);
-      const command = step.spec.command ?? (await testCommandFor(cwd))?.line ?? null;
+      // The step's own command is the workflow file's (the repo's), the other the repo's files: both are
+      // the agent's to edit in a worktree, so verify runs either only once the person approved it.
+      const resolved = step.spec.command ? { line: step.spec.command, source: "workflow" } : await testCommandFor(cwd);
+      const command = resolved?.line ?? null;
       if (!command) {
         return { tree, suite: null, cached: false, result: { verdict: "unknown", reason: 'no test command found; give the repo a .sochen.json with { "test": "…" }' } };
       }
@@ -1812,12 +1819,13 @@ const EFFECTS = {
       if (cached) {
         return { tree, suite, cached: true, result: { verdict: cached.verdict, reason: cached.reason, counts: json(cached.counts), outputTail: cached.output_tail, line: cached.command } };
       }
-      const result = (await this.verify(cwd, { command, ...(step.spec.timeoutMs ? { timeoutMs: step.spec.timeoutMs } : {}) }))
+      const result = (await this.verify(cwd, { command, source: resolved.source, ...(resolved.script ? { script: resolved.script } : {}), repo: run.repo, trust: this.testTrust, ...(step.spec.timeoutMs ? { timeoutMs: step.spec.timeoutMs } : {}) }))
         ?? { verdict: "unknown", reason: "the test command could not be run" };
       return { tree, suite, cached: false, result: { ...result, line: result.line ?? command }, receipt: { tree, verdict: result.verdict } };
     },
     apply({ attemptId }, { tree, suite, cached, result }) {
-      if (suite && !cached) {
+      // A command that was not run says nothing about the tree: nothing to remember.
+      if (suite && !cached && result.verdict !== "unapproved") {
         this.sql(
           `INSERT INTO gate_results (tree_sha, suite, verdict, reason, command, counts, output_tail, duration_ms, run_id, step, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1832,6 +1840,12 @@ const EFFECTS = {
       this.event("gate", run.id, { step: step.name, verdict: result.verdict, reason: result.reason, tree, cached });
       const output = { verdict: result.verdict, reason: result.reason ?? null, tree, cached, command: result.line ?? null };
       if (result.verdict === "green") return this.succeed(a, output);
+      // Not run for want of the person's OK on the command: nothing to fix, and nothing a fix step could do about it.
+      if (result.verdict === "unapproved") {
+        this.sql("UPDATE attempts SET output = ? WHERE id = ?").run(JSON.stringify(output), a.id);
+        this.sql("UPDATE steps SET output = ? WHERE id = ?").run(JSON.stringify(output), step.id);
+        return this.failAttempt(a, result.reason, { retry: false });
+      }
       // Red, or unclear (never green): the fix step tries again, or the run stops for you.
       const why = `tests ${result.verdict}: ${result.reason ?? "no reason given"}`;
       this.sql("UPDATE attempts SET output = ? WHERE id = ?").run(JSON.stringify(output), a.id);

@@ -10,19 +10,46 @@ import { useAct } from "../act";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip } from "../ui";
 import { HandoffAccept } from "../Handoff";
+import { SlackStart, useSlackCheck } from "../SlackMentions";
+import { requestSwitch } from "../Switch";
 
 /** Where an item opens: its run, Team, the inbox or its task. */
 const openOf = (item: NeedItem): Parameters<Navigate>[0] =>
-  item.source === "run" ? { route: "workflows", runId: item.id } : item.source === "team" ? { route: "team" } : item.source === "inbox" ? { route: "inbox" } : { route: "task", taskId: item.id };
+  item.source === "run" ? { route: "workflows", runId: item.id } : item.source === "team" ? { route: "team" } : item.source === "inbox" ? { route: "inbox" } : item.source === "testcmd" || item.source === "slack" ? { route: "needs" } : { route: "task", taskId: item.id };
 
 function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; user: string | null; go: Navigate; replyRef: React.RefObject<HTMLInputElement | null>; acceptRef: React.RefObject<HTMLButtonElement | null> }) {
   const { act, error, busy } = useAct();
   const [text, setText] = useState("");
   useEffect(() => setText(""), [item.key]);
+  // A question about a tab the person handed over: its buttons wake after a moment, nothing is focused, and no letter key answers it.
+  const [woke, setWoke] = useState(!item.guarded);
+  useEffect(() => {
+    setWoke(!item.guarded);
+    if (!item.guarded) return;
+    const t = setTimeout(() => setWoke(true), 1200);
+    return () => clearTimeout(t);
+  }, [item.key, item.guarded]);
   const agent = item.agentLabel ?? item.meta.split(" · ")[0];
   const risky = item.actions.some((a) => a.risky);
   const needsText = item.actions.some((a) => a.needsText);
   const open = () => go(openOf(item));
+  // A Slack message held for Deliver is looked at once in Slack, to say if it was edited since it came in.
+  useSlackCheck(item.slack ? item.id : null);
+  // A mention that would start a task: the thread to tick, a repo and an agent, and the prompt, all in view.
+  if (item.kind === "slack-start") {
+    return (
+      <section className="decision" aria-label="Decision" aria-live="polite">
+        <div className="row">
+          <AgentChip label="Slack" />
+          <span className="muted">{item.meta}{item.since ? ` · ${ago(item.since)} ago` : ""}</span>
+        </div>
+        <h2>{item.title}</h2>
+        {item.chips.length > 0 && <div className="chips">{item.chips.map((c) => <Chip key={c.text} tone={c.tone}>{c.text}</Chip>)}</div>}
+        {item.note && <p className="muted" style={{ margin: 0 }}>{item.note}</p>}
+        <SlackStart id={item.id} go={go} acceptRef={acceptRef} />
+      </section>
+    );
+  }
   // A handoff is accepted with a choice of repo and agent, and its first prompt in view.
   if (item.kind === "team-handoff") {
     return (
@@ -53,7 +80,7 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
           {item.failing.map((f) => <span key={f}><span className="x" aria-hidden="true">✗</span>{f}</span>)}
         </div>
       )}
-      {item.kind === "permission" && <div className="cmdline">{item.command}</div>}
+      {(item.kind === "permission" || item.kind === "testcmd" || item.kind === "browserform") && <div className="cmdline" style={{ whiteSpace: "pre-wrap" }}>{item.command}</div>}
       {item.detail && item.kind !== "held" && <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{item.detail}</p>}
       {item.queue.length > 0 && (
         <div className="label">
@@ -64,6 +91,7 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
         </div>
       )}
       {item.note && <p className="muted" style={{ margin: 0 }}>{item.note}</p>}
+      {item.kind === "testcmd" && <p className="muted" style={{ margin: 0 }}>Run it lets this exact command run after each turn in this repo. Don't run keeps your tests off; you are asked again only if the command changes.</p>}
       {item.kind === "permission" && <p className="muted" style={{ margin: 0 }}>One click is enough: this only lets your own agent carry on in its own folder.</p>}
       {(item.reply || needsText) && (
         <form
@@ -87,14 +115,17 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
         </form>
       )}
       <div className="decide-row">
+        {item.kind === "switch" && item.switch && (
+          <button className="btn primary" style={{ height: 34 }} onClick={() => { requestSwitch(item.id, item.switch!.to); open(); }}>Continue with {item.switch.toLabel}</button>
+        )}
         {item.actions.filter((a) => !a.needsText).map((a) => (
-          <button key={a.id} className={`btn ${a.primary ? "primary" : ""}`} style={{ height: 34 }} disabled={busy} onClick={() => act(item, a)}>
+          <button key={a.id} className={`btn ${a.primary ? "primary" : ""}`} style={{ height: 34 }} disabled={busy || !woke} tabIndex={item.guarded ? -1 : undefined} onClick={() => act(item, a)}>
             {a.label}
-            {a.primary && <kbd>A</kbd>}
+            {a.primary && !item.guarded && <kbd>A</kbd>}
           </button>
         ))}
-        <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>
-        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
+        {item.source !== "testcmd" && item.source !== "slack" && item.source !== "browserform" && item.source !== "cloudjob" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
+        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "slack" || item.source === "browserform" || item.source === "cloudjob" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </section>
@@ -128,6 +159,8 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector(".scrim")) return;
       if (!items.length) return;
+      // No key answers a question about a handed-over tab: a stray press must not approve it.
+      const guarded = Boolean(current?.guarded);
       const move = (d: number) => {
         const next = items[Math.min(items.length - 1, Math.max(0, index + d))];
         setPickedKey(next.key);
@@ -136,7 +169,8 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
       const key = e.key.toLowerCase();
       if (key === "j") move(1);
       else if (key === "k") move(-1);
-      else if (key === "a" && current?.kind === "team-handoff") acceptRef.current?.click();
+      else if (guarded && (key === "a" || key === "d")) return;
+      else if (key === "a" && (current?.kind === "team-handoff" || current?.kind === "slack-start")) acceptRef.current?.click();
       else if (key === "a" && current) {
         const a = current.actions.find((x) => x.primary && !x.needsText);
         if (a) act(current, a);
@@ -191,7 +225,7 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
             >
               <span className={`mark ${["held", "red", "stopped"].includes(item.kind) ? "failed" : item.source === "stored" ? "idle" : "needs"}`} aria-hidden="true" />
               <span className="grow" style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                <span className="t ellipsis">{item.kind === "permission" ? `${item.name}: ${item.command}` : item.name}</span>
+                <span className="t ellipsis">{item.kind === "permission" || item.kind === "testcmd" ? `${item.name}: ${item.command}` : item.name}</span>
                 <span className="m ellipsis">{item.meta}</span>
               </span>
               <span className={`st ${item.state}`}>{item.state}</span>

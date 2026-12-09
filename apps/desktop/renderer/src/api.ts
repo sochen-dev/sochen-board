@@ -3,7 +3,8 @@ import type { ThreadLog, ThreadMessage } from "../../shared/thread-ops.mjs";
 
 export type { CellView, PartView, ThreadLog, ThreadMessage } from "../../shared/thread-ops.mjs";
 
-export type Verdict = "green" | "red" | "unknown";
+/** "unapproved": the repo's test command was not run, because the person has not OK'd it. Never green. */
+export type Verdict = "green" | "red" | "unknown" | "unapproved";
 export type Permission = "read-only" | "ask" | "edits";
 
 export interface TestRun {
@@ -29,6 +30,39 @@ export interface RunState {
 export interface PlanItem {
   content: string;
   status?: string;
+}
+
+export interface SwitchOffer {
+  kind: "out" | "back";
+  from: { id: string; label: string };
+  to: string;
+  until?: string | null;
+  window?: string | null;
+  choices: { id: string; label: string; limited: boolean }[];
+  text: string;
+}
+
+export interface SwitchMode {
+  id: Permission;
+  label: string;
+  note: string | null;
+  /** Codex cannot ask: this mode is "as it was", in its sandbox, and says so. */
+  noAsk: boolean;
+  same: boolean;
+}
+
+/** What the switch preview shows: who may take the task, in which mode, and the handoff as it would go. */
+export interface SwitchPreview {
+  from: { id: string; label: string };
+  targets: { id: string; label: string; limited: boolean; options: SwitchMode[] }[];
+  to: string;
+  permission: Permission;
+  current: Permission;
+  mustStop: boolean;
+  why: { kind: "limit" | "back" | "choice"; until?: string | null; window?: string | null };
+  handoff: { text: string; size: number; cut: string | null; cap: number };
+  steering: { action: "create" | "prepend"; file: string; after: string; diff: string; where: string } | null;
+  worktree: boolean;
 }
 
 export interface Session {
@@ -79,6 +113,10 @@ export interface Session {
   merged: string | null;
   model: string | null;
   permission?: Permission;
+  /** Set when the task moved to another agent: who it came from, when, and the limit that was hit. */
+  switchedFrom?: { agent: string; label: string; at: string; limit: { window: string | null; resetsAt: string | null } | null } | null;
+  /** The offer to move the task: its agent hit a usage limit ("out"), or the first agent is back ("back"). */
+  switchOffer?: SwitchOffer;
   costUsd?: number | null;
   lastPrompt: string | null;
   lastReply: string | null;
@@ -353,13 +391,17 @@ export interface Settings {
   pushRepos?: string[];
 }
 
-/** The update check (main/updates.mjs). Off, or not answered yet, it sends nothing. */
+/** The daily update check (main/updates.mjs): on unless the person said no; nothing is sent before the first-run notice. */
 export interface UpdateStatus {
-  choice: boolean | null;
+  choice: boolean;
+  /** This copy checks at all (installed copies); `supported` is the narrower: it can also install by itself. */
+  checks: boolean;
+  /** A .deb, .rpm or portable copy: told that a new version exists, with a link, nothing downloaded. */
+  manual: boolean;
   supported: boolean;
   kind: "nsis" | "appimage" | null;
   reason: string | null;
-  status: "unsupported" | "unanswered" | "off" | "idle" | "checking" | "downloading" | "ready" | "current" | "error";
+  status: "unsupported" | "notice" | "off" | "idle" | "checking" | "downloading" | "ready" | "available" | "current" | "error";
   version: string | null;
   percent: number | null;
   error: string | null;
@@ -399,15 +441,17 @@ export type Tone = "pass" | "failed" | "plain" | "needs" | "working";
 /** One thing waiting on the person, with what can be done about it. */
 export interface NeedItem {
   key: string;
-  source: "task" | "run" | "stored" | "team" | "inbox";
+  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "browserform" | "cloudjob" | "slack";
   id: string;
   name: string;
   step?: string;
-  kind: "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question";
+  /** For a limit hit: the agent to continue with (the one click opens the switch preview). */
+  switch?: { kind: "out" | "back"; to: string; toLabel: string };
+  kind: "switch" | "testcmd" | "browserform" | "cloudjob" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start";
   tier: number;
   since: string | null;
   title: string;
-  /** For a permission: the command or edit it asks about. */
+  /** For a permission or a test command: the command or edit it asks about. */
   command?: string;
   meta: string;
   detail: string | null;
@@ -422,6 +466,12 @@ export interface NeedItem {
   note: string | null;
   failing: string[];
   queue: string[];
+  /** Answered in the main window only: never from the tray, the pill or a notification. */
+  windowOnly?: boolean;
+  /** A question about a handed-over tab: buttons wake after a moment, no shortcut key answers it. */
+  guarded?: boolean;
+  /** A message that came from a Slack mention. */
+  slack?: boolean;
 }
 
 export interface DigestItem {
@@ -526,6 +576,8 @@ export interface PatchStats {
 export interface HandoffDraft {
   title: string;
   summary: string;
+  /** Why the summary is blank: the task read a handed-over tab, so its own words are left out. */
+  held?: string;
   prompt: string | null;
   diff: PatchStats;
   repo: { name: string; base: string } | null;
@@ -745,6 +797,8 @@ export interface AppState {
   platform: string;
   /** This copy's version, from its package. */
   appVersion: string;
+  /** When this copy was built and how many days ago (null from source); read from the app itself, no network. */
+  build: { builtAt: string | null; ageDays: number | null; oldAfterDays: number };
   window: { maximized: boolean };
 }
 
@@ -939,7 +993,7 @@ export interface ThreadPart {
 }
 
 export interface Thread {
-  cells: { prompt: string; promptAt?: string; parts: ThreadPart[]; stopReason?: string; steer?: "after-stop" }[];
+  cells: { prompt: string; promptAt?: string; parts: ThreadPart[]; stopReason?: string; steer?: "after-stop"; agent?: string; model?: string }[];
   plan: PlanItem[] | null;
   model: string | null;
   total: number;
@@ -1027,9 +1081,238 @@ export type Proof =
   | { kind: "typed"; challenge: string; text: string };
 
 export type Go = { route?: Route; taskId?: string; runId?: string };
-export type Route = "timeline" | "needs" | "inbox" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "integrations" | "factory" | "settings" | "new";
+export type Route = "timeline" | "needs" | "inbox" | "threads" | "task" | "workflows" | "repos" | "team" | "accounts" | "integrations" | "factory" | "settings" | "new" | "browser";
+
+export type SlackKind = "member" | "guest" | "external" | "bot" | "unknown";
+export interface SlackPreview {
+  id: string;
+  workspace: string | null;
+  channel: { id: string; name: string | null; shared: boolean | null };
+  permalink: string | null;
+  truncated: boolean;
+  messages: { ts: string; name: string; kind: SlackKind; text: string; files: string[]; tick: boolean }[];
+}
+export interface SlackTask {
+  attached: boolean;
+  channel?: string;
+  shared?: boolean | null;
+  permalink?: string | null;
+  count?: number;
+  auto?: boolean;
+  autoAllowed?: boolean;
+  over?: boolean;
+  result?: { status: string; tests: { passed: number; failed: number } | null; url: string | null; text: string } | null;
+  summary?: string | null;
+}
+
+/** The listener for Slack mentions, as Settings shows it. Never a token. */
+export interface SlackApp {
+  keyring: { ok: boolean; weak?: boolean; fallback?: boolean; reason: string | null };
+  hasToken: boolean;
+  listen: boolean;
+  /** Slack is connected with a bot token (xoxb-), which mentions need. */
+  bot: boolean;
+  socket: { status: "off" | "connecting" | "connected" | "refused" | "error"; reason: string | null; connections: number | null; since: string | null };
+  link: { userId: string | null; pending: boolean };
+}
+/** One mention that would start a task: the thread as the preview shows it, and what may be started. */
+export interface SlackOffer {
+  offer: { id: string; author: { name: string; kind: SlackKind }; mentionTs: string; thread: Omit<SlackPreview, "id"> & { id: null } };
+  repos: { path: string; name: string }[];
+  agents: { id: string; label: string; use: string; permissions: string[] }[];
+  defaultAgent: string | null;
+}
+export interface SlackStatusView {
+  attached: boolean;
+  allowed?: boolean;
+  on?: boolean;
+  posted?: boolean;
+}
 
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
+
+/** Sochen Cloud (main/cloud.mjs): the connection, the cloud computer and the terminal. No token ever reaches a window. */
+export interface CloudTerminal {
+  open: boolean;
+  mode: "view" | "control" | null;
+  status: "connecting" | "open" | "cut" | "closed";
+  note: string | null;
+}
+export interface CloudView {
+  enabled: boolean;
+  connected: boolean;
+  connectedAt: string | null;
+  keyring: { ok: boolean; weak?: boolean; fallback?: boolean; reason: string | null };
+  terminal: CloudTerminal;
+}
+export interface CloudCredits {
+  credits: number;
+  plan: string;
+  spent_today: number;
+  spent_today_with_running: number;
+  daily_cap: number;
+}
+export interface CloudComputer {
+  exists: boolean;
+  /** none, creating, running, sleeping, stopped. */
+  state: string;
+  idle_stop_minutes: number;
+}
+export type CloudTerminalEvent = { type: "data"; bytes: Uint8Array } | { type: "state"; terminal: CloudTerminal };
+
+/** The in-app browser (main/browser.mjs). Main owns the tabs; the page draws the interface and sends what the person did. */
+export interface BrowserTab {
+  id: number;
+  title: string;
+  url: string;
+  /** The real origin of the page, as a prompt shows it: "slack.com", "localhost:3000". */
+  origin: string;
+  secure: boolean;
+  loading: boolean;
+  pinned: boolean;
+  /** Not loaded: it loads when shown. */
+  discarded: boolean;
+  canBack: boolean;
+  canForward: boolean;
+  audible: boolean;
+  popup: boolean;
+  pip: boolean;
+  fullscreen: boolean;
+  focused: boolean;
+  find: { matches: number; ordinal: number } | null;
+  /** A page the app draws in place of the site: an error, a blocked address, an http site waiting for a yes. */
+  page: { kind: "error" | "blocked" | "http" | "age"; title?: string; message?: string; detail?: string; url?: string; origin?: string } | null;
+}
+export interface BrowserPrompt {
+  id: string;
+  kind: "permission" | "download" | "external" | "screen";
+  tabId: number;
+  origin?: string;
+  top?: string;
+  embedded?: boolean;
+  kinds?: string[];
+  labels?: string[];
+  name?: string;
+  size?: number | null;
+  risky?: boolean;
+  scheme?: string;
+  url?: string;
+  audio?: boolean;
+  choices?: { id: string; name: string; thumb: string | null }[];
+  board?: { id: string; name: string; thumb: string | null }[];
+}
+export interface BrowserSettings {
+  searchEngine: string;
+  searchCustom: string | null;
+  discardMinutes: number;
+  maxTabs: number;
+  pinned: string[];
+  dockWidth: number;
+}
+/** The tabs agents drive on their own (main/agent-browser.mjs): one group per task, apart from the person's own tabs. */
+export interface AgentTab {
+  id: number;
+  title: string;
+  url: string;
+  origin: string;
+  secure: boolean;
+  loading: boolean;
+  discarded: boolean;
+  popup: boolean;
+  waiting: boolean;
+  /** A tab the person handed to the task: they sign in there and can type in it. */
+  handover?: boolean;
+}
+export interface AgentTask {
+  taskId: string;
+  name: string;
+  agent: string | null;
+  /** The person stopped it: the task's tabs are closed and its browser tools refuse until it is let back on. */
+  stopped: boolean;
+  tabs: AgentTab[];
+}
+export interface AgentBrowserSettings {
+  devServer: boolean;
+  publicSites: boolean;
+  deniedSites: string[];
+  /** Handovers can only be made stricter here: switched off, or a shorter cap or pause (never longer than 30 and 5 minutes). */
+  handover: { off: boolean; minutes: number; idleMinutes: number };
+}
+/** A tab the person handed to one task. `state`: signin (not armed), armed, paused, ending (sign-out offer), ended. */
+export interface HandoverInfo {
+  id: string;
+  taskId: string;
+  state: "starting" | "signin" | "armed" | "paused" | "ending" | "ended";
+  origin: string | null;
+  startUrl: string;
+  tabId: number | null;
+  pauseReason: string | null;
+  armedAt: string | null;
+  endsAt: string | null;
+  idleAt: string | null;
+  arms: number;
+  reads: number;
+  chars: number;
+  charsCap: number;
+  signOut: { url: string; via: string; until: string } | null;
+  note: string | null;
+  endReason: string | null;
+}
+export interface HandoverView {
+  /** False on a system where handovers are not offered (or switched off). */
+  available: boolean;
+  /** The one sentence a system that cannot do it shows, and nothing else. */
+  refusal: string | null;
+  keys: number;
+  offers: { taskId: string; name: string; refusal: string | null }[];
+  live: HandoverInfo[];
+  ended: HandoverInfo[];
+  cap: string[];
+}
+/** "What was done in your name": every action in a handed-over tab, and what page text went to the agent's vendor. */
+export interface HandoverRecord {
+  empty: boolean;
+  entries?: { at: string; handover: string; op: string; target?: string; url?: string; ok: boolean; approvedBy: string; chars?: number; typed?: number; why?: string }[];
+  reads?: number;
+  chars?: number;
+  vendor?: string;
+}
+/** What a task's browser handed its agent: sizes and places only. It goes on to the agent's vendor with the rest of the conversation. */
+export interface AgentRecord {
+  empty: boolean;
+  agent: string | null;
+  reads?: number;
+  actions?: number;
+  pictures?: number;
+  refused?: number;
+  textChars?: number;
+  pictureBytes?: number;
+  sites?: { origin: string; n: number }[];
+  recent?: { at: string; op: string; url: string; chars: number; pictureBytes: number; ok: boolean }[];
+}
+export interface AgentBrowserView {
+  settings: AgentBrowserSettings;
+  builtIn: string[];
+  handover: HandoverView | null;
+  /** Per task, how much the browser has handed its agent (the page for it is the task's Browser tab). */
+  records: Record<string, { reads: number; actions: number; pictures: number; textChars: number }>;
+  tasks: AgentTask[];
+}
+export interface BrowserView {
+  /** The agents' tabs, a separate group from the tabs above. */
+  agent: AgentBrowserView;
+  active: number | null;
+  tabs: BrowserTab[];
+  prompts: BrowserPrompt[];
+  notices: { id: string; kind: "private"; tabId: number; site: string | null; host: string; reason: string }[];
+  downloads: { id: string; name: string; size: number | null; origin?: string; risky?: boolean; state: "asking" | "saving" | "done" | "failed" | "cancelled"; received: number; error?: string }[];
+  age: { state: "ok" | "warn" | "block"; days: number | null; warnAfterDays: number; overridden?: boolean };
+  settings: BrowserSettings;
+  engines: { id: string; label: string }[];
+  remembered: { key: string; kind: string; origin: string; top: string; value: "allow" | "deny" }[];
+  allowed: { http: string[]; sites: string[] };
+}
+export type BrowserUi = "address" | "find" | "new-tab" | "toggle";
 
 export interface Bridge {
   state(): Promise<AppState>;
@@ -1037,9 +1320,9 @@ export interface Bridge {
   subscribe(view: "full" | "panel" | "pill"): Promise<Partial<AppState> | null>;
   /** Needs you in full: windows are sent only its top. */
   needsAll(): Result<{ needs: NeedItem[] }>;
-  start(spec: { agent: string; cwd: string; prompt: string; name?: string | null; queue?: string[]; worktree?: boolean; branch?: string | null; model?: string | null; permission?: Permission; attachments?: string[]; source?: SourceRef | null }): Result<{ session: Session }>;
+  start(spec: { agent: string; cwd: string; prompt: string; name?: string | null; queue?: string[]; worktree?: boolean; branch?: string | null; model?: string | null; permission?: Permission; attachments?: string[]; source?: SourceRef | null; slackAttach?: string | null }): Result<{ session: Session }>;
   answer(id: string, optionId: string, text?: string): Result;
-  prompt(id: string, text: string): Result<{ sent?: boolean; queued?: boolean }>;
+  prompt(id: string, text: string, opts?: { slackAttach?: string | null }): Result<{ sent?: boolean; queued?: boolean }>;
   comment(id: string, comment: { path: string; line: number | null; text: string; code?: string }): Result<{ sent?: boolean; queued?: boolean }>;
   enqueue(id: string, text: string): Result;
   /** Into the running turn ("now"), or stop it and send next ("stop"). */
@@ -1073,7 +1356,7 @@ export interface Bridge {
   threadOpen(id: string): Result<{ thread: ThreadLog }>;
   threadClose(id: string): Promise<unknown>;
   diff(id: string): Result<{ base: string; files: DiffFile[]; truncated: boolean }>;
-  confirmBegin(request: { action: "merge" | "runApprove"; id: string; step?: string }): Result<Challenge>;
+  confirmBegin(request: { action: "merge" | "runApprove" | "handoverStart" | "handoverArm"; id: string; step?: string; url?: string }): Result<Challenge>;
   passkeyAddBegin(): Result<Challenge>;
   passkeyAdd(proof: Proof): Result<{ next?: Challenge; added?: string }>;
   act(key: string, actionId: string, payload?: { text?: string; proof?: Proof; option?: string }): Result;
@@ -1134,6 +1417,40 @@ export interface Bridge {
   sendTestPost(id: string): Result;
   browseSource(id: string, source: string, params?: Record<string, string>): Result<{ items: SourceItem[] }>;
   sourceItem(id: string, source: string, ref: string): Result<{ prompt: string; source: SourceRef; label: string }>;
+  /** Reads a pasted Slack thread link for the preview. Sends nothing to any agent. */
+  slackPreview(link: string): Result<{ preview: SlackPreview }>;
+  /** The person's ticks: the thread's text is kept in the main process and named by `attachId`. */
+  slackConfirm(previewId: string, ticked: string[]): Result<{ attachId: string; count: number; shared: boolean | null }>;
+  slackTask(id: string): Result<{ slack: SlackTask }>;
+  slackPostResult(id: string): Result<{ text: string }>;
+  slackPostSummary(id: string, text: string): Result<{ text: string }>;
+  slackAuto(id: string, on: boolean): Result;
+  cloud(): Result<{ cloud: CloudView }>;
+  cloudConnect(): Result<{ cloud: CloudView }>;
+  cloudDisconnect(): Result<{ cloud: CloudView }>;
+  cloudCredits(): Result<{ credits: CloudCredits }>;
+  cloudComputer(): Result<{ computer: CloudComputer }>;
+  cloudStart(): Result<{ computer: object }>;
+  cloudStop(): Result<{ computer: object }>;
+  /** Opens the terminal: "view" first; "control" only from the person's click. */
+  cloudTerminalOpen(mode: "view" | "control", cols: number, rows: number): Result<{ terminal: CloudTerminal }>;
+  cloudTerminalInput(data: string): Result<{ sent: boolean }>;
+  cloudTerminalResize(cols: number, rows: number): Result<{ sent: boolean }>;
+  cloudTerminalClose(): Result;
+  cloudOpenLink(url: string): Result<{ opened: boolean }>;
+  onCloudTerminal(fn: (event: CloudTerminalEvent) => void): () => void;
+  slackApp(): Result<{ app: SlackApp }>;
+  slackAppToken(token: string): Result<{ app: SlackApp }>;
+  slackAppListen(on: boolean): Result<{ app: SlackApp }>;
+  slackAppRemove(): Result<{ app: SlackApp }>;
+  slackOffer(id: string): Result<SlackOffer>;
+  slackOfferStart(spec: { id: string; repo: string; agent: string; prompt: string; permission: string | null; ticked: string[] }): Result<{ taskId: string }>;
+  slackCheck(id: string): Result<{ edited: boolean }>;
+  slackLinkBegin(userId: string): Result<{ sent: boolean }>;
+  slackLinkConfirm(code: string): Result<{ userId: string }>;
+  slackLinkClear(): Result;
+  slackStatus(id: string): Result<{ status: SlackStatusView }>;
+  slackStatusSet(id: string, on: boolean): Result;
   teamCreate(spec: { server: string; teamName: string; name: string }): Result;
   teamJoin(spec: { code: string; name: string }): Result;
   teamName(name: string): Result;
@@ -1150,6 +1467,10 @@ export interface Bridge {
   teamSavePatch(id: string): Result<{ saved: string | null }>;
   teamCopyResult(id: string): Result;
   reviewLocal(taskId: string, agent: string): Result<{ taskId: string }>;
+  switchPreview(taskId: string, spec: { to?: string; permission?: Permission; note?: string }): Result<{ preview: SwitchPreview }>;
+  switchTask(taskId: string, spec: { to: string; permission: Permission; text: string; stop?: boolean; ack?: boolean }): Result<{ session: Session }>;
+  switchDismiss(taskId: string, agent: string): Result<unknown>;
+  steeringApply(taskId: string): Result<unknown>;
   handoffDraft(taskId: string): Result<{ draft: HandoffDraft }>;
   handoffSend(taskId: string, spec: { to: string; title: string; summary: string; note: string; parts: Record<"summary" | "diff" | "repo" | "note" | "prompt", boolean> }): Result<{ request: TeamRequest }>;
   handoffGet(id: string): Result<HandoffDetails>;
@@ -1162,6 +1483,21 @@ export interface Bridge {
   updatesChoose(on: boolean): Result;
   updatesCheck(): Result<{ checked: boolean }>;
   updatesRestart(): Result<{ restarted: boolean }>;
+  browserState(): Result<{ view: BrowserView }>;
+  browserOpen(): Result<{ view: BrowserView }>;
+  browserDo(spec: { action: string; id?: number; text?: string; on?: boolean; forward?: boolean; next?: boolean; notice?: string; download?: string; key?: string }): Result<{ id?: number }>;
+  browserBounds(rect: { x: number; y: number; width: number; height: number; visible: boolean }): Result;
+  browserAnswer(spec: { id: string; choice: string }): Result;
+  browserSettings(patch: Partial<BrowserSettings>): Result;
+  browserHistory(): Result<{ history: { url: string; title: string; at: string }[] }>;
+  agentBrowserDo(spec: { action: "stop" | "resume" | "close"; taskId: string; tabId?: number }): Result;
+  agentBrowserRecord(taskId: string): Result<{ record: AgentRecord }>;
+  handoverStart(spec: { taskId: string; url: string; proof: Proof }): Result<{ handover: HandoverInfo }>;
+  handoverArm(spec: { id: string; proof: Proof }): Result<{ handover: HandoverInfo }>;
+  handoverDo(spec: { action: "stop" | "takeBack" | "signOut" | "pause"; id: string; yes?: boolean }): Result;
+  handoverRecord(taskId: string): Result<{ record: HandoverRecord }>;
+  agentBrowserBounds(rect: { x: number; y: number; width: number; height: number; visible: boolean; tabId?: number }): Result;
+  agentBrowserSettings(patch: Partial<AgentBrowserSettings>): Result;
   panelHeight(height: number): void;
   openFull(go?: Go): void;
   openPanel(): void;
@@ -1175,6 +1511,7 @@ export interface Bridge {
   onState(fn: (state: Partial<AppState>) => void): () => void;
   onThread(fn: (msg: ThreadMessage) => void): () => void;
   onGo(fn: (go: Go) => void): () => void;
+  onBrowser(fn: (msg: { view: BrowserView; ui?: BrowserUi; watch?: { taskId: string; tabId: number } }) => void): () => void;
   onWindow(fn: (w: { maximized: boolean; focused: boolean }) => void): () => void;
 }
 

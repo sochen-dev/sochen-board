@@ -65,7 +65,11 @@ agent. Read them before your first change.
   `handoff.mjs` (what a handoff carries, and the prompt it starts with).
   The inbox is `inbox.mjs` (who may make an agent act, delivery between
   turns, events in the store) and `inbox-mcp.mjs` (its tools for launched
-  agents: MCP over HTTP on 127.0.0.1, a token per task). The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
+  agents: MCP over HTTP on 127.0.0.1, a token per task). Slack @mentions are
+  `slack-socket.mjs` (the Socket Mode listener, one per Slack app),
+  `slack-mentions.mjs` (offers to start a task, the owner's link) and
+  `slack-status.mjs` (one edited status line per bound task, fixed fields);
+  a mention reaches a task only through `inbox.mjs` `receiveSlack`. The icon is drawn from `main/mark.mjs`; `pnpm --filter desktop
   icons` writes every icon file from it.
 
 - `crates/pagefault` (Rust, the root `Cargo.toml` workspace with a
@@ -120,10 +124,11 @@ Node). Use the pnpm version pinned in `package.json`
   person connected, with their token, through `@sochen/integrations`;
   integration tokens are kept with `safeStorage` in `secrets.mjs`, never
   in settings, the store, a window or a log. And the update check
-  (`main/updates.mjs`): only after the person said yes, at most once a
-  day, only to GitHub Releases, with no ID; electron-updater is not even
-  loaded until then, and its session drops every header but a few plain
-  ones and refuses every other host.
+  (`main/updates.mjs`): on by default, off for anyone who said no, and
+  only after the first-run notice has been shown; at most once a day,
+  only to GitHub Releases, with no ID; electron-updater is not even
+  loaded while it is off, and its session drops every header but a few
+  plain ones and refuses every other host.
 - **Never touch anyone's login.** Agents run as the user's own,
   unmodified CLIs. Never read, store or forward their tokens. A launched
   agent gets only its own key variables (`apiKeyEnv` in API-key mode,
@@ -140,6 +145,16 @@ Node). Use the pnpm version pinned in `package.json`
   (`mergeFlags` in `main/handoff.mjs`, from the worktree's whole diff)
   before the passkey. A new kind of file that runs code goes in
   `pathReasons` there, with a test.
+- **The test command is a trust boundary.** `verify.mjs` runs the repo's
+  test command after every turn, outside any sandbox, and an agent can
+  edit where it comes from (`.sochen.json`, the package.json scripts). It
+  runs only a command the person approved for that repo
+  (`test-trust.mjs` in the engine; the answer is kept by
+  `main/test-trust.mjs` in the app's data folder, keyed by the repo's own
+  path, never by the worktree), and asks again when the resolved command,
+  the script behind it or its folder changes. Until then the verdict is
+  `unapproved`: not green, not red, and the queue holds. Anything new that
+  runs the repo's test command passes `repo` and `trust` to `verifyRepo`.
 - **Never run a repo's hooks from an agent's worktree on the person's
   behalf.** A worktree is the agent's, and a hook in it (`.husky/`, any
   `core.hooksPath` in the tree) is code it could have rewritten. Git

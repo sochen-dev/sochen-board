@@ -94,3 +94,41 @@ test("a queued prompt can be rewritten and moved, and an empty one is refused", 
   assert.throws(() => s.editQueued(5, "x"), /no such queued prompt/);
   assert.throws(() => s.moveQueued(0, 3), /no such queued prompt/);
 });
+
+test("tests not run for want of the person's OK never count as green: the queue holds and says so", async () => {
+  const unapproved = { verdict: "unapproved", reason: "tests not run: the test command needs your OK", counts: null };
+  const { s, sent } = sessionWith({ verified: unapproved });
+  s.queue.push("then add a test");
+  s.prompt("fix the bug");
+  await settle();
+  assert.deepEqual(sent, ["fix the bug"]);
+  assert.equal(s.queue.length, 1);
+  assert.equal(s.held.reason, "tests not run: the test command needs your OK");
+  assert.equal(attention(s.snapshot()).tier, 0);
+});
+
+test("without a queue, a turn whose tests were not run reads as 'not run', not as ready", async () => {
+  const { s } = sessionWith({ verified: { verdict: "unapproved", reason: "tests not run: the test command needs your OK", counts: null } });
+  s.prompt("fix the bug");
+  await settle();
+  const a = attention(s.snapshot());
+  assert.equal(a.reason, "tests not run: the test command needs your OK");
+  assert.doesNotMatch(a.reason, /ready|green/);
+});
+
+test("once the person approves the command, the held turn is checked again and the queue goes on if green", async () => {
+  const { s, sent } = sessionWith({ verified: { verdict: "unapproved", reason: "tests not run: the test command needs your OK", counts: null } });
+  s.queue.push("then add a test");
+  s.prompt("fix the bug");
+  await settle();
+  assert.equal(sent.length, 1);
+  s.runVerify = async () => ({ verdict: "green", reason: "1/1 passed", counts: { total: 1, passed: 1, failed: 0 } });
+  assert.equal(await s.recheckTests(), true);
+  await settle();
+  assert.deepEqual(sent, ["fix the bug", "then add a test"]);
+  assert.equal(s.held, null);
+  // Nothing waits for an OK once the turn has a verdict of its own.
+  s.status = "done";
+  s.verified = { verdict: "green", reason: "1/1 passed", counts: { total: 1, passed: 1, failed: 0 } };
+  assert.equal(await s.recheckTests(), false);
+});

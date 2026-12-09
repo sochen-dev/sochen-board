@@ -2,7 +2,7 @@
  * Per-task UI state: where the person was in each task, kept in the
  * store so "Jump in" puts everything back, after a restart too.
  *
- *   tab        diff | terminal | preview | ci
+ *   tab        diff | terminal | preview | ci | browser
  *   scroll     the thread's scroll position, in pixels
  *   diffFile   the file the diff was at, and diffLine its line
  *   diffScroll the diff pane's scroll position
@@ -14,7 +14,7 @@
  * the person leaves the task, so typing a comment never floods the log.
  */
 
-const TABS = new Set(["diff", "terminal", "preview", "ci"]);
+const TABS = new Set(["diff", "terminal", "preview", "ci", "browser"]);
 const MAX_DRAFTS = 30;
 const MAX_TEXT = 8_000;
 const MAX_KEY = 600;

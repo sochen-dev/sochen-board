@@ -10,3 +10,4 @@ Thumbs.db
 *.tsbuildinfo
 *.log
 /target/
+apps/desktop/main/build-info.json

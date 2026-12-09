@@ -272,6 +272,43 @@ test("an inviter vouches again on its heartbeat, so a teammate that missed the v
   }
 });
 
+test("an inviter's vouch to repeat survives a heartbeat that comes before it has looked at the member list", async () => {
+  const relay = await relayOf();
+  const alice = member();
+  const bob = member();
+  try {
+    await alice.create({ server: relay.url, teamName: "Stale", name: "Alice" });
+    await bob.join({ code: (await alice.invite()).code, name: "Bob" });
+    await until("bob to hold the team key", () => currentKey(bob.data.team.keys));
+    const t = alice.data.team;
+    const mine = () => t.vouching?.find((v) => v.key === bob.me);
+    assert.ok(mine(), "alice will vouch for bob again");
+    // A heartbeat falls between letting bob in and the next look at the relay's list: the list alice holds is older than bob.
+    const sent = [];
+    const send = alice.send.bind(alice);
+    alice.send = (body, o) => (sent.push(body), send(body, o));
+    await alice.refreshMembers();
+    const listed = t.members;
+    assert.ok(listed.some((m) => m.key === bob.me));
+    t.members = listed.filter((m) => m.key !== bob.me);
+    mine().next = 0;
+    await alice.revouch();
+    assert.ok(mine(), "the record is still there: the list was stale, bob was not turned down");
+    assert.equal(sent.filter((b) => b.kind === "member" && b.key === bob.me).length, 0, "nothing is said for a key not listed yet");
+    // Once the list has bob, the next heartbeat vouches.
+    t.members = listed;
+    await alice.revouch();
+    assert.equal(sent.filter((b) => b.kind === "member" && b.key === bob.me).length, 1);
+    // A member no longer in the roster is dropped for good.
+    delete t.roster[bob.me];
+    await alice.revouch();
+    assert.equal(mine(), undefined);
+  } finally {
+    for (const x of [alice, bob]) x.stop();
+    await relay.close();
+  }
+});
+
 test("held messages queue per kind and per sender: a flood of unvouched hellos cannot push out a key wrap", () => {
   const t = member();
   t.hold({ seq: 1, from: "teammate", to: t.me, blob: "w2.wrap" }, "w");

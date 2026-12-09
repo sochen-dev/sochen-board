@@ -136,6 +136,19 @@ channel's messages. That needs a bot token (a webhook cannot read) with:
 Invite the app to the channel (`/invite`). The factory reads the channel
 at most once a minute and waits out Slack's rate limits as Slack asks.
 
+To attach a pasted thread to a task and post its result back (see
+[Slack threads in tasks](slack-threads.md)), a bot token (never a user
+token) needs `channels:history`, `groups:history`, `users:read` and
+`chat:write`; `channels:read` and `groups:read` are optional, to show the
+channel's name and whether another organisation shares it. The scopes
+widen what the stored token can read, so give it only to a workspace you
+mean it for.
+
+To let the app be @mentioned in a thread, the bot token also needs
+`app_mentions:read` and `im:write`, and the app needs Socket Mode and an
+app-level token; see [@Sochen in Slack](slack-mentions.md), which has a Slack
+app manifest.
+
 Webhook:
 
 1. Open [Your Apps](https://api.slack.com/apps) → **Create New App → From

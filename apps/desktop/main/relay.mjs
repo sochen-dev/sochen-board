@@ -12,6 +12,7 @@
  * local context server's summary, or nothing at all.
  */
 import { createServer } from "node:http";
+import { loopbackRefusal } from "./loopback-guard.mjs";
 
 const ROUTE = /^\/api\/fleet\/([\w-]+)\/ask(?:\/([\w-]+))?$/;
 const CONTEXT = /^\/api\/fleet\/([\w-]+)\/context$/;
@@ -25,6 +26,9 @@ export function startRelay(fleet, token) {
   const server = createServer(async (req, res) => {
     const json = (status, body) =>
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    // No browser page and no rebinding name gets to the token check at all.
+    const refusal = loopbackRefusal(req, server.address()?.port);
+    if (refusal) return json(403, { error: refusal });
     if (req.headers["x-sochen-token"] !== token) return json(403, { error: "forbidden" });
     const c = CONTEXT.exec(req.url ?? "");
     if (c && req.method === "POST") {

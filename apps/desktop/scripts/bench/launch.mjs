@@ -109,15 +109,18 @@ export async function prepare(root, { history = 0, pill = true } = {}) {
     JSON.stringify({ repos: [{ path: repo, name: "web" }], openAtLogin: false, pill, setupDone: true, checkForUpdates: false, displayName: "Bench", ...benchSettings() }, null, 2),
   );
   if (history) seedHistory(join(userData, "board.db"), { tasks: history, project: repo });
+  // Quoted, because a Windows path may hold a space and the app splits the line into words.
+  const agentLine = process.platform === "win32" ? `"${process.execPath}" "${AGENT}"` : `${process.execPath} ${AGENT}`;
   const env = {
     ...process.env,
     HOME: join(root, "home"),
-    XDG_CONFIG_HOME: config,
-    XDG_DATA_HOME: join(root, "data"),
-    XDG_CACHE_HOME: join(root, "cache"),
+    // Where Electron keeps its data on each OS: %APPDATA% on Windows, $XDG_CONFIG_HOME on Linux.
+    ...(process.platform === "win32"
+      ? { USERPROFILE: join(root, "home"), APPDATA: config, LOCALAPPDATA: join(root, "data") }
+      : { XDG_CONFIG_HOME: config, XDG_DATA_HOME: join(root, "data"), XDG_CACHE_HOME: join(root, "cache") }),
     SOCHEN_WORKTREES: join(root, "wt"),
-    SOCHEN_CLAUDE: `${process.execPath} ${AGENT}`,
-    SOCHEN_CODEX: `${process.execPath} ${AGENT}`,
+    SOCHEN_CLAUDE: agentLine,
+    SOCHEN_CODEX: agentLine,
   };
   delete env.ELECTRON_RUN_AS_NODE;
   // Options meant for the person's own Node tools are not part of the measurement.
@@ -126,8 +129,9 @@ export async function prepare(root, { history = 0, pill = true } = {}) {
   return { root, repo, userData, env };
 }
 
-/** Drop the page cache, so the next start reads the app from disk (needs root; skipped otherwise). */
+/** Drop the page cache, so the next start reads the app from disk (Linux, as root; skipped otherwise, and on Windows). */
 export function dropCaches() {
+  if (process.platform !== "linux") return false;
   try {
     execFileSync("sync");
     writeFileSync("/proc/sys/vm/drop_caches", "3");
@@ -143,10 +147,16 @@ export function dropCaches() {
  * main window's page and, when asked, the main process.
  */
 export async function launch(data, { inspect = false, cores = null, throttle = 1, args = [], cgroups = [] } = {}) {
+  // Pinning (taskset) and control groups are Linux's; index.mjs says so in the results on Windows.
+  if (process.platform === "win32") {
+    cores = null;
+    cgroups = [];
+  }
   const port = await freePort();
   const inspectPort = inspect ? await freePort() : null;
   const flags = [
-    ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
+    // As root Electron refuses its sandbox; CI runners may not allow it either (SOCHEN_BENCH_NO_SANDBOX=1). The data is invented.
+    ...(process.getuid?.() === 0 || process.env.SOCHEN_BENCH_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
     "--password-store=basic",
     `--remote-debugging-port=${port}`,
     ...(inspect ? [`--inspect=127.0.0.1:${inspectPort}`] : []),
@@ -220,8 +230,15 @@ export async function launch(data, { inspect = false, cores = null, throttle = 1
       for (const c of app.throttled) c.close();
       main?.close();
       if (child.exitCode === null) {
-        child.kill("SIGTERM");
-        const t = setTimeout(() => child.kill("SIGKILL"), 8_000);
+        // Windows has no signals: end the whole tree, or helpers outlive the run and skew the next one.
+        if (process.platform === "win32") {
+          try {
+            execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+          } catch {
+            child.kill();
+          }
+        } else child.kill("SIGTERM");
+        const t = setTimeout(() => (process.platform === "win32" ? child.kill() : child.kill("SIGKILL")), 8_000);
         await exited;
         clearTimeout(t);
       }

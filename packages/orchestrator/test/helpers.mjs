@@ -83,7 +83,7 @@ export async function setup({ runner = new ScriptedRunner(), clock = new ManualC
   const file = path ?? join(dir, "board.db");
   const store = openStore(file, { now: () => clock.now() });
   const worktrees = options.worktrees ?? join(dir, "wt");
-  const orch = new Orchestrator({ store, runner, clock, agents: AGENTS, worktrees, ...options });
+  const orch = new Orchestrator({ store, runner, clock, agents: AGENTS, worktrees, testTrust: { check: () => "approved" }, ...options });
   cleanups.push(async () => {
     orch.stop();
     store.close();
@@ -94,7 +94,7 @@ export async function setup({ runner = new ScriptedRunner(), clock = new ManualC
 /** Another orchestrator on the same database file: the app after a restart. */
 export function reopen({ file, clock, worktrees }, { runner = new ScriptedRunner(), ...options } = {}) {
   const store = openStore(file, { now: () => clock.now() });
-  const orch = new Orchestrator({ store, runner, clock, agents: AGENTS, worktrees, ...options });
+  const orch = new Orchestrator({ store, runner, clock, agents: AGENTS, worktrees, testTrust: { check: () => "approved" }, ...options });
   cleanups.push(async () => {
     orch.stop();
     store.close();

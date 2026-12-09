@@ -23,6 +23,20 @@ test("every third-party action is pinned to a commit, with its tag in a comment"
   }
 });
 
+test("the release is attested without a secret, and an unsigned Windows build is never silent", () => {
+  const text = workflow("release.yml");
+  const release = text.slice(text.indexOf("  release:\n"));
+  assert.match(release, /^\s+id-token: write$/m);
+  assert.match(release, /^\s+attestations: write$/m);
+  assert.match(release, /uses: actions\/attest-build-provenance@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+subject-path: dist\/\*/);
+  const attest = release.slice(release.indexOf("Attest build provenance"), release.indexOf("name: Dry run"));
+  assert.match(attest, /startsWith\(github\.ref, 'refs\/tags\/v'\)/, "dry runs attest nothing");
+  assert.match(text, /::warning::The Windows installer and portable zip in this release are UNSIGNED/);
+  assert.match(text, /GITHUB_STEP_SUMMARY/);
+  assert.match(release, /are not code-signed/, "the release notes carry the line");
+  assert.doesNotMatch(text, /secrets\.(ATTEST|GH_PAT)/);
+});
+
 test("each build is started and seen ready before its installers are uploaded; jobs have time limits", () => {
   const text = workflow("release.yml");
   const linux = text.indexOf("Smoke test (Linux AppImage)");

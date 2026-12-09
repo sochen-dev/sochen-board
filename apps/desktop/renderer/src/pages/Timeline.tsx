@@ -32,7 +32,7 @@ function NeedRow({ item, go }: { item: NeedItem; go: Navigate }) {
   const { act, error, busy } = useAct();
   // One-click actions stay on the row; anything risky or typed opens the queue.
   const risky = item.actions.some((a) => a.risky);
-  const inline = risky || item.source === "team" ? [] : item.actions.filter((a) => !a.needsText && a.id !== "seen" && a.id !== "close").slice(0, 2);
+  const inline = risky || item.source === "team" || item.source === "testcmd" ? [] : item.actions.filter((a) => !a.needsText && a.id !== "seen" && a.id !== "close").slice(0, 2);
   const open = () => (item.source === "run" ? go({ route: "workflows", runId: item.id }) : item.source === "task" ? go({ route: "task", taskId: item.id }) : item.source === "team" ? go({ route: "team" }) : go({ route: "needs" }));
   const failed = ["held", "red", "stopped"].includes(item.kind);
   return (

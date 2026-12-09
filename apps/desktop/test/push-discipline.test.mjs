@@ -26,20 +26,36 @@ const READS = new Set([
   "integrations:sendTest", "integrations:browse", "integrations:item", "run:checkpoints", "repo:inspect", "files:pick",
   "team:savePatch", "team:copyResult", "agents:describe", "agents:openDocs", "copy", "hooks:plan", "needs:all", "task:copyFileDiff",
   "app:openLicences", "app:openReleases", "git:openInstall", "workflows:example", "handoff:draft", "handoff:get",
-  "ci:task", "ci:repo", "ci:openLink",
+  "ci:task", "ci:repo", "ci:openLink", "slack:preview", "slack:confirm", "slack:task", "task:switchPreview", "slack:app", "slack:offer", "slack:status",
+  // Sochen Cloud: reads, and a terminal that streams to its own channel (cloud-terminal), never the board's state.
+  "cloud:view", "cloud:credits", "cloud:computer", "cloud:terminal:open", "cloud:terminal:input", "cloud:terminal:resize", "cloud:terminal:close", "cloud:openLink",
+  // The browser pushes its own state to its own page (browser.mjs), never the board's.
+  "browser:state", "browser:open", "browser:do", "browser:bounds", "browser:answer", "browser:settings", "browser:history",
+  "agentbrowser:do", "agentbrowser:bounds", "agentbrowser:settings", "agentbrowser:record", "handover:record",
 ]);
 
 test("a teammate's request, a handoff and the inbox are answered only from the main window", () => {
   // needs:act and handoff:accept check which window asks, in the main process, not on the page's word.
   assert.match(source, /ipcMain\.handle\("needs:act",[\s\S]{0,400}event\.sender === full\.webContents/);
   assert.match(source, /ipcMain\.handle\("handoff:accept",[\s\S]{0,300}event\.sender !== full\.webContents/);
-  assert.match(body("act"), /\(source === "team" \|\| source === "inbox"\) && !fromWindow/);
+  assert.match(body("act"), /\(source === "team" \|\| source === "inbox" \|\| source === "slack"\) && !fromWindow/);
   assert.match(source, /\{ \.\.\.\(payload \?\? \{\}\), fromWindow \}/, "the page cannot claim to be the window");
+});
+
+test("a start from a Slack mention is made only from the main window, and approvals of a Slack-steered turn too", () => {
+  assert.match(source, /ipcMain\.handle\("slack:offer:start",[\s\S]{0,300}event\.sender !== full\.webContents/);
+  assert.match(body("act"), /source === "task" && !fromWindow[\s\S]{0,200}inbox\?\.steered\(id\)/);
 });
 
 test("handle() itself never pushes state; mutation() does, after the change", () => {
   assert.doesNotMatch(body("handle"), /pushState\(/);
   assert.match(body("mutation"), /await fn\(\.\.\.args\);\s*pushState\(\);/);
+});
+
+test("Sochen Cloud channels answer only the main window's top-level page, and a link with a user part never opens", () => {
+  assert.match(body("handle"), /channel\.startsWith\("cloud:"\)[\s\S]{0,200}event\.senderFrame === event\.sender\.mainFrame[\s\S]{0,120}event\.sender === full\.webContents/);
+  assert.match(source, /handle\("cloud:openLink"[\s\S]{0,900}target\.username \|\| target\.password/);
+  assert.match(source, /handle\("cloud:openLink"[\s\S]{0,1800}\$\{target\.host\}/);
 });
 
 test("ipcMain itself is only ever given handle and on", () => {

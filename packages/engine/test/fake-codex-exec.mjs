@@ -6,7 +6,7 @@
  * scenario:
  *
  *   "slow"   the run takes a while before its test run (for stop tests)
- *   "limit-hit:<s>"  the request is refused at the usage limit, in Codex's
+ *   "limit-hit:<s>"  (a prompt that begins with it: a handoff that quotes an earlier prompt does not trigger it) the request is refused at the usage limit, in Codex's
  *            words: an `error` event, then `turn.failed`, both saying
  *            "You’ve hit your usage limit. … try again at <h:mm AM>."
  *            (<s> seconds from now); exit 1
@@ -55,8 +55,8 @@ process.stdin.on("end", async () => {
   text = text.trim();
   send({ type: "thread.started", thread_id: thread });
   send({ type: "turn.started" });
-  const limit = /limit-hit:(\d+)/.exec(text);
-  if (limit || text.includes("limit-later")) {
+  const limit = /^limit-hit:(\d+)/.exec(text);
+  if (limit || text.startsWith("limit-later")) {
     const at = new Date(Date.now() + Number(limit?.[1] ?? 0) * 1000);
     const clock = `${at.getHours() % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")} ${at.getHours() < 12 ? "AM" : "PM"}`;
     const message = `You’ve hit your usage limit. Upgrade to Pro (https://example.invalid/pro), visit https://example.invalid/usage to purchase more credits or try again ${limit ? `at ${clock}` : "later"}.`;

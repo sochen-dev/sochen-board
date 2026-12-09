@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
-import { DAY_MS, allowedUpdateUrl, createUpdates, guardUpdaterSession, isDue, scrubHeaders, updateSupport } from "../main/updates.mjs";
+import { DAY_MS, allowedUpdateUrl, createUpdates, guardUpdaterSession, isDue, isNewer, scrubHeaders, updateSupport, versionFromReleaseUrl } from "../main/updates.mjs";
 
 /** The settings file, in memory. */
 function fakeSettings(value = {}) {
@@ -129,37 +129,69 @@ test("the updater's session refuses other hosts, scrubs headers and keeps no coo
   assert.deepEqual(verdict.responseHeaders, { "content-type": ["text/xml"] });
 });
 
-test("unanswered: asks, and never loads the updater or checks", async () => {
+test("never answered: on by default, but nothing goes out before the notice is shown", async () => {
   const t = setup();
-  assert.equal(t.updates.needsAnswer(), true);
-  assert.equal(t.updates.view().status, "unanswered");
+  assert.equal(t.updates.needsNotice(), true);
+  assert.equal(t.updates.view().status, "notice");
+  assert.equal(t.updates.view().choice, true);
   t.updates.start();
   t.timers.fireAll();
   await t.updates.checkNow();
   await settle();
   assert.equal(t.loads(), 0);
   assert.equal(t.updater.checks, 0);
+  // Once it is shown, checks begin.
+  await t.updates.acknowledge();
+  assert.equal(t.updates.needsNotice(), false);
+  assert.equal(t.settings.get().checkForUpdates, null, "an acknowledged notice is not an answer: still the default");
+  t.timers.fireAll();
+  await settle();
+  assert.equal(t.updater.checks, 1);
 });
 
-test("off: no load, no check, not even when asked to check now", async () => {
+test("someone who turned checks off stays off; nothing is loaded or sent", async () => {
   const t = setup({ settings: fakeSettings({ checkForUpdates: false }) });
-  assert.equal(t.updates.needsAnswer(), false);
+  assert.equal(t.updates.needsNotice(), false);
   t.updates.start();
-  assert.equal(t.timers.once.size + t.timers.every.size, 0, "no timers while off");
-  const r = await t.updates.checkNow();
-  assert.equal(r.checked, false);
+  t.timers.fireAll();
+  await t.updates.checkNow();
   assert.equal(t.loads(), 0);
+  assert.equal(t.updater.checks, 0);
   assert.equal(t.updates.view().status, "off");
 });
 
-test("a copy that cannot update never asks", () => {
-  const t = setup({ support: { kind: null, reason: "Installed from a .deb or .rpm" } });
-  assert.equal(t.updates.needsAnswer(), false);
+test("a copy that cannot install still says a newer version exists", async () => {
+  const support = { kind: null, manual: true, reason: "Installed from a .deb or .rpm" };
+  let asked = 0;
+  const t = setup({ support, settings: fakeSettings({ updateNoticeSeen: true }) });
+  const updates = createUpdates({ settings: t.settings, support, load: () => assert.fail("never loads the updater"), latest: async () => (asked++, "0.2.0"), currentVersion: "0.1.1", ...t.timers });
+  await updates.checkNow();
+  assert.equal(updates.view().status, "available");
+  assert.equal(updates.view().version, "0.2.0");
+  assert.equal(updates.view().supported, false);
+  assert.equal(asked, 1);
+  const same = createUpdates({ settings: t.settings, support, load: () => assert.fail("never loads"), latest: async () => "0.1.1", currentVersion: "0.1.1", ...t.timers });
+  await same.checkNow();
+  assert.equal(same.view().status, "current");
+});
+
+test("release versions: read from the tag address, compared by number", () => {
+  assert.equal(versionFromReleaseUrl("https://github.com/sochen-dev/sochen-board/releases/tag/v0.2.0"), "0.2.0");
+  assert.equal(versionFromReleaseUrl("https://github.com/sochen-dev/sochen-board/releases"), null);
+  assert.equal(isNewer("0.10.0", "0.9.9"), true);
+  assert.equal(isNewer("0.1.1", "0.1.1"), false);
+  assert.equal(isNewer("0.1.0", "0.1.1"), false);
+  assert.equal(isNewer("junk", "0.1.1"), false);
+});
+
+test("a copy that never checks shows no notice", () => {
+  const t = setup({ support: { kind: null, manual: false, reason: "Running from source" } });
+  assert.equal(t.updates.needsNotice(), false);
   assert.equal(t.updates.view().status, "unsupported");
 });
 
 test("on: checks once a day, downloads, and restarts to install", async () => {
-  const t = setup();
+  const t = setup({ settings: fakeSettings({ checkForUpdates: true }) });
   await t.updates.choose(true);
   assert.equal(t.settings.get().checkForUpdates, true);
   t.timers.fireAll();

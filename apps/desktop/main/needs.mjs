@@ -12,6 +12,7 @@
  * changes more than the agent's own worktree), in which case the main
  * process asks for a passkey before it runs.
  */
+import { askKey } from "./test-trust.mjs";
 
 const allowOf = (p) => p?.options?.find((o) => /allow/i.test(o.kind ?? o.optionId))?.optionId ?? "allow_once";
 const rejectOf = (p) => p?.options?.find((o) => /reject/i.test(o.kind ?? o.optionId))?.optionId ?? "reject_once";
@@ -32,6 +33,7 @@ function chipsOf(s) {
   const v = s.verified;
   if (v?.verdict === "green") chips.push({ text: `${v.counts ? `${v.counts.passed}/${v.counts.total} tests` : "tests green"} · checked by Sochen Board`, tone: "pass" });
   if (v?.verdict === "red") chips.push({ text: `${v.counts ? `${v.counts.passed}/${v.counts.total} tests` : "tests red"} · checked by Sochen Board`, tone: "failed" });
+  if (v?.verdict === "unapproved") chips.push({ text: v.reason, tone: "plain" });
   if (v && v.verdict === "unknown") chips.push({ text: `tests unclear: ${v.reason}`, tone: "plain" });
   if (s.changes?.files) chips.push({ text: `+${s.changes.added} −${s.changes.removed} · ${s.changes.files} file${s.changes.files === 1 ? "" : "s"}`, tone: "plain" });
   if (s.queue?.length) chips.push({ text: `${s.queue.length} queued`, tone: "plain" });
@@ -53,6 +55,42 @@ function placeOf(run, name) {
   const top = run.steps.filter((s) => !s.parent);
   const index = top.findIndex((s) => s.name === name);
   return { runId: run.id, workflow: run.workflow, step: name, index: index + 1, total: top.length, repo: run.repo };
+}
+
+/**
+ * A task whose agent hit its usage limit,
+ * as an info item: "<Agent> is out until <time> · Continue with <other>".
+ * It asks for nothing and approves nothing; the one click opens the
+ * switch preview, and nothing switches on its own.
+ */
+export function switchItem(s) {
+  const o = s.switchOffer;
+  // Only the limit hit is in Needs you; "back" is a quiet line on the task itself.
+  if (o?.kind !== "out") return null;
+  const to = o.choices.find((c) => c.id === o.to);
+  return {
+    key: `switch:${s.id}`,
+    source: "task",
+    id: s.id,
+    name: s.name,
+    tier: 1,
+    since: s.doneAt ?? s.lastActivityAt ?? s.startedAt,
+    kind: "switch",
+    title: o.text,
+    meta: [s.agentLabel, base(repoOf(s))].filter(Boolean).join(" · "),
+    agent: s.agent,
+    agentLabel: s.agentLabel,
+    project: repoOf(s),
+    chips: [],
+    detail: "The task stays here, in the same folder and branch. You read the handoff Sochen Board wrote from its own record before anything is sent.",
+    state: "review",
+    reply: false,
+    note: null,
+    failing: [],
+    queue: [],
+    switch: { kind: o.kind, to: o.to, toLabel: to?.label ?? o.to },
+    actions: [],
+  };
 }
 
 /** One live task as a queue item, or null when it does not wait on the person. */
@@ -210,6 +248,123 @@ export function runItems(run) {
   });
 }
 
+/**
+ * A repo's test command that waits for the person's OK, as a queue item
+ * (test-trust.mjs). It shows the exact command and what it runs, and is
+ * answered in the main window only, like a teammate's request: Run
+ * (A) or Don't run (D). `previous` is set when an approved command changed.
+ */
+export function testCommandItem(p) {
+  const where = p.dir ? ` in ${p.dir}` : "";
+  const command = `${p.line}${where}`;
+  const detail = [
+    p.changed
+      ? `The test command for ${base(p.repo)} changed since you approved one. It came from ${p.source ?? "the repo"}; an agent can edit those files, so check it before it runs on your machine.`
+      : `Sochen Board runs your tests after each turn, outside any sandbox, as you. It has not run this command for ${base(p.repo)} yet, and will not until you say so.`,
+    p.script ? `It runs:\n${p.script}` : null,
+    p.previous ? `Approved before: ${p.previous.line}${p.previous.dir ? ` in ${p.previous.dir}` : ""}${p.previous.script ? `\n${p.previous.script}` : ""}` : null,
+  ].filter(Boolean).join("\n\n");
+  return {
+    key: `testcmd:${askKey(p)}`,
+    source: "testcmd",
+    id: askKey(p),
+    name: `Test command for ${base(p.repo)}`,
+    tier: 0,
+    since: p.since,
+    kind: "testcmd",
+    title: p.changed ? `The test command for ${base(p.repo)} changed` : `Run this test command for ${base(p.repo)}?`,
+    meta: `${p.source ?? "the repo"} · ${base(p.repo)}`,
+    agentLabel: "Sochen Board",
+    project: p.repo,
+    command,
+    detail,
+    state: "asks",
+    chips: [{ text: "tests not run until you answer", tone: "plain" }],
+    reply: false,
+    note: null,
+    failing: [],
+    queue: [],
+    actions: [
+      { id: "testcmdRun", label: "Run it", primary: true },
+      { id: "testcmdSkip", label: "Don't run" },
+    ],
+  };
+}
+
+/**
+ * One action in a tab the person handed over, drawn by the board from what it measured. The page's words are quoted in
+ * `command`; nothing a page draws can look like this. It is answered in the window only (never from the tray or a
+ * notification), its buttons have no default focus and no shortcut (`guarded`), and a yes that comes before the
+ * person could have read it is ignored in main.
+ */
+function handoverItem(f) {
+  return {
+    key: `browserform:${f.id}`,
+    source: "browserform",
+    id: f.id,
+    name: f.title,
+    tier: 0,
+    since: f.since,
+    kind: "browserform",
+    title: f.title,
+    meta: `${f.host} · a tab you handed over`,
+    agentLabel: f.agent ?? "Agent",
+    project: null,
+    command: f.command,
+    detail: "This tab holds your signed-in account on this site. Nothing is done until you answer, and the request is dropped if you do not answer in a few minutes. Read the exact text above: it is what will happen.",
+    state: "allow?",
+    chips: [{ text: "nothing done until you answer", tone: "plain" }, ...(f.flags?.length ? [{ text: "look twice", tone: "warn" }] : [])],
+    reply: false,
+    note: null,
+    failing: [],
+    queue: [],
+    guarded: true,
+    actions: [
+      { id: "formDeny", label: "Don't allow" },
+      { id: "formSend", label: "Allow this once" },
+    ],
+  };
+}
+
+/**
+ * Something an agent's browser holds for the person: a form its page wants to send to a public site, or a first visit to a
+ * site that is new for the task. Nothing is sent or loaded until the person says. Built by the board, from what the page
+ * is about to do; no agent-written text is in it.
+ */
+export function browserFormItem(f) {
+  if (f.handover) return handoverItem(f);
+  const nav = f.kind === "navigate";
+  return {
+    key: `browserform:${f.id}`,
+    source: "browserform",
+    id: f.id,
+    name: nav ? `Open ${f.host}` : `Form to ${f.host}`,
+    tier: 0,
+    since: f.since,
+    kind: "browserform",
+    title: f.title,
+    meta: `${f.host} · an agent's browser`,
+    agentLabel: f.agent ?? "Agent",
+    project: null,
+    command: f.command,
+    detail: nav
+      ? "Nothing has been loaded. The tab waits, and the request is dropped if you do not answer in a few minutes. Yes opens this one site (its exact address, scheme and port) for this task until the task ends; a link or redirect to any other site asks again. This browser holds no sign-ins, so the site sees an anonymous visitor from your computer's address."
+      : "Nothing has been sent. The page is waiting, and the form is dropped if you do not answer in a few minutes. Passwords and anything named like a secret are not shown. This browser holds no sign-ins, so what is sent is anonymous: what you see here, and your computer's address.",
+    state: nav ? "open?" : "send?",
+    chips: [{ text: nav ? "nothing loaded until you answer" : "nothing sent until you answer", tone: "plain" }],
+    reply: false,
+    note: null,
+    failing: [],
+    queue: [],
+    // A task that holds handed-over text: no shortcut answers it, and a yes before it could be read is ignored.
+    ...(f.once ? { guarded: true } : {}),
+    actions: [
+      { id: "formDeny", label: nav ? "Don't open it" : "Don't send" },
+      { id: "formSend", label: nav ? "Open it" : "Send it" },
+    ],
+  };
+}
+
 /** A task that waits on the person in the store, but is no longer running. */
 export function storedItem(row) {
   return {
@@ -240,6 +395,7 @@ export function needsQueue({ sessions = [], runs = [], stored = [] }) {
   const live = new Set(sessions.map((s) => s.id));
   const items = [
     ...sessions.map(taskItem).filter(Boolean),
+    ...sessions.map(switchItem).filter(Boolean),
     ...runs.filter((r) => r.status === "running" || r.status === "queued").flatMap(runItems),
     // A run's id is in the store too (its steps append events under it).
     ...stored.filter((r) => !live.has(r.id) && !runs.some((run) => run.id === r.id)).map(storedItem),

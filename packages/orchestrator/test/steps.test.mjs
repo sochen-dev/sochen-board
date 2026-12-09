@@ -200,7 +200,8 @@ test("the gate keys results on the tree hash: the same tree is never tested twic
 
   const first = await go();
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].options, { command: "npm test" });
+  assert.deepEqual({ command: calls[0].options.command, source: calls[0].options.source, script: calls[0].options.script }, { command: "npm test", source: "package.json", script: "test: node --test" });
+  assert.equal(calls[0].options.repo, repo, "approval is for the person's repo");
   assert.equal(first.gate.cached, false);
   assert.match(first.gate.tree, /^[0-9a-f]{40}$/);
 
@@ -590,4 +591,24 @@ steps:
       parallel: 0
 `, { agents: AGENTS });
   assert.match(errors.map((e) => e.message).join("\n"), /try's parallel should be a whole number from 1 to 16|parallel should be a whole number from 1 to 16/);
+});
+
+test("a gate whose test command the person has not approved fails the step without a fix, and passes the trust record to the runner", async () => {
+  const repo = await tempRepo();
+  const runner = new ScriptedRunner();
+  const seen = [];
+  const trust = { check: () => "pending" };
+  const verify = async (cwd, options) => (seen.push(options), { verdict: "unapproved", reason: "tests not run: the test command needs your OK", line: options.command });
+  const { orch, store } = await setup({ runner, verify, testTrust: trust });
+  orch.register(GATED);
+  orch.start();
+  const id = orch.startRun({ workflow: "gated", repo });
+  await settle(orch, () => runner.starts.length === 1);
+  runner.finish(runner.starts[0]);
+  await settle(orch, () => orch.run(id).status === "failed");
+  assert.match(orch.run(id).reason, /tests not run: the test command needs your OK/);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].trust, trust);
+  assert.equal(seen[0].repo, repo, "approval is for the person's repo, not the run's worktree");
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM gate_results").get().n, 0, "a command that was not run says nothing about the tree");
 });

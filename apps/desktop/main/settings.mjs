@@ -9,6 +9,8 @@
 import { readFileSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
+import { AGENT_BROWSER_DEFAULTS } from "./agent-browser-policy.mjs";
+import { BROWSER_DEFAULTS } from "./browser-policy.mjs";
 
 export const DEFAULTS = {
   repos: [], // [{ path, name }]
@@ -53,6 +55,13 @@ export const DEFAULTS = {
   // Connected services: settings, account names and ticked fields, per service.
   // Never a token: those are in integrations.secrets.json, encrypted (secrets.mjs).
   integrations: {},
+  // Slack @mentions over Socket Mode (slack-mentions.mjs): whether the board listens, and the owner's own Slack user id
+  // ({ userId, teamId, at }), confirmed with a one-time code. Never a token: the app-level token is in the keyring.
+  // Changed only through the slack:* calls.
+  slackMentions: { listen: false, link: null },
+  // Sochen Cloud (cloud.mjs): whether the board is connected, and when. Never a token or the install key: those are in the keyring.
+  // Changed only through the cloud:* calls.
+  cloud: { connected: false, connectedAt: null, keyRegistered: false },
   // Repos whose tasks teammates see (title, status, files touched...). Off for every repo until chosen.
   teamSharedRepos: [],
   // Linux without a keyring: keep team secrets with a fixed key, only once the person chose that.
@@ -68,9 +77,22 @@ export const DEFAULTS = {
   ciGate: [],
   // Repos the person said yes to pushing task branches to, at their first push there.
   pushRepos: [],
-  // Check GitHub Releases for a new version, at most once a day. null: not asked yet, so never checked.
+  // The test command the person approved to run after a turn, per repo path (test-trust.mjs):
+  // { id, decision: "run" | "skip", line, script, dir, repo, at }. Changed only through the Needs-you answer.
+  testApprovals: {},
+  // Check GitHub Releases for a new version, at most once a day. On unless false; null: never answered (on).
+  // updateNoticeSeen: the first-run notice that says so was shown; no check goes out before it.
   checkForUpdates: null,
+  updateNoticeSeen: false,
   lastUpdateCheck: null,
+  // The in-app browser: search engine, how long a hidden tab keeps its page, the live-tab cap, the pinned
+  // addresses and the split's width (browser-policy.mjs checks them). Never a cookie or a login: its session
+  // is in memory, so those are gone when the app quits. Changed only through browser:settings.
+  browser: BROWSER_DEFAULTS,
+  // Agents browsing on their own (agent-browser.mjs): the task's dev server, public https sites, and the person's
+  // own list of sites that are off, on top of the built-in one. Changed only through agentbrowser:settings, which
+  // checks each value. The file can only make it stricter in effect: a bad value reads as the default for that key.
+  agentBrowser: AGENT_BROWSER_DEFAULTS,
 };
 
 /**

@@ -20,16 +20,16 @@
  * The windows' session refuses every request that is not to the app's
  * own pages or a task's own local dev server. The only outbound
  * connections the app makes are this process's own, to services the
- * person connected in Integrations, with their token, and, only if the
- * person turned it on, the daily update check (updates.mjs).
+ * person connected in Integrations, with their token, and the daily
+ * update check (updates.mjs), on unless the person turned it off.
  */
 import { useEnvProxy } from "@sochen/integrations";
-import { app, BrowserWindow, Menu, Tray, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell } from "electron";
+import { app, BrowserWindow, Menu, Tray, WebContentsView, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, net, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, screen, session as electronSession, shell, webContents as webContentsApi } from "electron";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rank } from "@sochen/engine/attention.mjs";
@@ -57,12 +57,21 @@ import { createEffects } from "./effects.mjs";
 import { throttle } from "./throttle.mjs";
 import { createFactoryHost } from "./factories.mjs";
 import { createIntegrations, localBases } from "./integrations.mjs";
+import { cloudConfig } from "./cloud-config.mjs";
+import { createCloud } from "./cloud.mjs";
+import { createSochenBrowser } from "./sochen-browser.mjs";
+import { createSlackMentions, startPermissions, startRules } from "./slack-mentions.mjs";
+import { createSlackSocket } from "./slack-socket.mjs";
+import { createSlackStatus } from "./slack-status.mjs";
+import { createSlackThreads } from "./slack-threads.mjs";
 import { createCi } from "./ci.mjs";
+import { createSwitcher } from "./switch-task.mjs";
 import { leftOff } from "./left-off.mjs";
 import { continueWith, requestAgent, reviewRefusal } from "./agent-use.mjs";
 import { cleanApiKeyAgents, policyNow } from "./sign-in.mjs";
 import { displayName as nameOf, fullNameFrom, suggestName } from "./me.mjs";
-import { boundNeeds, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine } from "./needs.mjs";
+import { boundNeeds, browserFormItem, leadsToMerge, mergeWarning, needsQueue, repoOf, stepLine, testCommandItem } from "./needs.mjs";
+import { TestTrust } from "./test-trust.mjs";
 import { createNotifier } from "./notify.mjs";
 import { NotificationGate, limitItemOf } from "./notify-policy.mjs";
 import { cleanCaps, limitsView, meterOf, withCap } from "./plan-limits.mjs";
@@ -70,7 +79,7 @@ import { whenText } from "@sochen/engine/plan-limits.mjs";
 import { Passkeys } from "./passkey.mjs";
 import { startRelay } from "./relay.mjs";
 import { SecretBox } from "./secrets.mjs";
-import { TOKEN_HEADER, devServerUrl, onOrigin, servePages } from "./serve.mjs";
+import { TOKEN_HEADER, devServerUrl, navigationAllowed, onOrigin, servePages } from "./serve.mjs";
 import { Settings, hardwareAccelerationOn } from "./settings.mjs";
 import { SLICES, SliceHub, viewSlices } from "./slices.mjs";
 import { overlaps } from "./conflicts.mjs";
@@ -82,7 +91,15 @@ import { buildTimeline } from "./timeline.mjs";
 import { trayPixels } from "./tray-icon.mjs";
 import { ThreadFeed } from "./thread-feed.mjs";
 import { TaskUiState } from "./ui-state.mjs";
-import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport } from "./updates.mjs";
+import { OLD_BUILD_DAYS, buildAgeDays, builtAt } from "./build-age.mjs";
+import { createBrowser } from "./browser.mjs";
+import { createAgentBrowser } from "./agent-browser.mjs";
+import { parsePtraceScope, presenceVerdict } from "./handover-policy.mjs";
+import { createPeerCheck } from "./peer-process.mjs";
+import { createSettingsCheck } from "./claude-settings.mjs";
+import { createBrowserSessions } from "./browser-sessions.mjs";
+import { debugSwitchIn } from "./debug-switches.mjs";
+import { RELEASES_URL, UPDATER_PARTITION, createUpdates, guardUpdaterSession, updateSupport, versionFromReleaseUrl } from "./updates.mjs";
 import { applyLoginItem, loginItemSupport } from "./autostart.mjs";
 
 const APP_ID = "dev.sochen.board";
@@ -118,6 +135,7 @@ const SUGGESTED_NAME = (() => {
 })();
 
 let settings;
+let testTrust = null; // which test command the person approved, per repo (test-trust.mjs)
 let store;
 let fleet;
 let external;
@@ -136,14 +154,25 @@ let awayFrom = null; // when the app was last put away
 let sinceLeft = null; // the same, kept for the timeline's "since you left"
 let away = null; // the digest shown after a while away, until dismissed
 let hookServer = null;
+let browser = null; // the in-app browser: tabs the main process owns (browser.mjs)
+let agentBrowser = null; // the tabs agents drive on their own, one private session per task (agent-browser.mjs)
+let browserSessions = null; // every browser session by kind, and the audit of new WebContents (browser-sessions.mjs)
+let relayPort = null;
 let hookError = null;
 let contextHelp = null; // the local context server, started by the first task that needs it
 let integrations = null; // connected services; their tokens never leave this process
 let ci = null; // CI of pushed task branches, and the CI gate (ci.mjs)
+let agentSwitch = null; // moving a task to another agent, and the offers to (switch-task.mjs)
+let slackThreads = null; // Slack threads attached to tasks, and the result posted back (slack-threads.mjs)
+let slackMentions = null; // @mentions of the app: offers to start a task, messages to a bound one, the owner's link (slack-mentions.mjs)
+let slackSocket = null; // the Socket Mode listener that hears them (slack-socket.mjs)
+let sochenBrowser = null; // the cloud browser tools for agents (sochen-browser.mjs)
+let cloud = null; // Sochen Cloud: the connection and the terminal on the cloud coding computer (cloud.mjs); idle until Connect
+let slackStatus = null; // one edited status message per bound task, when its switch is on (slack-status.mjs)
 let team = null; // this computer's team, if any (team.mjs)
 let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
 let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inbox-mcp.mjs)
-let updates = null; // the update check, off until the person says yes (updates.mjs)
+let updates = null; // the daily update check: on unless the person said no (updates.mjs)
 let askedAboutUpdates = false;
 let loginItem = { kind: null, reason: null }; // how this copy starts at login (autostart.mjs)
 let gitInfo = { installed: true, version: null }; // git --version, read at start and when a repo is added
@@ -170,7 +199,9 @@ const log = (line) => console.log(`[sochen] ${line}`);
 // ── State ────────────────────────────────────────────────────────────
 
 function liveSessions() {
-  return rank([...fleet.list(), ...external.list()], seen);
+  // A task whose agent hit its limit carries the offer to continue with another (never switched on its own).
+  const mine = agentSwitch ? agentSwitch.withOffers(fleet.list()) : fleet.list();
+  return rank([...mine, ...external.list()], seen);
 }
 
 function runList(limit = 40) {
@@ -385,11 +416,14 @@ function firstPrompt(taskId) {
 async function handoffDraft(taskId) {
   const s = ownTask(taskId);
   const patch = s.worktree ? await worktreePatch(s.worktree) : "";
-  const summary = defaultSummary(s.snapshot());
+  // A task that read a handed-over tab keeps its own words (what the agent said, its plan) out of the draft: they may carry that page's text. The person writes the summary, or pastes what they have looked at.
+  const marked = Boolean(s.marked);
+  const summary = marked ? "" : defaultSummary(s.snapshot());
   const prompt = firstPrompt(taskId);
   return {
     title: s.name,
     summary,
+    ...(marked ? { held: "This task read a tab you handed over, so the agent's own summary is left out: it may hold that page's text. Write the summary yourself." } : {}),
     prompt,
     diff: patchStats(patch),
     repo: s.worktree ? { name: basename(s.worktree.repo), base: s.worktree.base } : null,
@@ -508,7 +542,13 @@ function needsNow(sessions, runs) {
     ...needsQueue({ sessions, runs, stored: storedNeeds() }),
     ...teamItems((team?.view().requests ?? []).map(requestView), { taskOf: (id) => sessions.find((s) => s.id === id) ?? null, agentLabel: forRequests.agent?.label ?? null, refusal: forRequests.reason }),
     ...inboxNeeds(),
-  ].sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
+    ...(slackMentions?.needs() ?? []),
+    ...(testTrust?.pending().map(testCommandItem) ?? []),
+    ...(agentBrowser?.pending().map(browserFormItem) ?? []),
+    ...(sochenBrowser?.pending() ?? []),
+  ].map((item) => (item.source === "task" && inbox?.steered(item.id) ? { ...item, windowOnly: true } : item))
+    // A task that holds text from a handed-over tab: its command and edit prompts are what keep it in check, so they are answered in the window, by a click, never from the tray, a notification or a key.
+    .map((item) => (item.source === "task" && fleet.get(item.id)?.marked ? { ...item, windowOnly: true, guarded: true } : item)).sort((a, b) => a.tier - b.tier || String(a.since ?? "").localeCompare(String(b.since ?? "")));
 }
 
 const workingCount = (sessions) => sessions.filter((s) => ["starting", "working", "checking", "blocked"].includes(s.status) && s.attention.tier > 1).length;
@@ -562,6 +602,7 @@ function sliceValues(names) {
       passkeys: passkeyCount(),
       platform: process.platform,
       appVersion: app.getVersion(),
+      build: { builtAt: builtAt(), ageDays: buildAgeDays(), oldAfterDays: OLD_BUILD_DAYS },
     }),
     runs: () => ({ runs: runs(), factories: factoryHost?.view() ?? { factories: [], errors: {} } }),
     history: () => ({ history: history(sessions()), repos: repoList(sessions()) }),
@@ -633,6 +674,10 @@ function startEffects() {
     sinks: {
       // Slack, when the person turned it on: what needs them, and runs that ended.
       slack: (v) => integrations?.watch({ needs: v.needs, runs: v.runs }),
+      // A task with an attached Slack thread that ended a turn, when the person ticked "post the result back".
+      slackThreads: (v) => slackThreads?.watch(v.sessions),
+      // The one status message of a task with its switch on, edited in place (throttled).
+      slackStatus: (v) => slackStatus?.watch(v.sessions),
       tray: (v) => updateTray(v),
       // Teammates get the same list the preview shows; team.mjs sends it only when it changed.
       team: (v) => v.preview && team.publish(v.preview),
@@ -712,6 +757,10 @@ function trayMenu() {
     ...(updates?.view().status === "ready"
       ? [{ label: `Restart to update${updates.view().version ? ` to ${updates.view().version}` : ""}`, click: () => updates.restart() }]
       : []),
+    // A copy that cannot update itself still says a new version is out.
+    ...(updates?.view().status === "available"
+      ? [{ label: `Version ${updates.view().version} is out: open the releases page`, click: () => shell.openExternal(RELEASES_URL) }]
+      : []),
     { label: "Quit Sochen Board", click: () => app.quit() },
   ]);
 }
@@ -743,13 +792,46 @@ const background = () => (nativeTheme.shouldUseDarkColors ? "#14110E" : "#F6F2EA
 
 /** Pages stay on the app's own origin; links to a task's local server open outside. */
 function guard(win) {
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url) && !onOrigin(url, pageOrigin())) shell.openExternal(url);
-    return { action: "deny" };
-  });
+  win.webContents.setWindowOpenHandler(windowOpen);
   win.webContents.on("will-navigate", (event, url) => {
     if (!onOrigin(url, pageOrigin())) event.preventDefault();
   });
+  // A frame inside the page (a task's preview) may be redirected on its own server; the top frame may not leave.
+  win.webContents.on("will-redirect", (event, url) => {
+    if (event.isMainFrame !== false && !onOrigin(url, pageOrigin())) event.preventDefault();
+  });
+}
+
+/** A new window is never opened; a link to a task's local server goes out to the person's browser. */
+function windowOpen({ url }) {
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url) && !onOrigin(url, pageOrigin())) shell.openExternal(url);
+  return { action: "deny" };
+}
+
+/**
+ * The app-wide default for every WebContents, whatever made it (a window,
+ * a popup, DevTools): no webview, no new windows, and no navigation off
+ * the app's own origin. guard(win) above keeps the stricter top-frame rule
+ * on the app's own windows.
+ */
+function guardAllContents(contents) {
+  contents.on("will-attach-webview", (event) => event.preventDefault());
+  contents.setWindowOpenHandler(windowOpen);
+  // A WebContents on a browser session that that browser did not make is closed, and a browser tab anywhere else (browser-sessions.mjs).
+  browserSessions?.audit(contents, log);
+  // Each event carries the target (url) and whether it is the top frame (isMainFrame).
+  const check = (event) => {
+    // The browsers' own tabs are the one exception: main made them, they have their own allow-lists
+    // (browser.mjs, agent-browser.mjs), and what marks them is their id in a Set main owns, not anything a page can set.
+    if (browser?.owns(contents.id) || agentBrowser?.owns(contents.id)) return;
+    if (!navigationAllowed(event.url, { origin: pageOrigin(), isMainFrame: event.isMainFrame ?? true, packaged: app.isPackaged })) {
+      event.preventDefault();
+      log(`blocked a navigation to ${String(event.url).slice(0, 80)}`);
+    }
+  };
+  contents.on("will-navigate", check);
+  contents.on("will-redirect", check);
+  contents.on("will-frame-navigate", check);
 }
 
 function createPanel() {
@@ -961,6 +1043,9 @@ function showFull(go = null) {
     for (const event of ["maximize", "unmaximize", "focus", "blur"]) full.on(event, sendWindow);
     // Hidden or minimized, it is sent nothing: catch up as it comes back.
     for (const event of ["show", "restore"]) full.on(event, () => syncWindow(full));
+    // A window that is hidden or minimized shows no tab: they start to sleep.
+    for (const event of ["hide", "minimize"]) full.on(event, () => browser?.setWindowShown(false));
+    for (const event of ["show", "restore"]) full.on(event, () => browser?.setWindowShown(true));
     full.on("blur", markAway);
     full.on("focus", () => {
       noteReturn();
@@ -978,7 +1063,7 @@ function showFull(go = null) {
     full.once("ready-to-show", () => {
       full.show();
       if (go) full.webContents.send("go", go);
-      setTimeout(askAboutUpdates, 1_500);
+      setTimeout(noticeAboutUpdates, 1_500);
     });
   } else {
     if (full.isMinimized()) full.restore();
@@ -1012,30 +1097,35 @@ async function askAddPasskey() {
 }
 
 /**
- * Ask once whether to check for updates, the first time the window shows.
- * While first-run setup is open it asks there instead, as its last step;
- * if setup is skipped, this asks as soon as it closes. Nothing is sent
- * before the answer; closing the box counts as no.
+ * Tell the person, once, that update checks are on, the first time the
+ * window shows, with the switch to turn them off right in the box. While
+ * first-run setup is open it says so there instead, as its last step; if
+ * setup is skipped, this shows as soon as it closes. Nothing is sent
+ * before the notice has been shown.
  */
-async function askAboutUpdates() {
-  if (askedAboutUpdates || !updates?.needsAnswer() || settings.get().setupDone === false) return;
+async function noticeAboutUpdates() {
+  if (askedAboutUpdates || !updates?.needsNotice() || settings.get().setupDone === false) return;
   askedAboutUpdates = true;
   const parent = full && !full.isDestroyed() ? full : null;
+  const manual = updates.view().manual;
   const options = {
-    type: "question",
+    type: "info",
     title: "Updates",
-    message: "Check for new versions of Sochen Board?",
+    message: "Sochen Board checks for new versions",
     detail:
-      "Once a day, Sochen Board would ask GitHub for this project's list of releases. The request carries no ID and nothing about you or your work; GitHub sees it come from your IP address, as with any download.\n\n" +
-      "A new version downloads in the background, is checked against its published checksum, and installs when you quit or choose Restart to update.\n\n" +
-      "Nothing is sent until you answer. You can change this in Settings.",
-    buttons: ["Check for updates", "Don't check"],
+      "Once a day it asks GitHub for this project's list of releases (a plain GET; GitHub sees your IP address, as with any download). The request carries no ID and nothing about you or your work. This is the only connection the app makes unless you connect something yourself.\n\n" +
+      (manual
+        ? "This copy cannot update itself, so it only tells you when a new version is out, with a link to the releases page.\n\n"
+        : "A new version downloads in the background, is checked against its published checksum, and you choose Restart to update when it is ready.\n\n") +
+      "Security fixes arrive this way, so leaving it on is recommended. You can turn it off here, or later in Settings.",
+    buttons: ["OK", "Turn off update checks"],
     defaultId: 0,
-    cancelId: 1,
+    cancelId: 0,
     noLink: true,
   };
   const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-  await updates.choose(response === 0);
+  if (response === 1) await updates.choose(false);
+  else await updates.acknowledge();
 }
 
 function openTarget({ taskId, runId, route } = {}) {
@@ -1199,17 +1289,84 @@ function answerRun(runId, step, approve, text = null, proof = null) {
   orchestrator.answer({ runId, step, approve: approve !== false, text: text ?? null });
 }
 
+/** Start a task: the person's New task form, or the start they chose from a Slack mention. */
+async function startTask({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null, slackAttach = null }) {
+  if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
+  let text = String(prompt ?? "").trim();
+  if (!text) throw new Error("say what the agent should do");
+  if (permission && !PERMISSIONS.has(permission)) throw new Error(`unknown permission mode: ${permission}`);
+  const files = (Array.isArray(attachments) ? attachments : []).filter((f) => typeof f === "string" && existsSync(f));
+  // Attachments reach the agent as paths it can read itself.
+  if (files.length) text += `\n\nAttached files:\n${files.map((f) => `- ${f}`).join("\n")}`;
+  // An attached Slack thread (the person ticked it in the preview): added here, not by the page, and the task asks before it edits.
+  const shown = text;
+  const thread = slackAttach ? slackThreads.textFor(slackAttach) : null;
+  if (slackAttach && !thread) throw new Error("that Slack attach has expired; attach the thread again");
+  if (thread) text += `\n\n${thread}`;
+  await settings.addRepo(cwd);
+  const started = await fleet.launchTask({
+    agent,
+    cwd,
+    // A name the person typed is the one teammates may see. A task from an
+    // issue is otherwise named for it here (its prompt opens with the note
+    // about the issue's text), but that name stays on this computer.
+    name: clipName(name) || (sourceOf(source)?.title ? clipName(sourceOf(source).title) : undefined),
+    named: Boolean(clipName(name)),
+    prompt: text,
+    queue,
+    worktree,
+    branch: worktree && branch ? branch : null,
+    model: model || null,
+    permission: thread && (permission ?? settings.get().defaultPermission?.[agent]) === "edits" ? "ask" : (permission ?? settings.get().defaultPermission?.[agent] ?? "ask"),
+    // The one launch path that is the person's own: New task, and setup's first task.
+    by: "person",
+  });
+  if (thread) slackThreads.bind(started.id, slackAttach);
+  journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: shown, ...(sourceOf(source) ? { source: sourceOf(source) } : {}) });
+  return { session: started };
+}
+
 /** One action on a Needs-you item; the item's own description says which apply. */
 async function act(key, actionId, { text = null, proof = null, option = null, fromWindow = false } = {}) {
   const [source, id, step] = String(key).split(":");
   // A teammate's request and anything in the inbox are answered in the window, never from the tray or the pill.
-  if ((source === "team" || source === "inbox") && !fromWindow) throw new Error("answer this in Sochen Board's window");
+  if ((source === "team" || source === "inbox" || source === "slack") && !fromWindow) throw new Error("answer this in Sochen Board's window");
+  // An approval raised by a turn that carries a Slack message is answered in the window too.
+  if (source === "task" && !fromWindow && ["approve", "deny", "answer"].includes(actionId) && inbox?.steered(id)) throw new Error("this turn carries a Slack message: answer it in Sochen Board's window");
+  if (source === "task" && !fromWindow && ["approve", "deny", "answer"].includes(actionId) && fleet.get(id)?.marked) throw new Error("this task holds text from a tab you handed over: answer it in Sochen Board's window");
+  if (source === "slack") {
+    if (actionId === "slackDismiss") return slackMentions?.dismiss(id);
+    throw new Error("start it from its own form");
+  }
   if (source === "inbox") {
     if (!inbox) throw new Error("that message is gone");
     if (actionId === "inboxApprove") return void (await inbox.approve(id));
     if (actionId === "inboxDrop") return inbox.drop(id);
     if (actionId === "inboxAnswer") return void (await inbox.answer(id, String(text ?? "")));
     throw new Error(`unknown action ${actionId}`);
+  }
+  if (source === "browserform") {
+    // A form an agent's page wants to send is answered in the window, never from the tray, the pill or a notification.
+    if (!fromWindow) throw new Error("answer this in Sochen Board's window");
+    if (actionId !== "formSend" && actionId !== "formDeny") throw new Error(`unknown action ${actionId}`);
+    if (!agentBrowser?.decide(id, actionId === "formSend")) throw new Error("that form is gone");
+    return;
+  }
+  if (source === "cloudjob") {
+    // The one thing the board does here is open Sochen's own page. There is no approve or deny: that is only in the Sochen app.
+    if (actionId !== "cloudOpen") throw new Error(`unknown action ${actionId}`);
+    if (!(await sochenBrowser?.openApproval(id))) throw new Error("that job is no longer waiting");
+    return;
+  }
+  if (source === "testcmd") {
+    // What runs on the person's machine is answered in the window, never from the tray, the pill or a notification.
+    if (!fromWindow) throw new Error("answer this in Sochen Board's window");
+    if (actionId !== "testcmdRun" && actionId !== "testcmdSkip") throw new Error(`unknown action ${actionId}`);
+    const waiting = await testTrust.decide(id, actionId === "testcmdRun" ? "run" : "skip");
+    journal.add({ type: "test-command", repo: waiting.repo, decision: actionId === "testcmdRun" ? "run" : "skip" });
+    // Turns that waited for this OK get their verdict now.
+    for (const s of fleet.list()) if ((s.worktree?.repo ?? s.cwd) === waiting.repo) await s.recheckTests?.().catch((err) => log(`recheck: ${err.message}`));
+    return;
   }
   if (source === "task") {
     const s = session(id);
@@ -1442,6 +1599,25 @@ async function inspectRepo(path) {
 // ── IPC ──────────────────────────────────────────────────────────────
 
 /**
+ * A fire-and-forget message from a page (quit, close, resize...). The same
+ * rule as handle(): only the app's own pages may send one. A refusal is
+ * logged once per channel and dropped.
+ */
+const refusedChannels = new Set();
+function listen(channel, fn) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (!onOrigin(event.senderFrame?.url, pageOrigin())) {
+      if (!refusedChannels.has(channel)) {
+        refusedChannels.add(channel);
+        log(`refused a "${channel}" message from outside the app's pages`);
+      }
+      return;
+    }
+    fn(event, ...args);
+  });
+}
+
+/**
  * Each handler answers { ok, ...result } or { error } so the page can say why.
  * A read pushes nothing: a page that asks for the timeline on each state it
  * is sent would otherwise keep the app busy forever.
@@ -1450,6 +1626,10 @@ function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     // Only the app's own pages may call in.
     if (!onOrigin(event.senderFrame?.url, pageOrigin())) return { error: "refused" };
+    // Sochen Cloud opens a shell on the person's computer and spends their credits. Its channels answer the
+    // main window's own top-level page only: not a sub-frame (the terminal screen shares the page's address
+    // but is a different frame), and not another app window. The address alone says nothing about which frame asks.
+    if ((channel.startsWith("cloud:") || channel.startsWith("handover:")) && !(event.senderFrame && event.senderFrame === event.sender.mainFrame && full && !full.isDestroyed() && event.sender === full.webContents)) return { error: "refused" };
     try {
       const result = await fn(...args);
       return { ok: true, ...(result ?? {}) };
@@ -1488,6 +1668,54 @@ function applySettings() {
       log(`shortcut ${s.shortcut} not available: ${err.message}`);
     }
   }
+  syncHandoverShortcut();
+}
+
+/** While a tab is handed over, one global chord is Stop: it works whichever window has focus, and nothing a page does can swallow it. */
+const HANDOVER_STOP_KEY = "CommandOrControl+Alt+Shift+S";
+let handoverLive = false;
+function syncHandoverShortcut() {
+  try {
+    globalShortcut.unregister(HANDOVER_STOP_KEY);
+  } catch {
+    // not registered
+  }
+  if (!handoverLive) return;
+  try {
+    if (!globalShortcut.register(HANDOVER_STOP_KEY, () => void agentBrowser?.handover?.stopAll())) log("handover: the Stop shortcut is taken by another program; the Stop button and Esc in the tab still work");
+  } catch (err) {
+    log(`handover: the Stop shortcut is not available: ${err.message}`);
+  }
+}
+
+/** Yama's ptrace_scope now, or null when the kernel has none (which counts as 0). */
+function ptraceScopeNow() {
+  try {
+    return parsePtraceScope(readFileSync("/proc/sys/kernel/yama/ptrace_scope", "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the person is here: their window shown, and the computer neither locked nor idle for `idleMs`. Electron's
+ * `lock-screen` event does not exist on Linux, so the lock and the idle time come from the system's own idle state
+ * (powerMonitor.getSystemIdleState and getSystemIdleTime), which a desktop session reports through its screensaver
+ * or session service; where the desktop reports nothing ("unknown", as some Wayland sessions do) only the window and the
+ * handover's own timers are left. `pause` says the handover should pause, not just wait.
+ */
+let screenLocked = false;
+function presenceNow({ idleMs = 5 * 60_000 } = {}) {
+  const windowShown = Boolean(full && !full.isDestroyed() && full.isVisible() && !full.isMinimized());
+  let idleState = "unknown";
+  let idleSeconds = null;
+  try {
+    idleState = powerMonitor.getSystemIdleState(Math.max(1, Math.round(idleMs / 1000)));
+    idleSeconds = powerMonitor.getSystemIdleTime();
+  } catch {
+    // no idle state on this desktop: the window and the handover's own timers are what is left
+  }
+  return presenceVerdict({ windowShown, locked: screenLocked, idleState, idleSeconds, idleMs });
 }
 
 const PERMISSIONS = new Set(["read-only", "ask", "edits"]);
@@ -1550,35 +1778,7 @@ function registerIpc() {
   });
   // Needs you past the top the windows are sent.
   handle("needs:all", () => ({ needs: needsNow(liveSessions(), runList()) }));
-  mutation("task:start", async ({ agent, cwd, prompt, name = null, queue = [], worktree = true, branch = null, model = null, permission = null, attachments = [], source = null }) => {
-    if (!cwd || !existsSync(cwd)) throw new Error("pick a folder that exists");
-    let text = String(prompt ?? "").trim();
-    if (!text) throw new Error("say what the agent should do");
-    if (permission && !PERMISSIONS.has(permission)) throw new Error(`unknown permission mode: ${permission}`);
-    const files = (Array.isArray(attachments) ? attachments : []).filter((f) => typeof f === "string" && existsSync(f));
-    // Attachments reach the agent as paths it can read itself.
-    if (files.length) text += `\n\nAttached files:\n${files.map((f) => `- ${f}`).join("\n")}`;
-    await settings.addRepo(cwd);
-    const started = await fleet.launchTask({
-      agent,
-      cwd,
-      // A name the person typed is the one teammates may see. A task from an
-      // issue is otherwise named for it here (its prompt opens with the note
-      // about the issue's text), but that name stays on this computer.
-      name: clipName(name) || (sourceOf(source)?.title ? clipName(sourceOf(source).title) : undefined),
-      named: Boolean(clipName(name)),
-      prompt: text,
-      queue,
-      worktree,
-      branch: worktree && branch ? branch : null,
-      model: model || null,
-      permission: permission ?? settings.get().defaultPermission?.[agent] ?? "ask",
-      // The one launch path that is the person's own: New task, and setup's first task.
-      by: "person",
-    });
-    journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? cwd, prompt: text, ...(sourceOf(source) ? { source: sourceOf(source) } : {}) });
-    return { session: started };
-  });
+  mutation("task:start", (spec) => startTask(spec));
   mutation("task:answer", (id, optionId, text) => {
     session(id).answerPermission(optionId, text);
     journal.add({ type: "answered", from: "app", id });
@@ -1589,7 +1789,19 @@ function registerIpc() {
   mutation("digest:clear", () => gate.clear());
   // The person typing in a task is them stepping in: its inbox auto budgets start again.
   const stepIn = (id) => inbox?.personActed(String(id));
-  mutation("task:prompt", (id, text) => (stepIn(id), promptOrQueue(id, text)));
+  mutation("task:prompt", async (id, text, { slackAttach = null } = {}) => {
+    stepIn(id);
+    if (!slackAttach) return promptOrQueue(id, text);
+    // An attached Slack thread goes only to an agent that is free, held to asking for this one turn.
+    const thread = slackThreads.textFor(slackAttach);
+    if (!thread) throw new Error("that Slack attach has expired; attach the thread again");
+    if (!String(text ?? "").trim()) throw new Error("say what the agent should do");
+    await ownTask(id).holdAsk();
+    const typed = String(text).trim();
+    const sent = promptOrQueue(id, `${typed}\n\n${thread}`, { prompt: typed });
+    slackThreads.bind(id, slackAttach);
+    return sent;
+  });
   mutation("task:comment", (id, { path, line, text, code = "" } = {}) => {
     const words = String(text ?? "").trim();
     if (!words) throw new Error("write the comment first");
@@ -1666,6 +1878,11 @@ function registerIpc() {
     if (!needCi().linkOk(url)) throw new Error("that is not a CI page Sochen Board opens");
     return shell.openExternal(String(url));
   });
+  // Switch agent: the preview reads and writes nothing; only the confirmed switch (and the one-line fix) change anything.
+  handle("task:switchPreview", async (id, spec) => ({ preview: await agentSwitch.preview(String(id), spec ?? {}) }));
+  mutation("task:switch", (id, spec) => (stepIn(id), agentSwitch.switchTo(String(id), spec ?? {})));
+  mutation("task:switchDismiss", (id, agent) => agentSwitch.dismiss(String(id), String(agent)));
+  mutation("task:steeringApply", (id) => agentSwitch.applySteering(String(id)));
   handle("task:thread", (id) => thread(id));
   handle("task:diff", (id) => diffOf(id));
   // One file's diff to the clipboard, worked out here: the diff on screen is only the rows in view.
@@ -1675,6 +1892,12 @@ function registerIpc() {
     clipboard.writeText(fileDiffText(file));
   });
   handle("confirm:begin", async (request) => {
+    // Handing a tab over, and arming it: what the sheet says is worked out here, from the tab as it is now, and the key is bound to it.
+    if (request?.action === "handoverStart" || request?.action === "handoverArm") {
+      if (!agentBrowser?.handover) throw new Error("tab handover is not available");
+      const d = request.action === "handoverStart" ? agentBrowser.handover.startDescribe(String(request.id ?? ""), String(request.url ?? "")) : await agentBrowser.handover.armDescribe(String(request.id ?? ""));
+      return { ...passkeys.begin(d.purpose), expected: d.expected, describe: d.describe, warning: null, files: [], filesWarning: null };
+    }
     // A merge the CI gate holds is refused before any passkey is asked for.
     if (request?.action === "merge") await ciGateFor(ownTask(request.id));
     const { purpose, expected, describe, warning = null } = riskyPurpose(request ?? {});
@@ -1695,6 +1918,8 @@ function registerIpc() {
     if (!onOrigin(event.senderFrame?.url, pageOrigin())) return { error: "refused" };
     try {
       const fromWindow = Boolean(full && !full.isDestroyed() && event.sender === full.webContents);
+      // A question about a handed-over tab is answered from the main window's own top-level page, as the handover channels are.
+      if (String(key).startsWith("browserform:") && event.senderFrame !== event.sender.mainFrame) return { error: "refused" };
       const result = await act(key, actionId, { ...(payload ?? {}), fromWindow });
       pushState();
       return { ok: true, ...(result ?? {}) };
@@ -1745,6 +1970,130 @@ function registerIpc() {
   handle("integrations:sendTest", (id) => needIntegrations().sendTest(String(id)));
   handle("integrations:browse", async (id, source, params) => ({ items: await needIntegrations().browse(String(id), String(source), params ?? {}) }));
   handle("integrations:item", (id, source, ref) => needIntegrations().item(String(id), String(source), String(ref)));
+  // Slack threads: a preview of a pasted link, the person's ticks, and the result posted back. Each from a click.
+  handle("slack:preview", async (link) => ({ preview: await slackThreads.preview(link) }));
+  handle("slack:confirm", (previewId, ticked) => slackThreads.confirm(previewId, ticked));
+  handle("slack:task", (id) => ({ slack: slackThreads.taskView(String(id), fleet.get(String(id))?.snapshot() ?? null) }));
+  mutation("slack:postResult", async (id) => slackThreads.postResult(String(id), ownTask(String(id)).snapshot()));
+  mutation("slack:postSummary", (id, text) => slackThreads.postSummary(String(id), text));
+  mutation("slack:auto", (id, on) => slackThreads.setAuto(String(id), Boolean(on)));
+  // Slack mentions: the listener, its app-level token, the offers to start a task, the owner's own Slack id and a task's status message.
+  const mentionSettings = () => settings.get().slackMentions ?? { listen: false, link: null };
+  const slackAppView = () => {
+    const bot = integrations.list().find((i) => i.id === "slack");
+    return {
+      keyring: integrations.keyring(),
+      hasToken: integrations.slackApp.has(),
+      listen: mentionSettings().listen === true,
+      bot: Boolean(bot?.connected && bot.values?.mode === "bot"),
+      socket: slackSocket.state(),
+      link: slackMentions.link(),
+    };
+  };
+  handle("slack:app", () => ({ app: slackAppView() }));
+  mutation("slack:app:token", async (token) => {
+    await integrations.slackApp.connect(token);
+    // A replaced token is a new socket (the old one is closed with the old token's rotation in Slack).
+    if (mentionSettings().listen === true) {
+      slackSocket.stop();
+      slackSocket.start();
+    }
+    return { app: slackAppView() };
+  });
+  mutation("slack:app:listen", async (on) => {
+    if (on === true && !integrations.slackApp.has()) throw new Error("add the app-level token first");
+    await settings.set({ slackMentions: { ...mentionSettings(), listen: on === true } });
+    if (on === true) slackSocket.start();
+    else slackSocket.stop();
+    return { app: slackAppView() };
+  });
+  mutation("slack:app:remove", async () => {
+    slackSocket.stop();
+    await integrations.slackApp.disconnect();
+    await settings.set({ slackMentions: { ...mentionSettings(), listen: false } });
+    return { app: slackAppView() };
+  });
+  // Sochen Cloud: connect (the person's click opens their browser), credits, the computer, and the terminal pane.
+  // The pane's bytes come back as "cloud-terminal" events, after the filter; tokens and the install key never leave cloud.mjs.
+  const inCloud = () => {
+    if (!cloud?.enabled()) throw new Error("Sochen Cloud isn't part of this build");
+    return cloud;
+  };
+  handle("cloud:view", () => ({ cloud: cloud?.view() ?? { enabled: false, connected: false, keyring: { ok: true, reason: null }, terminal: { open: false } } }));
+  mutation("cloud:connect", async () => {
+    await inCloud().connect();
+    return { cloud: cloud.view() };
+  });
+  mutation("cloud:disconnect", async () => {
+    await inCloud().disconnect();
+    return { cloud: cloud.view() };
+  });
+  handle("cloud:credits", async () => ({ credits: await inCloud().credits() }));
+  handle("cloud:computer", async () => ({ computer: await inCloud().computer() }));
+  mutation("cloud:start", async () => ({ computer: await inCloud().startComputer() }));
+  mutation("cloud:stop", async () => ({ computer: await inCloud().stopComputer() }));
+  handle("cloud:terminal:open", async (mode, cols, rows) => ({ terminal: await inCloud().openTerminal({ mode: mode === "control" ? "control" : "view", cols, rows }) }));
+  handle("cloud:terminal:input", (data) => ({ sent: inCloud().terminalInput(data) }));
+  handle("cloud:terminal:resize", (cols, rows) => ({ sent: inCloud().terminalResize(cols, rows) }));
+  handle("cloud:terminal:close", () => {
+    inCloud().closeTerminal("closed");
+    return {};
+  });
+  // A link in the terminal: its full address is shown and the person says yes, then it opens in their own browser (never in the app).
+  handle("cloud:openLink", async (url) => {
+    let target;
+    try {
+      target = new URL(String(url));
+    } catch {
+      throw new Error("not an address");
+    }
+    if ((target.protocol !== "https:" && target.protocol !== "http:") || target.href.length > 2000) throw new Error("only web addresses open");
+    // https://github.com@evil.example/ shows "github.com" and goes to evil.example: an address with a user part never opens.
+    if (target.username || target.password) throw new Error("addresses with a user name or password don't open");
+    const answer = await dialog.showMessageBox(full && !full.isDestroyed() ? full : undefined, {
+      type: "question",
+      buttons: ["Open in my browser", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      title: "Open this link?",
+      message: "A link in your cloud terminal",
+      detail: `The site is:\n\n${target.host}\n\nThe full address is:\n\n${target.href}\n\nIt came from a program on your Sochen computer, so only open it if you expect it.`,
+    });
+    if (answer.response === 0) await shell.openExternal(target.href);
+    return { opened: answer.response === 0 };
+  });
+  // An offer to start a task, as the form shows it: the thread, the repos, and the agents that may be started from Slack.
+  handle("slack:offer", (id) => ({
+    offer: slackMentions.offer(String(id)),
+    repos: settings.get().repos.filter((r) => existsSync(r.path)).map((r) => ({ path: r.path, name: basename(r.path) })),
+    agents: catalog().filter((a) => a.available && !a.assistant).map((a) => ({ id: a.id, label: a.label, use: a.use, permissions: startPermissions(a.id, (a.permissions ?? []).map((p) => p.id ?? p)) })).filter((a) => a.permissions.length),
+    defaultAgent: settings.get().defaultAgent ?? null,
+  }));
+  // Only the main window's click starts a task from Slack, as with a handoff.
+  ipcMain.handle("slack:offer:start", async (event, input = {}) => {
+    if (!onOrigin(event.senderFrame?.url, pageOrigin()) || !full || full.isDestroyed() || event.sender !== full.webContents) return { error: "start it in Sochen Board's window" };
+    try {
+      const { id, repo, agent, prompt, permission = null, ticked = [] } = input ?? {};
+      if (!repo || !settings.get().repos.some((x) => x.path === repo)) throw new Error("pick one of your repos");
+      const info = catalog().find((a) => a.id === agent && a.available && !a.assistant);
+      if (!info) throw new Error("pick one of your agents that is set up");
+      const held = startRules(agent, permission);
+      if (!startPermissions(agent, (info.permissions ?? []).map((p) => p.id ?? p)).includes(held)) throw new Error(`${info.label} cannot run in ${held} mode`);
+      const attach = slackMentions.claim(String(id), ticked);
+      const { session } = await startTask({ agent, cwd: repo, prompt, permission: held, slackAttach: attach.attachId });
+      slackMentions.dismiss(String(id));
+      pushState();
+      return { ok: true, taskId: session.id };
+    } catch (err) {
+      return { error: String(err?.message ?? err) };
+    }
+  });
+  mutation("slack:check", (id) => slackMentions.check(String(id)));
+  mutation("slack:link:begin", (userId) => slackMentions.beginLink(userId));
+  mutation("slack:link:confirm", (code) => slackMentions.confirmLink(code));
+  mutation("slack:link:clear", () => slackMentions.clearLink());
+  handle("slack:status", (id) => ({ status: slackStatus.view(String(id)) }));
+  mutation("slack:status:set", (id, on) => slackStatus.setOn(String(id), on === true));
   mutation("run:answer", (runId, step, approve, text, proof) => answerRun(runId, step, approve, text, proof));
   mutation("run:cancel", (runId) => orchestrator?.cancel(runId));
   mutation("run:retry", (runId) => orchestrator?.retry(runId));
@@ -1794,7 +2143,10 @@ function registerIpc() {
     // Integrations change only through their own calls, which guard their tokens.
     // Updates change only through updates:choose.
     // The CI gate and the yes to pushing change only through ci:gate and a push's own confirmation.
-    const { hookToken, hookPort, terminalSessions, integrations: _ignored, checkForUpdates, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, ...patch } = input;
+    // The approved test commands change only through the Needs-you answer (test-trust.mjs).
+    // The browser's settings change only through browser:settings, which checks each value.
+    // Slack mentions change only through the slack:* calls, which check the token and the person's code.
+    const { hookToken, hookPort, terminalSessions, integrations: _ignored, slackMentions: _mentions, checkForUpdates, updateNoticeSeen: _noticed, lastUpdateCheck, ciGate: _gate, pushRepos: _pushes, cloud: _cloud, browser: _browser, agentBrowser: _agentBrowser, testApprovals: _approvals, ...patch } = input;
     if ("displayName" in patch) patch.displayName = String(patch.displayName ?? "").trim().slice(0, 60) || null;
     if ("setupDone" in patch) patch.setupDone = patch.setupDone === true;
     if ("contextServerPath" in patch) patch.contextServerPath = String(patch.contextServerPath ?? "").trim() || null;
@@ -1809,7 +2161,7 @@ function registerIpc() {
     if ("apiKeyAgents" in patch) agents = catalog();
     applySettings();
     if ("pill" in patch) syncPill();
-    if (patch.setupDone === true) setTimeout(askAboutUpdates, 500);
+    if (patch.setupDone === true) setTimeout(noticeAboutUpdates, 500);
   });
   // ── Plans and limits ──
   // Resume now: the person says this agent may go again after a limit it reported.
@@ -1954,6 +2306,25 @@ function registerIpc() {
   });
   // The project's releases page, in the browser: one fixed address.
   handle("app:openReleases", () => shell.openExternal(RELEASES_URL));
+  // The in-app browser. The page draws its tab strip, address bar and prompts; main owns the tabs.
+  handle("browser:state", () => ({ view: browserView() }));
+  handle("browser:open", () => ({ view: { ...browser.ensureTab(), agent: agentBrowser.view() } }));
+  handle("browser:do", (spec) => browser.act(spec));
+  handle("browser:bounds", (rect) => browser.setBounds(rect));
+  handle("browser:answer", (spec) => browser.answer(spec?.id, spec?.choice));
+  handle("browser:settings", (patch) => browser.saveSettings(patch));
+  // The tabs agents drive: the person stops or resumes a task's browsing, closes a tab, says where the watched tab goes, and sets the switches and the list of sites that are off.
+  handle("agentbrowser:do", (spec) => agentBrowser.act(spec));
+  handle("agentbrowser:bounds", (rect) => agentBrowser.setBounds(rect));
+  // What the browser handed one task's agent (sizes and places, never page words): shown on the task.
+  // Handed-over tabs: each of these answers the main window's own top-level page only (see handle()).
+  mutation("handover:start", ({ taskId, url, proof } = {}) => agentBrowser.handover.start({ taskId: String(taskId ?? ""), url: String(url ?? "") }, proof));
+  mutation("handover:arm", ({ id, proof } = {}) => agentBrowser.handover.arm(String(id ?? ""), proof));
+  mutation("handover:do", (spec) => agentBrowser.handover.act(spec));
+  handle("handover:record", (taskId) => ({ record: agentBrowser.handover.record(String(taskId ?? "")) }));
+  handle("agentbrowser:record", (taskId) => ({ record: agentBrowser.record(String(taskId ?? "")) }));
+  handle("agentbrowser:settings", (patch) => agentBrowser.saveSettings(patch));
+  handle("browser:history", () => ({ history: browser.history() }));
   // Where to get Git, in the browser: one fixed page.
   handle("git:openInstall", () => shell.openExternal(GIT_INSTALL_URL));
   handle("copy", (text) => clipboard.writeText(String(text ?? "").slice(0, 10_000)));
@@ -1977,7 +2348,7 @@ function registerIpc() {
     await settings.set({ terminalSessions: false });
     await syncHookServer();
   });
-  ipcMain.on("panel:height", (_event, height) => {
+  listen("panel:height", (_event, height) => {
     if (!panel || panel.isDestroyed()) return;
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     const h = Math.max(200, Math.min(Math.round(height), area.height - 16));
@@ -1986,21 +2357,21 @@ function registerIpc() {
     panel.setContentSize(PANEL_WIDTH, h);
     if (panel.isVisible()) placePanel();
   });
-  ipcMain.on("view:full", (_event, go) => showFull(go && typeof go === "object" ? go : null));
-  ipcMain.on("view:panel", () => showPanel({ fromPill: true }));
+  listen("view:full", (_event, go) => showFull(go && typeof go === "object" ? go : null));
+  listen("view:panel", () => showPanel({ fromPill: true }));
   // The pointer is on the pill: take clicks; off it: let them through again.
-  ipcMain.on("pill:expand", (_event, open) => {
+  listen("pill:expand", (_event, open) => {
     if (pill && !pill.isDestroyed()) pill.setIgnoreMouseEvents(!open, { forward: true });
   });
-  ipcMain.on("view:hidePanel", () => panel?.hide());
-  ipcMain.on("window:minimize", () => full?.minimize());
-  ipcMain.on("window:maximize", () => {
+  listen("view:hidePanel", () => panel?.hide());
+  listen("window:minimize", () => full?.minimize());
+  listen("window:maximize", () => {
     if (!full) return;
     if (full.isMaximized()) full.unmaximize();
     else full.maximize();
   });
-  ipcMain.on("window:close", () => full?.close());
-  ipcMain.on("app:quit", () => app.quit());
+  listen("window:close", () => full?.close());
+  listen("app:quit", () => app.quit());
 }
 
 // ── Windows notifications in development ─────────────────────────────
@@ -2079,6 +2450,17 @@ function watchPlanLimits() {
  * resume only on mains power when the setting says so, and the computer
  * stays awake only while one is working.
  */
+/** Where Electron reports it (not on Linux), a locked screen or a suspend pauses a handover's reads; presenceNow's idle state covers the rest. */
+function watchScreenLock() {
+  for (const name of ["lock-screen", "suspend"]) powerMonitor.on(name, () => {
+    screenLocked = true;
+    for (const h of agentBrowser?.handover?.handovers() ?? []) if (h.state === "armed") agentBrowser.handover.pause(h, "the screen was locked or the computer slept");
+  });
+  for (const name of ["unlock-screen", "resume"]) powerMonitor.on(name, () => {
+    screenLocked = false;
+  });
+}
+
 function startOrchestrator() {
   if (typeof store.transaction !== "function") return;
   onBattery = powerMonitor.isOnBatteryPower();
@@ -2094,6 +2476,7 @@ function startOrchestrator() {
   orchestrator = new Orchestrator({
     store,
     runner: workflowRunner,
+    testTrust,
     // A workflow's `notify` posts, through the services the person connected.
     notifier: integrations?.notifier() ?? null,
     // The CI gate before a merge step, when the person turned it on for the repo (ci.mjs).
@@ -2135,6 +2518,46 @@ function startOrchestrator() {
 }
 
 /** Every request the windows make goes to the app's own pages, a task's local server, or nowhere. */
+/** The updater's own network session, locked to GitHub's release hosts the first time it is used. */
+let guardedUpdaterSession = null;
+function updaterSession() {
+  if (!guardedUpdaterSession) {
+    guardedUpdaterSession = electronSession.fromPartition(UPDATER_PARTITION, { cache: false });
+    guardUpdaterSession(guardedUpdaterSession, { log });
+  }
+  return guardedUpdaterSession;
+}
+
+/**
+ * For copies that cannot update themselves: one GET of the releases page's
+ * "latest" address, which GitHub answers with a redirect to the newest
+ * release's tag. Not followed: the tag in the address is the answer.
+ */
+function latestReleaseVersion() {
+  return new Promise((resolve, reject) => {
+    const request = net.request({ method: "GET", url: `${RELEASES_URL}/latest`, session: updaterSession(), redirect: "manual", useSessionCookies: false });
+    const timer = setTimeout(() => request.abort(), 20_000);
+    const finish = (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    request.on("redirect", (_status, _method, url) => {
+      request.abort();
+      finish(versionFromReleaseUrl(url));
+    });
+    request.on("response", (res) => {
+      res.on("data", () => {});
+      res.on("end", () => finish(null));
+    });
+    request.on("abort", () => finish(null));
+    request.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    request.end();
+  });
+}
+
 function lockNetwork(ses) {
   const own = () => pageOrigin();
   const allowed = (url) =>
@@ -2155,7 +2578,31 @@ function lockNetwork(ses) {
   });
 }
 
-if (process.argv.includes("--remove-claude-hooks")) {
+/** What the browser's page draws: the person's tabs, and beside them the tabs agents are driving. */
+function browserView() {
+  return { ...browser.view(), agent: agentBrowser.view() };
+}
+
+/** Ports the board itself listens on: the browser refuses every one of them (browser-session.mjs). */
+function boardPorts() {
+  const ports = [pages?.port, relayPort, contextHelp?.port(), hookServer?.address?.()?.port];
+  for (const url of [inboxMcp?.url, DEV_URL]) {
+    try {
+      if (url) ports.push(Number(new URL(url).port));
+    } catch {
+      // no address yet
+    }
+  }
+  return ports.filter((p) => Number.isInteger(p) && p > 0);
+}
+
+// A packaged copy never starts with a debugging port or inspector open.
+const refusedSwitch = app.isPackaged ? debugSwitchIn((name) => app.commandLine.hasSwitch(name)) : null;
+
+if (refusedSwitch) {
+  console.error(`[sochen] refusing to start: --${refusedSwitch} is a debugging switch, and a packaged copy does not run with one.`);
+  app.exit(1);
+} else if (process.argv.includes("--remove-claude-hooks")) {
   // Run by the Windows uninstaller before the files go (and by hand on
   // Linux, see docs/guide/install.md): take Sochen Board's hooks out of
   // Claude Code's settings, if it added them, and exit. No window, no lock.
@@ -2178,10 +2625,20 @@ if (process.argv.includes("--remove-claude-hooks")) {
     created.setSpellCheckerDictionaryDownloadURL("http://127.0.0.1:9/");
     created.setSpellCheckerLanguages([]);
   });
+  // Chromium's own errands, off, so the browser's session makes only the requests a page or the
+  // person causes (docs/guide/browser.md has the list this was checked against): no background
+  // updates or lists, no reports of failed loads, no <a ping> beacons, no clock queries.
+  for (const name of ["disable-background-networking", "disable-domain-reliability", "no-pings"]) app.commandLine.appendSwitch(name);
+  app.commandLine.appendSwitch("disable-features", "NetworkTimeServiceQuerying,Reporting,NetworkErrorLogging");
   app.on("second-instance", () => showFull());
+  // Every WebContents, whatever opened it, starts under the same deny-by-default rules.
+  app.on("web-contents-created", (_event, contents) => guardAllContents(contents));
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
+    // Names are looked up by the computer's own resolver only; Chromium would otherwise try a
+    // DNS-over-HTTPS service of its choice when the computer's resolver is a known provider.
+    app.configureHostResolver({ secureDnsMode: "off" });
     // Behind a company proxy (HTTPS_PROXY), integrations and the team relay
     // go through it from the start; requests to this computer never do.
     useEnvProxy({ env: process.env, log });
@@ -2204,6 +2661,11 @@ if (process.argv.includes("--remove-claude-hooks")) {
     if (!gitInfo.installed) log("git: not found on PATH; tasks need it");
     settings = new Settings(join(app.getPath("userData"), "settings.json"));
     await settings.load();
+    testTrust = new TestTrust({
+      read: () => settings.get().testApprovals,
+      write: (testApprovals) => settings.set({ testApprovals }),
+      onChange: () => pushState(),
+    });
     store = openLocalStore(join(app.getPath("userData"), "board.db"));
     journal = await new Journal(store, { log }).load();
     // A journal kept as JSON lines comes in once, then is set aside.
@@ -2229,6 +2691,39 @@ if (process.argv.includes("--remove-claude-hooks")) {
       bases: app.isPackaged ? {} : localBases(process.env.SOCHEN_SERVICE_BASES),
       log,
     });
+    slackThreads = createSlackThreads({ integrations: () => integrations.slackThreads(), journal, store, log });
+    // @mentions of the Slack app over Socket Mode. Off until the person adds the app-level token and turns it on;
+    // nothing runs from a mention without their click, and nothing is kept for when the board is closed.
+    slackMentions = createSlackMentions({
+      threads: slackThreads,
+      api: () => integrations.slackThreads(),
+      inbox: () => inbox,
+      liveIds: () => [...fleet.sessions.keys()],
+      settings,
+      notify: (offer) => notifier?.team({ key: `slack:${offer.id}`, kind: "team", yourMove: true, taskId: null, project: null, title: "A Slack mention wants to start a task", body: "Open Needs you to look at the thread." }),
+      log,
+    });
+    slackStatus = createSlackStatus({ threads: slackThreads, api: () => integrations.slackThreads(), journal, store, link: () => settings.get().slackMentions?.link ?? null, log });
+    slackSocket = createSlackSocket({
+      open: () => integrations.slackApp.socketUrl(),
+      onMention: (m) => slackMentions.onMention(m).finally(pushState),
+      onEdit: (edit) => slackMentions.onEdit(edit),
+      onChange: () => pushState(),
+      log,
+    });
+    if (settings.get().slackMentions?.listen === true && integrations.slackApp.has()) slackSocket.start();
+    // Sochen Cloud (cloud.mjs): hidden unless this build carries a client id, and silent until the person clicks Connect.
+    cloud = createCloud({
+      secrets,
+      config: cloudConfig({ pkg: JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), env: process.env, packaged: app.isPackaged }),
+      getState: () => settings.get().cloud ?? {},
+      setState: (next) => settings.set({ cloud: { ...(settings.get().cloud ?? {}), ...next } }),
+      openExternal: (url) => shell.openExternal(url),
+      onTerminal: (event) => {
+        if (full && !full.isDestroyed()) full.webContents.send("cloud-terminal", event);
+      },
+      log,
+    });
     // CI of pushed task branches: read with the GitHub connection's token, pushed with the person's own git.
     ci = createCi({
       settings,
@@ -2241,28 +2736,31 @@ if (process.argv.includes("--remove-claude-hooks")) {
       pushesOf: (id) => store.events({ taskId: id }).filter((e) => e.kind === "pushed" || e.kind === "pushed-pr").map((e) => ({ ...e.payload, at: e.ts })),
       notify: (item) => notifier?.ci(item),
       // While the agent waits for a usage limit, a failure sent to it waits too, and goes first after the reset.
-      prompt: (id, text) => promptOrQueue(id, text, {}, { waitForLimit: true }),
+      prompt: (id, text) => promptOrQueue(id, text, { from: "ci" }, { waitForLimit: true }),
       // Nothing is read while the window is away and no agent is working.
       idle: () => !onScreen(full) && !fleet.list().some((s) => ["starting", "working", "checking", "blocked"].includes(s.status)),
       changed: () => pushState(),
       log,
     });
     // Teams: secrets in a safeStorage-encrypted file; nothing connects until the person creates or joins one.
-    // Updates: nothing loads or connects until the person turns checks on.
+    // Updates: on by default, but nothing loads or connects until the first-run notice has been shown, and never once the person said no.
     const install = updateSupport({ packaged: app.isPackaged, platform: process.platform, env: process.env, execPath: process.execPath, productName: app.getName() });
     loginItem = loginItemSupport({ packaged: app.isPackaged, platform: process.platform, support: install });
     updates = createUpdates({
       settings,
       support: install,
       load: async () => {
-        guardUpdaterSession(electronSession.fromPartition(UPDATER_PARTITION, { cache: false }), { log });
+        updaterSession();
         const { default: updater } = await import("electron-updater");
         return updater.autoUpdater;
       },
+      latest: latestReleaseVersion,
+      currentVersion: app.getVersion(),
       onChange: (view) => {
         // Linux trays keep the menu they were given; give them one with (or without) Restart to update.
-        if (tray && process.platform === "linux" && (view.status === "ready") !== trayHasRestart) {
-          trayHasRestart = view.status === "ready";
+        const hasItem = view.status === "ready" || view.status === "available";
+        if (tray && process.platform === "linux" && hasItem !== trayHasRestart) {
+          trayHasRestart = hasItem;
           tray.setContextMenu(trayMenu());
         }
         pushState();
@@ -2273,10 +2771,70 @@ if (process.argv.includes("--remove-claude-hooks")) {
     await team.load();
     team.on("change", () => pushState());
 
-    fleet = new Fleet({ log, defaults: { verify: true }, policy: agentPolicy });
+    fleet = new Fleet({ log, defaults: { verify: true, testTrust }, policy: agentPolicy });
+    // The tabs agents drive on their own: one in-memory session per task, tools served by the inbox's MCP server.
+    browserSessions = createBrowserSessions({ defaultSession: electronSession.defaultSession });
+    agentBrowser = createAgentBrowser({
+      electron: { WebContentsView, session: electronSession, webContents: webContentsApi },
+      sessions: browserSessions,
+      getWindow: () => (full && !full.isDestroyed() ? full : null),
+      getSettings: () => settings.get().agentBrowser,
+      saveSettings: (next) => settings.set({ agentBrowser: next }),
+      getBrowserSettings: () => settings.get().browser,
+      boardPorts,
+      // Who a task is, and where its own dev server is: the one address on this computer an agent's page may reach.
+      taskInfo: (id) => {
+        const s = fleet.get(id);
+        return s ? { name: s.name, agent: s.agentLabel ?? null, run: { url: s.devRun?.url ?? null, port: s.devRun?.port ?? s.ports?.base ?? null } } : null;
+      },
+      // A task that read a tab the person handed over is marked (the engine's session says so): its own tabs ask for every navigation and typed text.
+      isMarked: (id) => Boolean(fleet.get(id)?.marked),
+      // A tab the person hands to one task: the rules live in handover.mjs; what is the computer's (keys, kernel, window, who started the task) is read here, in main.
+      handover: {
+        platform: process.platform,
+        taskFacts: (id) => {
+          const s = fleet.get(id);
+          const facts = inboxMcp?.facts(id);
+          return s ? { agent: s.agent, permission: s.permission, by: facts?.by ?? "other", cwd: s.cwd, repo: s.worktree?.repo ?? null, settingSources: s.launchWith?.settingSources ?? null } : null;
+        },
+        confirm: (proof, purpose, opts) => passkeys.confirm(proof, purpose, opts),
+        keyCount: () => passkeys.registered().length,
+        // The task is marked from the first arming until it ends (the engine keeps it; it cannot be unset).
+        mark: (id, why) => fleet.get(id)?.mark(why),
+        liveSessions: (id) => inboxMcp?.liveSessions(id) ?? [],
+        settingsCheck: createSettingsCheck(),
+        sessionsOf: (id) => inboxMcp?.sessionsOf(id) ?? { live: [], issued: 0, peer: null },
+        presence: presenceNow,
+        ptraceScope: ptraceScopeNow,
+        offers: () => fleet.list().filter((s) => s.agent === "claude" && !["done", "error"].includes(s.status) && inboxMcp?.facts(s.id)?.by === "person").map((s) => ({ taskId: s.id, name: s.name })),
+        onLive: (on) => {
+          handoverLive = on;
+          syncHandoverShortcut();
+        },
+      },
+      dataDir: app.getPath("userData"),
+      packaged: app.isPackaged,
+      // What an agent read or did, in the task's journal: where, and how much; never the page's words or what was typed.
+      onRecord: (r) => journal?.add(r.handover ? { type: "handover", id: r.taskId, op: r.op, target: r.target ?? null, url: r.url ?? null, ok: r.ok, approvedBy: r.approvedBy, ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.typed !== undefined ? { typed: r.typed } : {}), ...(r.why ? { why: r.why } : {}) } : { type: "agent-browser", id: r.taskId, op: r.op, tabId: r.tabId, url: r.url, size: r.size, ok: r.ok }),
+      onNeeds: () => pushState(),
+      onChange: (info) => {
+        if (full && !full.isDestroyed() && browser) full.webContents.send("browser", { view: browserView(), ...(info?.watch ? { watch: info.watch } : {}) });
+      },
+      log,
+    });
     watchPlanLimits();
+    watchScreenLock();
+    agentSwitch = createSwitcher({
+      fleet,
+      journal,
+      store,
+      catalog,
+      needsFor: (taskId) => needsQueue({ sessions: liveSessions() }).filter((n) => n.source === "task" && n.id === taskId && n.kind !== "switch").map((n) => ({ title: n.title, detail: n.detail })),
+      log,
+    });
     const relay = await startRelay(fleet, TOKEN);
     fleet.defaults.relay = { url: relay.url, token: TOKEN };
+    relayPort = Number(new URL(relay.url).port);
     // The inbox, and its tools for the agents this app launches: 127.0.0.1, a fresh token per task.
     if (typeof store.transaction === "function") {
       inbox = new Inbox({ store, tasks: inboxTasks(), team: inboxTeam(), person: displayName, log });
@@ -2287,8 +2845,18 @@ if (process.argv.includes("--remove-claude-hooks")) {
         pushState();
       });
       try {
-        inboxMcp = await startInboxMcp({ inbox, log });
-        fleet.defaults.mcp = { open: (id) => inboxMcp.open(id), close: (id) => inboxMcp.close(id) };
+        sochenBrowser = createSochenBrowser({
+          cloud,
+          taskInfo: (id) => {
+            const s = fleet.get(id);
+            return s ? { name: s.name, repo: s.worktree?.repo ?? s.cwd } : null;
+          },
+          openExternal: (url) => shell.openExternal(url),
+          onChange: () => pushState(),
+        });
+        inboxMcp = await startInboxMcp({ inbox, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, isMarked: (id) => Boolean(fleet.get(id)?.marked), peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
+        // A task's tokens, and everything its agent holds in the browser, end together.
+        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), reset: (id) => inboxMcp.reset(id), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
       } catch (err) {
         log(`inbox tools: not started (${err.code ?? err.message})`);
       }
@@ -2302,7 +2870,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
       onChange: () => pushState(),
     });
     fleet.defaults.context = contextHelp.client;
-    external = new ExternalSessions({ log });
+    external = new ExternalSessions({ log, testTrust });
     notifier = createNotifier({
       gate,
       find: (id) => fleet.get(id) ?? external.get(id),
@@ -2316,6 +2884,7 @@ if (process.argv.includes("--remove-claude-hooks")) {
           openTarget({ runId });
         }
       },
+      windowOnly: (id) => Boolean(inbox?.steered(id) || fleet.get(id)?.marked),
       icon: existsSync(ICON) ? ICON : null,
       log,
     });
@@ -2376,6 +2945,25 @@ if (process.argv.includes("--remove-claude-hooks")) {
       updateTray();
     }));
 
+    browser = createBrowser({
+      sessions: browserSessions,
+      electron: { WebContentsView, session: electronSession, shell, app, Menu, desktopCapturer, webContents: webContentsApi, clipboard },
+      getWindow: () => (full && !full.isDestroyed() ? full : null),
+      getSettings: () => settings.get().browser,
+      saveSettings: (next) => settings.set({ browser: next }),
+      boardPorts,
+      repos: () => settings.get().repos.map((r) => r.path),
+      dataDir: app.getPath("userData"),
+      sochenDir: join(homedir(), ".sochen"),
+      packaged: app.isPackaged,
+      ageDays: () => buildAgeDays(),
+      ownWindows: () => [full, panel, pill],
+      onChange: (view) => {
+        if (full && !full.isDestroyed()) full.webContents.send("browser", { view: { ...view, agent: agentBrowser.view() } });
+      },
+      openReleases: () => shell.openExternal(RELEASES_URL),
+      log,
+    });
     registerIpc();
     applySettings();
     startEffects();
@@ -2408,9 +2996,13 @@ if (process.argv.includes("--remove-claude-hooks")) {
     // second; the server is stopped either way, and its watchdog stops it
     // if the app goes down first.
     contextHelp?.close({ waitFor: fleet?.closeAll(), graceMs: 1_000 });
+    browser?.close();
+    agentBrowser?.close();
     pages?.close();
     // Takes the hook endpoint file away, so Claude Code's hooks go quiet.
     hookServer?.close();
+    slackSocket?.stop();
+    cloud?.closeTerminal("closed");
     inboxMcp?.stop();
   });
   app.on("will-quit", () => store?.close());

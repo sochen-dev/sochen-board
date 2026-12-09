@@ -7,17 +7,22 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { drawPacer } from "../../../shared/draw-pace.mjs";
 import { applyThread } from "../../../shared/thread-ops.mjs";
-import { api, clock, folderName, isError, stepLine, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadLog, type ThreadMessage } from "../api";
+import { HandoverPanel } from "../Handover";
+import { api, clock, folderName, isError, stepLine, type AgentRecord, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadLog, type ThreadMessage } from "../api";
 import { useConfirm } from "../Confirm";
 import { CI_LABEL, CiMark, CiPane } from "../Ci";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
 import { QueueEditor } from "../Queue";
+import { AttachThread, SlackPostBack, type Attached } from "../Slack";
+import { SlackStatusBox } from "../SlackMentions";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
 import { HandOffDialog } from "../Handoff";
+import { SwitchAgent, SwitchOffer } from "../Switch";
+import { useBrowser } from "../useBrowser";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
-type Tab = "diff" | "terminal" | "preview" | "ci";
+type Tab = "diff" | "terminal" | "preview" | "ci" | "browser";
 
 /** Save a patch of this task's UI state (the main process coalesces writes). */
 const save = (id: string, patch: Partial<Record<keyof TaskUi, unknown>>) => api().uiSet(id, patch);
@@ -242,9 +247,9 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
       <div className="bubble">{cell.prompt}</div>
       {cell.steer === "after-stop" && <span className="hint steer-mark">Sent after stopping the turn before</span>}
       <div className="agent-line">
-        <AgentChip label={agent} />
-        <span className="who">{agent}</span>
-        <span className="muted">{model ?? ""}{cell.promptAt ? ` · ${clock(cell.promptAt)}` : ""}</span>
+        <AgentChip label={cell.agent ?? agent} />
+        <span className="who">{cell.agent ?? agent}</span>
+        <span className="muted">{cell.model ?? model ?? ""}{cell.promptAt ? ` · ${clock(cell.promptAt)}` : ""}</span>
       </div>
       {firstBlock > 0 && (
         <button className="btn small quiet show-earlier" onClick={more}>
@@ -261,12 +266,18 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
           <div className="chips">
             <Chip tone={v.verdict === "green" ? "pass" : v.verdict === "red" ? "failed" : "plain"}>
               {v.verdict === "green" ? "✓ " : ""}
-              {v.counts ? `${v.counts.passed}/${v.counts.total} tests` : `tests ${v.verdict}`} · {v.verdict === "unknown" ? "unclear" : `exit ${v.verdict === "green" ? 0 : "non-zero"}`}
+              {v.verdict === "unapproved" ? "tests not run · needs your OK" : <>{v.counts ? `${v.counts.passed}/${v.counts.total} tests` : `tests ${v.verdict}`} · {v.verdict === "unknown" ? "unclear" : `exit ${v.verdict === "green" ? 0 : "non-zero"}`}</>}
             </Chip>
           </div>
-          <span>
-            Sochen Board ran <code className="mono">{v.line ?? "the tests"}</code> itself, outside the agent.
-          </span>
+          {v.verdict === "unapproved" ? (
+            <span>
+              {v.reason}: <code className="mono">{v.line ?? "the tests"}</code>. Answer it in Needs you.
+            </span>
+          ) : (
+            <span>
+              Sochen Board ran <code className="mono">{v.line ?? "the tests"}</code> itself, outside the agent.
+            </span>
+          )}
           {s.held ? (
             <span className="error">Next step held: {s.held.reason}.</span>
           ) : v.verdict === "green" && s.queue.length === 0 ? (
@@ -352,6 +363,7 @@ function useThread(id: string) {
 function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: TaskUi | null; live: boolean }) {
   const { thread, error: threadError } = useThread(id);
   const [text, setText] = useState("");
+  const [slackAttach, setSlackAttach] = useState<Attached | null>(null); // a Slack thread the person ticked, for the next reply
   const { error, run, busy } = useAction();
   const scroller = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
@@ -453,12 +465,13 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
   const sent = (r: unknown) => {
     if (!isError(r)) {
       setText("");
+      setSlackAttach(null);
       save(id, { composer: null });
     }
   };
   const send = async () => {
     if (!text.trim()) return;
-    sent(await run(api().prompt(id, text)));
+    sent(await run(api().prompt(id, text, { slackAttach: slackAttach?.id ?? null })));
   };
   const sendNow = async () => {
     if (!text.trim() || !steer?.now) return;
@@ -527,6 +540,8 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
       {s && (
         <div className="composer">
           <QueueEditor s={s} />
+          <SlackPostBack id={id} status={s.status} doneAt={s.doneAt ?? null} />
+          <SlackStatusBox id={id} />
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -559,6 +574,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
                 }
               }}
             />
+            <AttachThread text={text} attached={slackAttach} onAttach={setSlackAttach} onDetach={() => setSlackAttach(null)} disabled={Boolean(working)} />
             <div className="row">
               <Chip>{agent}{s.model ? ` · ${s.model}` : ""}</Chip>
               <Chip>{s.agent === "codex" ? "edits in its sandbox" : s.permission === "edits" ? "edits in worktree" : s.permission === "read-only" ? "read-only" : "asks before edits"}</Chip>
@@ -910,6 +926,37 @@ function TerminalPane({ s }: { s: Session }) {
   );
 }
 
+/** What the task's own browser handed its agent: how much page text and how many pictures, from which sites. Sizes and places only. */
+function BrowserReadPane({ s, tick }: { s: Session; tick: number }) {
+  const [rec, setRec] = useState<AgentRecord | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api().agentBrowserRecord(s.id).then((r) => alive && !isError(r) && setRec(r.record));
+    return () => {
+      alive = false;
+    };
+  }, [s.id, tick]);
+  const kb = (n: number) => (n < 1024 ? `${n} B` : `${Math.round(n / 1024)} KB`);
+  if (!rec || rec.empty) return <div className="tab-body" style={{ overflow: "auto" }}><span className="muted">This task's browser has handed its agent nothing yet.</span><HandoverPanel taskId={s.id} tick={tick} /></div>;
+  return (
+    <div className="tab-body" style={{ overflow: "auto" }}>
+      <p>
+        What this task's browser handed {rec.agent ?? "its agent"}: <b>{rec.reads} page read{rec.reads === 1 ? "" : "s"}</b>, <b>{kb(rec.textChars ?? 0)}</b> of page text{(rec.pictures ?? 0) > 0 && <>, <b>{rec.pictures} picture{rec.pictures === 1 ? "" : "s"}</b> ({kb(rec.pictureBytes ?? 0)})</>}, {rec.actions} click{rec.actions === 1 ? "" : "s"}, keystrokes and page changes.
+      </p>
+      <p className="hint">All of it goes on to the vendor of {rec.agent ?? "the agent"} with the rest of the conversation. The page's own words are not kept here, only where it came from and how much. The browser's sign-ins are none: it holds nothing of yours.</p>
+      {(rec.sites?.length ?? 0) > 0 && (
+        <p className="hint">Sites: {rec.sites!.map((x) => `${x.origin} (${x.n})`).join(", ")}</p>
+      )}
+      <ul className="plain" aria-label="Recent calls">
+        {rec.recent!.map((r, i) => (
+          <li key={i} className="mono hint">{clock(r.at)} · {r.op}{r.url ? ` · ${r.url}` : ""} · {r.ok ? kb(r.chars + r.pictureBytes) : "refused"}</li>
+        ))}
+      </ul>
+      <HandoverPanel taskId={s.id} tick={tick} />
+    </div>
+  );
+}
+
 function PreviewPane({ s, onRun }: { s: Session; onRun: () => void }) {
   const url = s.run?.status === "running" ? s.run.url : null;
   if (!url) {
@@ -1090,6 +1137,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
             )
           )}
           {r?.url && r.status === "running" && <button className="link mono" onClick={() => api().openPreview(s.id)}>{r.url.replace(/^https?:\/\//, "")}</button>}
+          {!s.external && <SwitchAgent s={s} />}
           {!s.external && (
             <button className="btn" title={`Write to this task's agent: it gets your message as its next prompt, after its turn. ${s.inboxTools ? "It has the inbox tools, so it can write back." : `It has no inbox tools, so it cannot write back${s.inboxOff ? ` (${s.inboxOff})` : ""}.`}`} onClick={() => go({ route: "inbox", address: `task:${s.id}` })}>Message…</button>
           )}
@@ -1115,6 +1163,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
         </div>
       </div>
       <Evidence s={s} />
+      {!s.external && <SwitchOffer s={s} />}
       {state.conflicts[s.id]?.length ? <div className="ws-overlap"><OverlapNote overlaps={state.conflicts[s.id]} long /></div> : null}
       {error && <span className="error" role="alert">{error}</span>}
       {handingOff && <HandOffDialog s={s} state={state} onClose={() => setHandingOff(false)} />}
@@ -1127,6 +1176,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
   const stored = state.history.find((h) => h.id === taskId) ?? null;
   const [ui, setUi] = useState<TaskUi | null>(null);
   const [tab, setTab] = useState<Tab>("diff");
+  const { view: browserView } = useBrowser();
 
   useEffect(() => {
     api().uiEnter(taskId).then((r) => {
@@ -1164,6 +1214,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
 
   const diffCount = s.changes ? `+${s.changes.added} −${s.changes.removed}` : null;
   const ciLine = state.ci?.tasks[s.id] ?? null;
+  const read = browserView?.agent.records[s.id] ?? null;
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: "1 1 auto" }}>
       <Header s={s} state={state} go={go} />
@@ -1176,6 +1227,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
               ["terminal", "Terminal", s.run?.status === "running" ? "running" : null],
               ["preview", "Preview", s.run?.port ? `:${s.run.port}` : null],
               ["ci", "CI", ciLine ? CI_LABEL[ciLine.state] : null],
+              ...(read ? ([["browser", "Browser", `${read.reads} read${read.reads === 1 ? "" : "s"}`]] as const) : []),
             ] as const).map(([id, label, count]) => (
               <button key={id} role="tab" aria-selected={tab === id} aria-controls={`panel-${id}`} id={`tab-${id}`} onClick={() => pick(id)}>
                 {label}
@@ -1189,6 +1241,7 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
             {tab === "terminal" && <TerminalPane s={s} />}
             {tab === "preview" && <PreviewPane s={s} onRun={() => api().run(s.id)} />}
             {tab === "ci" && <CiPane s={s} state={state} />}
+            {tab === "browser" && <BrowserReadPane s={s} tick={read ? read.reads + read.actions + read.pictures : 0} />}
           </div>
         </section>
       </div>

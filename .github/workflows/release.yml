@@ -2,9 +2,12 @@ name: release
 
 # A `v*` tag builds the installers on Windows and Linux, signs them when the
 # signing secrets exist, and uploads them with the update feeds and
-# SHA256SUMS to a draft GitHub Release. Nothing is published until a person
-# publishes the draft. "Run workflow" (workflow_dispatch) is a dry run: the
-# same builds and checksums, kept as workflow artifacts, no release.
+# SHA256SUMS to a draft GitHub Release, each with a signed build provenance
+# attestation (keyless, GitHub's own; no secret is needed). Nothing is
+# published until a person publishes the draft. "Run workflow"
+# (workflow_dispatch) is a dry run: the same builds and checksums, kept as
+# workflow artifacts, no release and no attestation. An unsigned Windows
+# build is never silent: the job summary warns and the release notes say so.
 #
 # Third-party actions are pinned to a commit, with the release tag it
 # carried in a comment: this workflow holds signing secrets and can write
@@ -94,6 +97,7 @@ jobs:
           ls -l apps/desktop/dist/pagefault/*
 
       - name: Installers
+        id: installers
         shell: bash
         working-directory: apps/desktop
         env:
@@ -116,6 +120,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             if [ -n "$AZURE_CLIENT_SECRET" ] && [ -n "$AZURE_SIGNING_ENDPOINT" ] && [ -n "$AZURE_SIGNING_ACCOUNT" ] && [ -n "$AZURE_SIGNING_PROFILE" ] && [ -n "$WINDOWS_PUBLISHER_NAME" ]; then
               echo "Windows signing: Azure Trusted Signing, account $AZURE_SIGNING_ACCOUNT, profile $AZURE_SIGNING_PROFILE"
+              echo "windows_signing=signed" >> "$GITHUB_OUTPUT"
               args+=(
                 "-c.win.azureSignOptions.publisherName=$WINDOWS_PUBLISHER_NAME"
                 "-c.win.azureSignOptions.endpoint=$AZURE_SIGNING_ENDPOINT"
@@ -124,10 +129,12 @@ jobs:
               )
             elif [ -n "$WINDOWS_CERTIFICATE" ]; then
               echo "Windows signing: PFX certificate from the WINDOWS_CERTIFICATE secret"
+              echo "windows_signing=signed" >> "$GITHUB_OUTPUT"
               export CSC_LINK="$WINDOWS_CERTIFICATE"
               export CSC_KEY_PASSWORD="$WINDOWS_CERTIFICATE_PASSWORD"
             else
-              echo "::notice::Windows signing: skipped, no signing secrets are set. The installer and the portable zip are unsigned (SmartScreen will warn)."
+              echo "::warning::Windows signing: skipped, no signing secrets are set. The installer and the portable zip are UNSIGNED (SmartScreen will warn)."
+              echo "windows_signing=unsigned" >> "$GITHUB_OUTPUT"
             fi
           fi
           if [ -z "$AZURE_CLIENT_SECRET" ]; then unset AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET; fi
@@ -149,6 +156,24 @@ jobs:
         shell: bash
         run: node apps/desktop/scripts/smoke.mjs "apps/desktop/release/win-unpacked/Sochen Board.exe" --timeout 180
 
+      # Carried to the release job, which warns loudly when Windows is unsigned.
+      - name: Record Windows signing state
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          WINDOWS_SIGNING: ${{ steps.installers.outputs.windows_signing }}
+        run: |
+          mkdir signing
+          echo "${WINDOWS_SIGNING:-unsigned}" > signing/windows
+          cat signing/windows
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Windows'
+        with:
+          name: signing-windows
+          path: signing/windows
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installers-${{ runner.os }}
@@ -169,12 +194,36 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      # Keyless build provenance: the attestation is signed with this run's identity.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: installers-*
           path: dist
           merge-multiple: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signing-windows
+          path: signing
+
+      # Never silent: an unsigned Windows build is a warning on the run and a line in the release notes.
+      - name: Windows signing state
+        id: signing
+        run: |
+          state="$(cat signing/windows)"
+          echo "Windows signing: $state"
+          if [ "$state" = "unsigned" ]; then
+            echo "::warning::The Windows installer and portable zip in this release are UNSIGNED."
+            {
+              echo "## WARNING: the Windows build is unsigned"
+              echo
+              echo "No Windows signing secrets were available. The installer and the portable zip are not code-signed: SmartScreen will warn, and an update trusts only its checksum. The release notes say so."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "windows=$state" >> "$GITHUB_OUTPUT"
 
       - name: SHA256SUMS
         working-directory: dist
@@ -200,6 +249,14 @@ jobs:
           gpg --batch --verify SHA256SUMS.asc SHA256SUMS
           echo "Checksum signing: SHA256SUMS.asc made with key $(gpg --batch --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')"
 
+      # One attestation for every file in the release, SHA256SUMS included. Check with
+      # `gh attestation verify <file> --repo <owner>/<repo>` (docs/release.md).
+      - name: Attest build provenance
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: dist/*
+
       - name: Dry run
         if: github.event_name == 'workflow_dispatch'
         working-directory: dist
@@ -219,11 +276,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          WINDOWS_SIGNING: ${{ steps.signing.outputs.windows }}
         run: |
+          notes="Installers for Windows and Linux. See [Install](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/guide/install.md). Check a download with SHA256SUMS (\`sha256sum -c SHA256SUMS --ignore-missing\`) and \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`."
+          if [ "$WINDOWS_SIGNING" = "unsigned" ]; then
+            notes="$notes"$'\n\n'"**The Windows installer and portable zip in this release are not code-signed.** SmartScreen will warn. Check the file against SHA256SUMS or its attestation before running it."
+          fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload --clobber "$GITHUB_REF_NAME" ./*
           else
             gh release create --draft --verify-tag --title "Sochen Board ${GITHUB_REF_NAME#v}" \
-              --notes "Installers for Windows and Linux. See [Install](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/guide/install.md), and SHA256SUMS to check a download." \
+              --notes "$notes" \
               "$GITHUB_REF_NAME" ./*
           fi

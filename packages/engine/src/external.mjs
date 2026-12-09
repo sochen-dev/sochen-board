@@ -166,11 +166,12 @@ class ExternalSession {
 }
 
 export class ExternalSessions extends EventEmitter {
-  constructor({ holdMs = 45_000, verify = verifyRepo, log = () => {} } = {}) {
+  constructor({ holdMs = 45_000, verify = verifyRepo, testTrust = null, log = () => {} } = {}) {
     super();
     this.sessions = new Map();
     this.holdMs = holdMs;
     this.verify = verify;
+    this.testTrust = testTrust;
     this.log = log;
   }
 
@@ -275,7 +276,7 @@ export class ExternalSessions extends EventEmitter {
     }
     s.status = "checking";
     s.changed();
-    s.verified = await this.verify(s.cwd).catch(() => null);
+    s.verified = await this.verify(s.cwd, { repo: s.cwd, trust: this.testTrust }).catch(() => null);
     const v = s.verified;
     if (v?.verdict === "green") {
       const next = s.queue.shift();
@@ -289,7 +290,7 @@ export class ExternalSessions extends EventEmitter {
     }
     s.status = "done";
     s.doneAt = now();
-    s.held = { reason: v ? `tests ${v.verdict}: ${v.reason}` : "no test command to check it with" };
+    s.held = { reason: v ? (v.verdict === "unapproved" ? v.reason : `tests ${v.verdict}: ${v.reason}`) : "no test command to check it with" };
     s.changed();
     return {};
   }

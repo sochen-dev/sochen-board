@@ -15,7 +15,7 @@ const repo = (files) => ({
 
 test("a package.json test script runs through the lockfile's package manager", async () => {
   const pkg = JSON.stringify({ scripts: { test: "vitest run" } });
-  assert.deepEqual(await testCommandFor("/repo", repo({ "package.json": pkg })), { line: "npm test", source: "package.json" });
+  assert.deepEqual(await testCommandFor("/repo", repo({ "package.json": pkg })), { line: "npm test", source: "package.json", script: "test: vitest run" });
   assert.equal((await testCommandFor("/repo", repo({ "package.json": pkg, "pnpm-lock.yaml": "" }))).line, "pnpm test");
   assert.equal((await testCommandFor("/repo", repo({ "package.json": pkg, "yarn.lock": "" }))).line, "yarn test");
   assert.equal((await testCommandFor("/repo", repo({ "package.json": pkg, "bun.lock": "" }))).line, "bun run test");

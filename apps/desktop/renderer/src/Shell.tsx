@@ -4,11 +4,12 @@
  * Keyboard: Ctrl K switch, Ctrl N new task, Ctrl Tab the last task,
  * Ctrl 1 to 9 the sections.
  */
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, duration, folderName, isError, monogram, repoOf, stepLine, type AppState, type Go, type Route } from "./api";
+import { useBrowser } from "./useBrowser";
 import { ConfirmHost } from "./Confirm";
 import {
-  AgentsIcon, Close, FactoryIcon, InboxIcon, Mark, Maximize, Minimize, NeedsIcon, PlugIcon, Plus, RepoIcon, Restore, Search, TeamIcon, ThreadsIcon, TimelineIcon, WorkflowIcon,
+  AgentsIcon, BrowserIcon, Close, FactoryIcon, InboxIcon, Mark, Maximize, Minimize, NeedsIcon, PlugIcon, Plus, RepoIcon, Restore, Search, TeamIcon, ThreadsIcon, TimelineIcon, WorkflowIcon,
 } from "./icons";
 import { NeedsYou } from "./pages/NeedsYou";
 import { Threads } from "./pages/Threads";
@@ -16,10 +17,12 @@ import { TimelinePage } from "./pages/Timeline";
 import { Workspace } from "./pages/Workspace";
 import { Switcher } from "./Switcher";
 import { StateMark } from "./ui";
+import { UpdateBanner } from "./Updates";
 import { CiMark } from "./Ci";
 import { LimitMeter } from "./pages/Limits";
 
 // Pages opened now and then load when first opened; the timeline, a task, Needs you and Threads come with the window.
+const BrowserPane = lazy(() => import("./Browser").then((m) => ({ default: m.BrowserPane })));
 const Accounts = lazy(() => import("./pages/Accounts").then((m) => ({ default: m.Accounts })));
 const FactoryPage = lazy(() => import("./pages/Factory").then((m) => ({ default: m.FactoryPage })));
 const Integrations = lazy(() => import("./pages/Integrations").then((m) => ({ default: m.Integrations })));
@@ -44,9 +47,11 @@ const SECTIONS: { route: Route; label: string; icon: () => React.ReactElement; k
   { route: "accounts", label: "Agents and settings", icon: AgentsIcon, key: "7" },
   { route: "integrations", label: "Integrations", icon: PlugIcon, key: "8" },
   { route: "factory", label: "Factory", icon: FactoryIcon, key: "9" },
+  // No number key: Ctrl B opens the browser beside the page you are on.
+  { route: "browser", label: "Browser", icon: BrowserIcon, key: "" },
 ];
 
-function TitleBar({ state, nav, onJump }: { state: AppState; nav: Nav; onJump: () => void }) {
+function TitleBar({ state, nav, onJump, dock, onBrowser, agentsBrowsing = false }: { state: AppState; nav: Nav; onJump: () => void; dock: boolean; onBrowser: () => void; agentsBrowsing?: boolean }) {
   const [maximized, setMaximized] = useState(state.window.maximized);
   useEffect(() => api().onWindow((w) => setMaximized(w.maximized)), []);
   const task = nav.taskId ? state.sessions.find((s) => s.id === nav.taskId) ?? state.history.find((h) => h.id === nav.taskId) : null;
@@ -88,6 +93,9 @@ function TitleBar({ state, nav, onJump }: { state: AppState; nav: Nav; onJump: (
           <span className="grow">Jump to a task, or start one</span>
           <kbd>Ctrl K</kbd>
         </button>
+      )}
+      {state.settings.setupDone !== false && (
+        <button className="icon-btn" aria-label={`Browser (Ctrl B)${agentsBrowsing ? ", an agent is browsing" : ""}`} aria-pressed={dock || nav.route === "browser"} title={agentsBrowsing ? "An agent is browsing. Browser beside your agents (Ctrl B)" : "Browser beside your agents (Ctrl B)"} onClick={onBrowser}><BrowserIcon />{agentsBrowsing && <span className="browser-dot agent" aria-hidden="true" />}</button>
       )}
       {state.me.name && <span className="user ellipsis" title="Your name, as teammates see it. Change it in Settings.">{state.me.name}</span>}
       <div className="winctl">
@@ -171,6 +179,12 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
 export function Shell({ state }: { state: AppState }) {
   const [nav, setNav] = useState<Nav>({ route: "timeline" });
   const [switching, setSwitching] = useState(false);
+  // The browser: a split beside the page you are on (Ctrl B), or a page of its own.
+  const [dock, setDock] = useState(false);
+  const [dockWidth, setDockWidth] = useState<number | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const { view: browserView, ui: browserUi, watch: browserWatch } = useBrowser();
+  const widthRef = useRef(0);
 
   const go = useCallback<Navigate>((to) => {
     setSwitching(false);
@@ -192,17 +206,68 @@ export function Shell({ state }: { state: AppState }) {
     };
   }, [go]);
 
+  const toggleBrowser = useCallback(() => {
+    if (nav.route === "browser") go({ route: "timeline" });
+    else setDock((d) => !d);
+  }, [go, nav.route]);
+  // Ctrl B pressed while a site has the keyboard arrives from main.
+  useEffect(() => {
+    if (browserUi?.type === "toggle") toggleBrowser();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [browserUi?.n]);
+  // An agent opened a tab: the browser opens beside the page so the person can watch (unless it is already a page of its own).
+  useEffect(() => {
+    if (browserWatch && nav.route !== "browser") setDock(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [browserWatch?.n]);
+  useEffect(() => {
+    if (dock && browserView && dockWidth === null) setDockWidth(browserView.settings.dockWidth);
+  }, [dock, browserView, dockWidth]);
+
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = dockWidth ?? 520;
+    const max = () => Math.max(320, Math.min(1400, window.innerWidth - 232 - 360));
+    setResizing(true);
+    const move = (ev: PointerEvent) => {
+      const w = Math.round(Math.min(max(), Math.max(320, startW + (startX - ev.clientX))));
+      widthRef.current = w;
+      setDockWidth(w);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setResizing(false);
+      if (widthRef.current) api().browserSettings({ dockWidth: widthRef.current });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const nudgeResize = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const w = Math.round(Math.min(1400, Math.max(320, (dockWidth ?? 520) + (e.key === "ArrowLeft" ? 24 : -24))));
+    setDockWidth(w);
+    api().browserSettings({ dockWidth: w });
+  };
+
   useEffect(() => {
     const onKey = async (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey) return;
       const key = e.key.toLowerCase();
-      if (key === "k") {
+      if (key === "b" && !e.shiftKey) {
+        e.preventDefault();
+        toggleBrowser();
+      } else if (key === "k") {
         e.preventDefault();
         setSwitching((v) => !v);
       } else if (key === "n" && !e.shiftKey) {
         e.preventDefault();
         go({ route: "new" });
       } else if (e.key === "Tab") {
+        // With the keyboard in the browser, Ctrl Tab moves between its tabs instead.
+        if ((e.target as Element | null)?.closest?.(".browser-pane")) return;
         e.preventDefault();
         const last = await api().uiLast(nav.route === "task" ? (nav.taskId ?? null) : null);
         if (!isError(last) && last.taskId) go({ route: "task", taskId: last.taskId });
@@ -219,7 +284,7 @@ export function Shell({ state }: { state: AppState }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go, nav]);
+  }, [go, nav, toggleBrowser]);
 
   let page: React.ReactNode;
   switch (nav.route) {
@@ -251,6 +316,9 @@ export function Shell({ state }: { state: AppState }) {
     case "integrations":
       page = <Integrations go={go} />;
       break;
+    case "browser":
+      page = browserView ? <BrowserPane view={browserView} ui={browserUi} watch={browserWatch} layout="page" /> : null;
+      break;
     case "factory":
       page = <FactoryPage key={nav.start ? "start" : "list"} state={state} go={go} start={nav.start} />;
       break;
@@ -264,7 +332,8 @@ export function Shell({ state }: { state: AppState }) {
   return (
     <ConfirmHost user={state.me.name} platform={state.platform}>
       <div className="app">
-        <TitleBar state={state} nav={nav} onJump={() => setSwitching(true)} />
+        <TitleBar state={state} nav={nav} onJump={() => setSwitching(true)} dock={dock} onBrowser={toggleBrowser} agentsBrowsing={Boolean(browserView?.agent.tasks.some((t) => t.tabs.length > 0))} />
+        <UpdateBanner updates={state.updates} />
         {state.settings.setupDone === false ? (
           <div className="body">
             <main className="content" id="main"><Suspense fallback={null}><Setup state={state} go={go} /></Suspense></main>
@@ -273,6 +342,14 @@ export function Shell({ state }: { state: AppState }) {
           <div className="body">
             <Sidebar state={state} nav={nav} go={go} />
             <main className="content" id="main"><Suspense fallback={null}>{page}</Suspense></main>
+            {dock && browserView && nav.route !== "browser" && (
+              <>
+                <div className="dock-resize" role="separator" aria-orientation="vertical" aria-label="Resize the browser (arrow keys)" tabIndex={0} onPointerDown={startResize} onKeyDown={nudgeResize} />
+                <aside className="browser-dock" style={{ width: dockWidth ?? browserView.settings.dockWidth }} aria-label="Browser">
+                  <Suspense fallback={null}><BrowserPane view={browserView} ui={browserUi} watch={browserWatch} layout="split" dragging={resizing} onClose={() => setDock(false)} /></Suspense>
+                </aside>
+              </>
+            )}
           </div>
         )}
         {switching && <Switcher state={state} current={nav.route === "task" ? (nav.taskId ?? null) : null} go={go} onClose={() => setSwitching(false)} />}

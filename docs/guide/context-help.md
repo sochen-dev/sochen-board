@@ -38,6 +38,8 @@ path in settings, context help starts out on; otherwise it starts off.
   right after Claude Code's own.
 - **Codex and ACP agents:** only at a handoff, when a fresh agent takes
   over a workflow step, its first prompt starts with what the last one left.
+  That summary can hold what the earlier agent read (a web page, a log), so
+  it is fenced as a record, not instructions, and your own prompt follows it.
 - It stops when Sochen Board quits, or within seconds if the app is killed.
   If it crashes it is started again once; a second crash leaves it off
   until the app restarts. Turning context help off stops it at once.

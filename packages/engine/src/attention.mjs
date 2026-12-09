@@ -49,6 +49,10 @@ export function attention(s, seen = false) {
   if (s.status === "done" && s.held) {
     return { tier: 0, reason: `next prompt held: ${s.held.reason}`, since: s.doneAt };
   }
+  // The repo's test command has not been OK'd by the person: it was not run, which is not green.
+  if (s.status === "done" && s.verified?.verdict === "unapproved" && !s.held) {
+    return { tier: 1, reason: s.verified.reason, since: s.doneAt };
+  }
   if (s.status === "checking") {
     return { tier: 2, reason: "checking with the repo's tests", since: s.turnStartedAt };
   }

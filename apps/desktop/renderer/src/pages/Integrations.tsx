@@ -9,6 +9,8 @@ import { useEffect, useState } from "react";
 import { ago, api, isError, type Integration, type Keyring, type PostField } from "../api";
 import { Lock } from "../icons";
 import type { Navigate } from "../Shell";
+import { CloudCard } from "../Cloud";
+import { SlackListener } from "../SlackMentions";
 import { Chip, useAction } from "../ui";
 
 type Fields = { run: PostField[]; need: PostField[] };
@@ -136,6 +138,7 @@ function Card({ it, fields, keyring, onChange }: { it: Integration; fields: Fiel
             <label className="check"><input type="checkbox" checked={it.notifyRuns} onChange={(e) => apply(api().configureIntegration(it.id, { notifyRuns: e.target.checked }))} />Post when a workflow run finishes</label>
             <button className="btn small" disabled={busy} onClick={async () => { const r = await run(api().sendTestPost(it.id)); setSent(!isError(r)); }}>{sent ? "Sent" : "Send a test post"}</button>
           </div>
+          {values.mode === "bot" && <SlackListener />}
           {it.notifyNeeds && (
             <Ticks label="A Needs-you post may say" hint="From when you turn it on; nothing from before." list={fields.need} ticked={it.needFields} onChange={(next) => apply(api().configureIntegration(it.id, { needFields: next }))} />
           )}
@@ -197,6 +200,7 @@ export function Integrations({ go }: { go: Navigate }) {
           {keyring.weak && <p className="hint">{keyring.reason}</p>}
           {failed && <span className="error">{failed}</span>}
           {!list && !failed && <span className="muted">Loading…</span>}
+          <CloudCard keyring={keyring} onKeyring={() => setReread((n) => n + 1)} />
           {list?.map((it) => <Card key={it.id} it={it} fields={fields} keyring={keyring} onChange={replace} />)}
         </section>
 

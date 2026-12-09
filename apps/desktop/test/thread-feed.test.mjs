@@ -210,3 +210,11 @@ test("a message sent mid-turn that a stop handed back is sent again to the page,
   page = applyThread(page, msg);
   assert.equal(page.cells[0].parts[0].unsent, true);
 });
+
+test("a step waiting for your answer is told in the present, never as done", async () => {
+  const { toolLabel } = await import("../main/thread-feed.mjs");
+  const tool = { id: "t1", name: "Write", input: { file_path: "/w/math.test.mjs" }, status: "in_progress" };
+  assert.equal(toolLabel(tool, "/w").label, "Writing math.test.mjs");
+  tool.status = "completed";
+  assert.equal(toolLabel(tool, "/w").label, "Wrote math.test.mjs");
+});

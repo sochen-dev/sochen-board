@@ -22,13 +22,22 @@ const TAIL = 24; // characters of a text part kept to check that it only grew
 
 const labels = new WeakMap(); // tool → { name, input, value }
 
-/** A tool call in plain words ("Read src/total.mjs"), worked out once per tool and input. */
+/** A tool call that has not finished: still running, or waiting for the person's answer. */
+export const underWay = (tool) => tool.status === "in_progress" || tool.status === "pending";
+
+/**
+ * A tool call in plain words, worked out once per tool, input and state: "Read src/total.mjs" once
+ * it finished, "Writing math.test.mjs" while it runs or waits for you. A step that waits for your
+ * answer has not happened, so it is never told in the past.
+ */
 export function toolLabel(tool, cwd = null) {
+  const going = underWay(tool);
   const hit = labels.get(tool);
-  if (hit && hit.name === tool.name && hit.input === tool.input) return hit.value;
-  const { group, past } = toolAction(tool.name, tool.input, { cwd });
-  const value = { label: past[0].toUpperCase() + past.slice(1), group };
-  labels.set(tool, { name: tool.name, input: tool.input, value });
+  if (hit && hit.name === tool.name && hit.input === tool.input && hit.going === going) return hit.value;
+  const { group, now, past } = toolAction(tool.name, tool.input, { cwd });
+  const words = going ? now : past;
+  const value = { label: words[0].toUpperCase() + words.slice(1), group };
+  labels.set(tool, { name: tool.name, input: tool.input, going, value });
   return value;
 }
 

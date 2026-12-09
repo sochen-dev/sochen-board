@@ -413,15 +413,15 @@ async function launchHelper({ parentId, agent, task, title, share }) {
   const permission = share ? "read-only" : modes.includes(wanted) ? wanted : ["ask", "read-only", "edits"].find((m) => modes.includes(m)) ?? modes[0] ?? "ask";
   const repo = share ? null : await repoRoot(parent.cwd);
   const prompt = helperPrompt({ parentName: parent.name, parentAgent: parent.label, task, share: !repo });
-  const common = { agent, name: title, named: false, prompt, queue: [], permission, by: "helper", helperOf: { id: parent.id, name: parent.name } };
+  const common = { agent, name: title, named: false, prompt, queue: [], permission, helperOf: { id: parent.id, name: parent.name } };
   let started;
   if (repo) {
     // Branched from where the parent's branch is now, not from where the repo's own HEAD is.
     const base = await git(parent.cwd, ["rev-parse", "HEAD"]);
-    started = await fleet.launchTask({ ...common, cwd: parent.worktree?.repo ?? repo, worktree: true, base });
+    started = await fleet.launchTask({ ...common, by: "helper", cwd: parent.worktree?.repo ?? repo, worktree: true, base });
   } else {
     if (!modes.includes("read-only")) throw new Error(`${info?.label ?? agent} has no read-only mode, and this folder is not a git repo, so it has no worktree of its own to give it.`);
-    started = await fleet.launchTask({ ...common, permission: "read-only", cwd: parent.cwd, worktree: false, shareCheckout: true });
+    started = await fleet.launchTask({ ...common, by: "helper", permission: "read-only", cwd: parent.cwd, worktree: false, shareCheckout: true });
   }
   journal.add({ type: "started", id: started.id, name: started.name, agent: started.agentLabel, project: started.worktree?.repo ?? parent.cwd, prompt: task, helperOf: parent.id });
   return { id: started.id, shared: !started.worktree };
@@ -1981,7 +1981,8 @@ function registerIpc() {
     try {
       const fromWindow = Boolean(full && !full.isDestroyed() && event.sender === full.webContents);
       // A question about a handed-over tab is answered from the main window's own top-level page, as the handover channels are.
-      if ((String(key).startsWith("browserform:") || String(key).startsWith("crew:")) && event.senderFrame !== event.sender.mainFrame) return { error: "refused" };
+      if (String(key).startsWith("crew:") && event.senderFrame !== event.sender.mainFrame) return { error: "refused" };
+      if (String(key).startsWith("browserform:") && event.senderFrame !== event.sender.mainFrame) return { error: "refused" };
       const result = await act(key, actionId, { ...(payload ?? {}), fromWindow });
       pushState();
       return { ok: true, ...(result ?? {}) };

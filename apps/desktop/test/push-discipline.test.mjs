@@ -38,7 +38,7 @@ test("a teammate's request, a handoff and the inbox are answered only from the m
   // needs:act and handoff:accept check which window asks, in the main process, not on the page's word.
   assert.match(source, /ipcMain\.handle\("needs:act",[\s\S]{0,400}event\.sender === full\.webContents/);
   assert.match(source, /ipcMain\.handle\("handoff:accept",[\s\S]{0,300}event\.sender !== full\.webContents/);
-  assert.match(body("act"), /\(source === "team" \|\| source === "inbox" \|\| source === "slack"\) && !fromWindow/);
+  assert.match(body("act"), /\(source === "team" \|\| source === "inbox" \|\| source === "slack" \|\| source === "crew"\) && !fromWindow/);
   assert.match(source, /\{ \.\.\.\(payload \?\? \{\}\), fromWindow \}/, "the page cannot claim to be the window");
 });
 

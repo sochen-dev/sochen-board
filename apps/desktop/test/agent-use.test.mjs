@@ -74,4 +74,5 @@ test("every launch in the main process says who starts it", () => {
   assert.match(source, /by: "person"/);
   assert.match(source, /by: "teammate"/);
   assert.match(source, /by: "review"/);
+  assert.match(source, /by: "helper"/);
 });

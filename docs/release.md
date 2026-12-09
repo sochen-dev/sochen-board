@@ -62,7 +62,7 @@ How it is kept:
 
 ## Sochen Cloud's client id
 
-`apps/desktop/package.json` has `sochenCloud.clientId`, empty in the repository. A release that offers Sochen
-Cloud sets it to the Sochen Board app's registered client id (Sochen's `SOCHEN_BOARD_CLIENT_ID`), for example
-with `electron-builder -c.extraMetadata.sochenCloud.clientId=…`. Empty, the Integrations card is hidden and the
-app never contacts Sochen. A packaged app only ever uses `https://sochen.dev`.
+`apps/desktop/package.json` has `sochenCloud.clientId`, the public string `sochen-board` (the app is a public
+client with PKCE, so there is no secret). A build can override it, for example with
+`electron-builder -c.extraMetadata.sochenCloud.clientId=…`. Empty, the Integrations card and the Sochen account
+section are hidden and the app never contacts Sochen. A packaged app only ever uses `https://sochen.dev`.

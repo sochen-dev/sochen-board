@@ -461,9 +461,10 @@ export class Crew extends EventEmitter {
       failing: [],
       queue: [],
       actions: [
+        // Deny comes second: the D key takes the first action that is not the main one, and it must never be the wider Allow.
         { id: "crewAllow", label: "Allow", primary: true },
-        { id: "crewAllowTask", label: "Allow for this task" },
         { id: "crewDeny", label: "Deny" },
+        { id: "crewAllowTask", label: "Allow for this task" },
       ],
     }));
   }

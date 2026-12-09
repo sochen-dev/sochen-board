@@ -150,7 +150,7 @@ test("the first helper waits for the person; Deny starts nothing and the same as
   assert.equal(item.source, "crew");
   assert.equal(item.windowOnly, true, "answered in the window, never from the tray or a notification");
   assert.equal(item.title, 'Claude Code in "Add multiply" wants to start a Codex helper: Docs');
-  assert.deepEqual(item.actions.map((a) => a.label), ["Allow", "Allow for this task", "Deny"]);
+  assert.deepEqual(item.actions.map((a) => a.label), ["Allow", "Deny", "Allow for this task"]);
   assert.equal(notes.length, 1);
   assert.equal(launched.length, 0, "nothing started while it waits");
   crew.decide(item.id, "deny");

@@ -42,6 +42,7 @@ import { EventEmitter } from "node:events";
 import { KIND_LABEL, threadPrompt } from "@sochen/integrations";
 import { fenceFor, plainName, quoteName } from "@sochen/integrations/message.mjs";
 import { UNTITLED } from "./team-share.mjs";
+import { answerRows, answerText, checkAnswers } from "../shared/genui.mjs";
 
 /** The longest message, in characters. Longer work goes as a handoff. */
 export const MAX_MESSAGE = 8_000;
@@ -351,7 +352,7 @@ export class Inbox extends EventEmitter {
    * agent called with: an agent cannot write as another).
    * Returns the message as recorded, with its state.
    */
-  async send({ from, to, text, question = false }) {
+  async send({ from, to, text, question = false, form = null }) {
     const sender = this.party(from);
     const words = messageText(text);
     if (sender.kind === "agent") this.withinLimits(sender, question);
@@ -367,7 +368,8 @@ export class Inbox extends EventEmitter {
     };
     if (target.kind === "me") {
       if (sender.kind !== "agent") throw new Error("that is you");
-      return this.record({ ...base, direction: "local", state: question ? "asked" : "unread", ...(question ? { question: true } : {}) });
+      // A form rides only on a question to the person: its fields, as inbox-mcp.mjs read them.
+      return this.record({ ...base, direction: "local", state: question ? "asked" : "unread", ...(question ? { question: true } : {}), ...(question && form ? { form } : {}) });
     }
     if (question) throw new Error("only the person can be asked a question");
     if (target.kind === "task") {
@@ -496,15 +498,35 @@ export class Inbox extends EventEmitter {
     if (to?.kind === "task") this.personActed(to.task);
     this.setState(m.id, "dropped");
     this.tellSender(m, "dropped");
+    if (m.state === "asked") this.emit("settled", m, { dropped: true });
   }
 
   /** The person answers an agent's question: the answer goes to that task like any message from them. */
-  async answer(id, text) {
+  async answer(id, text, { rows = null } = {}) {
     const m = this.get(id);
     if (!m || m.state !== "asked") throw new Error("that question was already answered");
     const reply = await this.send({ from: { kind: "person" }, to: m.from.address, text });
     this.setState(m.id, "answered");
+    this.emit("settled", m, { rows: rows ?? [{ label: "Your answer", value: reply.text }] });
     return reply;
+  }
+
+  /**
+   * The person filled in a question's form. What they sent is checked against the form kept with the
+   * question (never one the page sends), and goes to the task as their message, like any answer: a line
+   * per field to read, then the same as JSON. It answers the question and nothing else.
+   */
+  async answerForm(id, input) {
+    const m = this.get(id);
+    if (!m || m.state !== "asked") throw new Error("that question was already answered");
+    if (!m.form) throw new Error("that question has no form");
+    const checked = checkAnswers(m.form, input);
+    if (!checked.ok) {
+      const err = new Error(`check the form: ${Object.entries(checked.errors).map(([name, why]) => `${m.form.fields.find((f) => f.name === name)?.label ?? name} ${why}`).join("; ")}`);
+      err.fields = checked.errors;
+      throw err;
+    }
+    return this.answer(id, answerText(m.form, checked.values), { rows: answerRows(m.form, checked.values) });
   }
 
   // ── Delivery, between turns ────────────────────────────────────────
@@ -746,7 +768,9 @@ export class Inbox extends EventEmitter {
       if (m.state !== "held" && m.state !== "asked") continue;
       const base = { key: `inbox:${m.id}`, source: "inbox", id: m.id, tier: 0, since: m.at, project: null, chips: [], reply: false, failing: [], queue: [], detail: m.text, agentLabel: m.from.kind === "agent" ? m.from.name : "Inbox" };
       if (m.state === "asked") {
-        items.push({ ...base, kind: "inbox-question", name: m.from.task?.name ?? m.from.name, title: `${m.from.task?.name ? `"${m.from.task.name}"` : m.from.name} asks you`, meta: `${m.from.name} · a question`, state: "asks", note: "Your answer goes to the task as your message, after its turn ends.", actions: [{ id: "inboxAnswer", label: "Answer", needsText: true }, { id: "inboxDrop", label: "Dismiss" }] });
+        // With a form the person fills in fields instead of writing; either way it is an answer, never an approval: no action here is primary or risky.
+        const answer = m.form ? { id: "inboxForm", label: "Send answer", form: m.form } : { id: "inboxAnswer", label: "Answer", needsText: true };
+        items.push({ ...base, kind: "inbox-question", name: m.from.task?.name ?? m.from.name, title: `${m.from.task?.name ? `"${m.from.task.name}"` : m.from.name} asks you`, meta: `${m.from.name} · a question`, state: "asks", note: "Your answer goes to the task as your message, after its turn ends. It approves nothing.", ...(m.from.task?.id ? { fromTask: m.from.task.id } : {}), actions: [answer, { id: "inboxDrop", label: "Dismiss" }] });
       } else if (m.direction === "out") {
         items.push({ ...base, kind: "inbox-outgoing", name: `To ${m.to.name}`, title: `${whoWrote(m)} wants to message ${m.to.name}`, meta: `${m.from.name} · to a teammate`, state: "send?", note: `Nothing an agent writes leaves this computer until you send it. It goes sealed to ${parseAddress(m.to.address)?.kind === "mate-task" ? m.to.name.split(":")[0] : m.to.name} alone.`, actions: [{ id: "inboxApprove", label: "Send", primary: true }, { id: "inboxDrop", label: "Drop" }] });
       } else {

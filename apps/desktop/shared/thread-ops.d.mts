@@ -1,8 +1,12 @@
+import type { ThreadCard } from "./genui.mjs";
+
 /** A part as the page draws it: a tool call's label and status, never its input or output. */
 export interface PartView {
-  /** "steer": a message the person sent while the turn ran, taken into it. */
-  kind: "text" | "thinking" | "tool" | "steer";
+  /** "steer": a message the person sent while the turn ran, taken into it. "card": a card the board put in the thread. */
+  kind: "text" | "thinking" | "tool" | "steer" | "card";
   text?: string;
+  /** A "card": what main read from the agent's show_ui or ask_person, never the text the agent wrote. */
+  card?: ThreadCard;
   at?: string;
   /** A "steer" that a stop left untaken: it was not sent, and went back to the composer. */
   unsent?: boolean;

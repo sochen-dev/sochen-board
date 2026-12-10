@@ -34,6 +34,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rank } from "@sochen/engine/attention.mjs";
 import { markUnsent } from "@sochen/engine/claude-stream.mjs";
+import { placeCard } from "@sochen/engine/card-part.mjs";
 import { fileDiffText, parseDiff, taskDiff } from "@sochen/engine/diff.mjs";
 import { ExternalSessions } from "@sochen/engine/external.mjs";
 import { installedEditors, openInEditor } from "@sochen/engine/editors.mjs";
@@ -52,6 +53,8 @@ import { buildHandoff, defaultSummary, exclusive, handoffPrompt, mergeCodeWarnin
 import { Inbox, fleetTasks, whoWrote } from "./inbox.mjs";
 import { startInboxMcp } from "./inbox-mcp.mjs";
 import { Crew, helperPrompt } from "./crew.mjs";
+import { Cards } from "./cards.mjs";
+import { safeLink } from "../shared/genui.mjs";
 import { createKeepAwake } from "./keep-awake.mjs";
 import { createContextHelp } from "./context-help.mjs";
 import { createEffects } from "./effects.mjs";
@@ -176,6 +179,7 @@ let team = null; // this computer's team, if any (team.mjs)
 let inbox = null; // messages between the person, their agents and teammates (inbox.mjs)
 let crew = null; // helper threads one task's agent starts, with the person's OK (crew.mjs)
 let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inbox-mcp.mjs)
+let cards = null; // cards and forms agents put in their threads (cards.mjs)
 let updates = null; // the daily update check: on unless the person said no (updates.mjs)
 let askedAboutUpdates = false;
 let loginItem = { kind: null, reason: null }; // how this copy starts at login (autostart.mjs)
@@ -1271,12 +1275,29 @@ function promptOrQueue(id, text, extra = {}, { waitForLimit = false } = {}) {
   return { queued: true };
 }
 
+/**
+ * Where "Use this one" puts a helper's work (the helper comparison, Crew.tsx): the worktree of the task that
+ * started it. Checked here, from the crew's own record: the page only names the two tasks. `worktree` is null
+ * when that task works in the person's checkout, and then this is a merge like any other.
+ */
+function helperTarget(id, into) {
+  const s = ownTask(id);
+  if (!crew?.owns(String(into), String(id))) throw new Error("that task is not one of this task's helpers");
+  const parent = ownTask(String(into));
+  if (!s.worktree) throw new Error("this helper worked in the task's own folder, read-only: there is nothing to merge");
+  if (["starting", "working", "blocked", "checking"].includes(parent.status)) throw new Error(`wait for "${parent.name}" to finish its turn first: this changes its files`);
+  return { parent, worktree: parent.worktree ?? null };
+}
+
 /** What a risky action is, for its confirmation: the purpose and what typing it takes. */
-function riskyPurpose({ action, id, step }) {
+function riskyPurpose({ action, id, step, into = null }) {
   if (action === "merge") {
     const s = ownTask(id);
     // Red or unclear tests do not stop a merge, but the confirmation says so before the key or the typed name.
     const warning = mergeWarning(s.snapshot().verified);
+    const target = into ? helperTarget(id, into) : null;
+    // Its own purpose: a key given for one place a merge lands never confirms the other.
+    if (target?.worktree) return { purpose: `merge:${id}:into:${target.parent.id}`, expected: s.name, warning, describe: `Merge "${s.name}" into "${target.parent.name}", the task it helped, as one commit on that task's branch, as ${displayName() ?? "you"}. Your own branch does not change.` };
     return { purpose: `merge:${id}`, expected: s.name, warning, describe: `Merge "${s.name}" into ${basename(repoOf(s))} as one commit, as ${displayName() ?? "you"}.` };
   }
   if (action === "runApprove") {
@@ -1314,18 +1335,27 @@ async function mergeCodeFiles(wt) {
   return mergeFlags(patch, { hooksPath });
 }
 
-async function merge(id, proof) {
+/**
+ * Merge a task, once the person confirmed it. `into` names the task a helper worked for ("Use this one"):
+ * its work then lands on that task's branch, not the person's, behind the same confirmation.
+ */
+async function merge(id, proof, { into = null } = {}) {
   const s = ownTask(id);
-  const { purpose, expected } = riskyPurpose({ action: "merge", id });
-  await ciGateFor(s);
+  const target = into ? helperTarget(id, into) : null;
+  const { purpose, expected } = riskyPurpose({ action: "merge", id, into });
+  // The CI gate guards the person's branch. A helper's work going into its task's worktree is not there yet: that task's own merge is gated.
+  if (!target?.worktree) await ciGateFor(s);
   passkeys.confirm(proof, purpose, { expected });
   const changes = s.snapshot().changes;
-  const sha = await s.merge();
+  const sha = await s.merge(target?.worktree ? { into: target.worktree } : {});
   // The one record of this merge: the session's own "merged" event is not journaled again.
-  journal.add({ type: "merged", id, sha, name: s.name, ...(changes ?? {}), confirmedBy: proof.kind === "typed" ? "typed" : "passkey" });
+  journal.add({ type: "merged", id, sha, name: s.name, ...(changes ?? {}), confirmedBy: proof.kind === "typed" ? "typed" : "passkey", ...(target?.worktree ? { into: target.parent.id } : {}) });
+  if (target) crew?.taken(id, sha);
   fleet.close(id);
   ci?.forgetTask(id);
-  return { sha };
+  // The task it went into has new files its own turns did not make.
+  if (target?.worktree) target.parent.measure().catch(() => {});
+  return { sha, ...(target ? { into: target.parent.id } : {}) };
 }
 
 function answerRun(runId, step, approve, text = null, proof = null) {
@@ -1377,7 +1407,7 @@ async function startTask({ agent, cwd, prompt, name = null, queue = [], worktree
 }
 
 /** One action on a Needs-you item; the item's own description says which apply. */
-async function act(key, actionId, { text = null, proof = null, option = null, fromWindow = false } = {}) {
+async function act(key, actionId, { text = null, proof = null, option = null, values = null, fromWindow = false } = {}) {
   const [source, id, step] = String(key).split(":");
   // A teammate's request and anything in the inbox are answered in the window, never from the tray or the pill.
   if ((source === "team" || source === "inbox" || source === "slack" || source === "crew") && !fromWindow) throw new Error("answer this in Sochen Board's window");
@@ -1393,6 +1423,8 @@ async function act(key, actionId, { text = null, proof = null, option = null, fr
     if (actionId === "inboxApprove") return void (await inbox.approve(id));
     if (actionId === "inboxDrop") return inbox.drop(id);
     if (actionId === "inboxAnswer") return void (await inbox.answer(id, String(text ?? "")));
+    // A filled-in form is an answer like a typed one: a message to the task. Nothing in it reaches any other branch of act().
+    if (actionId === "inboxForm") return void (await inbox.answerForm(id, values));
     throw new Error(`unknown action ${actionId}`);
   }
   if (source === "crew") {
@@ -1499,6 +1531,7 @@ function thread(id) {
       else cells.at(-1)?.parts.push({ kind: "steer", text: e.payload.prompt, at: e.ts });
     }
     if (e.kind === "steer-returned") for (const text of e.payload.prompts ?? []) markUnsent(cells, text);
+    if (e.kind === "card" && e.payload.card) placeCard(cells, () => cells.at(-1) ?? cells[cells.push({ prompt: "(session resumed)", promptAt: e.ts, parts: [] }) - 1], e.payload.card, e.ts);
     if (e.kind === "turn" && e.payload.reply && cells.length) cells.at(-1).parts.push({ kind: "text", text: e.payload.reply, at: e.ts });
   }
   return { cells, plan: null, model: null, total: cells.length, stored: true };
@@ -1900,7 +1933,7 @@ function registerIpc() {
     if (!url || !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(url)) throw new Error("this task's server is not running");
     return shell.openExternal(url);
   });
-  mutation("task:merge", (id, proof) => merge(id, proof));
+  mutation("task:merge", (id, proof, options) => merge(id, proof, { into: options?.into ? String(options.into) : null }));
   mutation("task:discard", async (id) => {
     const s = ownTask(id);
     // Its helpers go first, worktrees and all, as discarding a task does.
@@ -1960,8 +1993,8 @@ function registerIpc() {
       const d = request.action === "handoverStart" ? agentBrowser.handover.startDescribe(String(request.id ?? ""), String(request.url ?? "")) : await agentBrowser.handover.armDescribe(String(request.id ?? ""));
       return { ...passkeys.begin(d.purpose), expected: d.expected, describe: d.describe, warning: null, files: [], filesWarning: null };
     }
-    // A merge the CI gate holds is refused before any passkey is asked for.
-    if (request?.action === "merge") await ciGateFor(ownTask(request.id));
+    // A merge the CI gate holds is refused before any passkey is asked for (a helper's work going into its task's worktree is not gated: merge()).
+    if (request?.action === "merge" && !(request.into && helperTarget(request.id, request.into).worktree)) await ciGateFor(ownTask(request.id));
     const { purpose, expected, describe, warning = null } = riskyPurpose(request ?? {});
     // What in the change runs code or steers agents, said before the key or the typed name.
     const wt = request?.action === "merge" ? ownTask(request.id).worktree : request?.action === "runApprove" ? orchestrator?.run(request.id)?.worktree : null;
@@ -2106,6 +2139,24 @@ function registerIpc() {
   handle("cloud:terminal:close", () => {
     inCloud().closeTerminal("closed");
     return {};
+  });
+  // A link in a card an agent showed (Cards.tsx): https only, its full address shown and the person's yes first, then their own browser.
+  // The address is checked again here, whatever the page sends.
+  handle("card:openLink", async (url) => {
+    const href = safeLink(url);
+    if (!href) throw new Error("only https addresses open");
+    const target = new URL(href);
+    const answer = await dialog.showMessageBox(full && !full.isDestroyed() ? full : undefined, {
+      type: "question",
+      buttons: ["Open in my browser", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      title: "Open this link?",
+      message: "A link in a card an agent showed",
+      detail: `The site is:\n\n${target.host}\n\nThe full address is:\n\n${target.href}\n\nAn agent wrote it, so only open it if you expect it.`,
+    });
+    if (answer.response === 0) await shell.openExternal(target.href);
+    return { opened: answer.response === 0 };
   });
   // A link in the terminal: its full address is shown and the person says yes, then it opens in their own browser (never in the app).
   handle("cloud:openLink", async (url) => {
@@ -2929,6 +2980,18 @@ if (refusedSwitch) {
         log,
       }).follow();
       crew.on("change", () => pushState());
+      cards = new Cards({
+        // A live task's thread takes it as a frame (and the journal hears it from the session); a task that is not running keeps it in the journal alone.
+        put: (taskId, card) => {
+          const s = fleet.get(taskId);
+          if (s) s.addCard(card);
+          else if (card.kind === "answer") journal.add({ type: "card", id: taskId, card });
+          return Boolean(s);
+        },
+        turn: (taskId) => fleet.get(taskId)?.turns ?? 0,
+        sees: (taskId, other) => crew.owns(taskId, other),
+      });
+      inbox.on("settled", (m, how) => cards.settled(m, how));
       inbox.on("change", (m) => {
         if (m && (m.state === "held" || m.state === "asked")) notifier?.team(inboxNote(m));
         pushState();
@@ -2943,9 +3006,9 @@ if (refusedSwitch) {
           openExternal: (url) => shell.openExternal(url),
           onChange: () => pushState(),
         });
-        inboxMcp = await startInboxMcp({ inbox, crew, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, isMarked: (id) => Boolean(fleet.get(id)?.marked), peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
+        inboxMcp = await startInboxMcp({ inbox, crew, cards, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, isMarked: (id) => Boolean(fleet.get(id)?.marked), peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
         // A task's tokens, and everything its agent holds in the browser, end together.
-        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), reset: (id) => inboxMcp.reset(id), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); } };
+        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), reset: (id) => inboxMcp.reset(id), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); cards.forget(id); } };
       } catch (err) {
         log(`inbox tools: not started (${err.code ?? err.message})`);
       }

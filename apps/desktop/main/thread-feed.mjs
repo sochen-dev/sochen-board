@@ -49,6 +49,8 @@ export function partView(part, cwd = null) {
   }
   // Thinking is not shown; its words stay here.
   if (part.kind === "thinking") return { kind: "thinking", at: part.at };
+  // A card is already what the page draws: the tree main read, never the agent's text (cards.mjs).
+  if (part.kind === "card") return { kind: "card", at: part.at, card: part.card };
   return { kind: part.kind, text: part.text ?? "", at: part.at, ...(part.unsent ? { unsent: true } : {}) };
 }
 
@@ -71,6 +73,8 @@ function partSig(part, cwd) {
     return { key: `tool|${t.id}|${t.status}|${Boolean(t.isError)}|${toolLabel(t, cwd).label}` };
   }
   if (part.kind === "thinking") return { key: "thinking" };
+  // A card never changes; another one takes its place, with its own id.
+  if (part.kind === "card") return { key: `card|${part.card?.id}` };
   const text = part.text ?? "";
   return { key: part.unsent ? `${part.kind}|unsent` : part.kind, len: text.length, tail: text.slice(-TAIL) };
 }

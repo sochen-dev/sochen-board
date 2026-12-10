@@ -649,13 +649,13 @@ export function answerText(form, values) {
 
 // ── What the agent is told ───────────────────────────────────────────
 
-const SYNTAX = "OpenUI Lang: one `name = Component(…)` per line, positional arguments, strings in double quotes, lists in [ ]; a name defined on another line can stand in for its value.";
+const SYNTAX = "OpenUI Lang: one `name = Component(…)` per line, positional arguments, strings in double quotes, lists in [ ]; another line's name can be used as a value.";
 
 /** In show_ui's description, sent with every request: every component, and no more words than that takes. */
 export const CARD_SPEC = [
   `\`ui\` is ${SYNTAX} Start with \`root = Card(title, [children])\`.`,
   'Section(title, [children]) Text(text) Stat(label, value, note?) Table([headers], [[cells]]) Steps([[text, "done"|"doing"|"todo"]]) Callout(text, "info"|"ok"|"warn"|"bad") Diff([[path, added, removed]]) Tests([[name, "pass"|"fail"|"skip"]]) Code(text) Link(label, "https://…")',
-  'Drawn by the board from its own live state, for this task ("self") or your helpers: TaskTests("task:id") HelperStatus("task:id") Compare(["task:a", "task:b"])',
+  'Live, drawn by the board for this task ("self") or your helpers: TaskTests("task:id") HelperStatus("task:id") Compare(["task:a", "task:b"])',
 ].join("\n");
 
 /** In ask_person's description. */
@@ -687,7 +687,7 @@ export const FORM_HELP = [
 /**
  * About how many tokens a text costs a model. No tokenizer is shipped: this is characters / 3.2.
  * Measured against a published BPE tokenizer the specs here come to 3.5 to 3.8 characters a
- * token (the card spec: 184 tokens, 206 by this), so a budget kept by this is kept with a
+ * token (the card spec: 177 tokens, 195 by this), so a budget kept by this is kept with a
  * tenth to spare for a tokenizer that cuts finer.
  */
 export const approxTokens = (text) => Math.ceil(String(text).length / 3.2);

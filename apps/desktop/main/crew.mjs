@@ -236,8 +236,24 @@ export class Crew extends EventEmitter {
   mine(parentId, value) {
     const id = helperId(value);
     if (!id) throw new CrewError("`helper` is an address from start_helper or list_helpers, like task:1a2b3c");
-    if (this.helpers.get(id)?.parent !== parentId) throw new CrewError(`${oneLine(value, 40)} is not one of your helpers. list_helpers lists them.`);
+    if (!this.owns(parentId, id)) throw new CrewError(`${oneLine(value, 40)} is not one of your helpers. list_helpers lists them.`);
     return id;
+  }
+
+  /**
+   * The person merged a helper's work into the task that started it (index.mjs merge, "Use this one"):
+   * kept as the helper's last result, so helper_result tells the task's agent where the work went.
+   * Called before the helper's thread closes.
+   */
+  taken(id, sha) {
+    if (!this.helpers.has(String(id))) return;
+    const { worktree: _gone, ...last } = this.view(String(id));
+    this.final.set(String(id), { ...last, status: "done", merged: { commit: sha, by: "the person" }, note: `The person merged this helper's work into your branch as one commit (${sha}). Its worktree and thread are gone.` });
+  }
+
+  /** Whether `id` is a helper `parentId` started: the one rule for which task another may name, in a tool or in a card. */
+  owns(parentId, id) {
+    return this.helpers.get(String(id))?.parent === String(parentId);
   }
 
   async result(parentId, a, signal) {

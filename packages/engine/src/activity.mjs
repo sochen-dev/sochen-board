@@ -105,6 +105,7 @@ const BOARD = {
   send_message: () => say("other", "sending a message", "sent a message"),
   list_inbox: () => say("other", "reading its inbox", "read its inbox"),
   ask_person: () => say("other", "asking you", "asked you"),
+  show_ui: () => say("other", "showing you a card", "showed you a card"),
 };
 
 /** ACP's tool kinds, and the lower-case names some agents send instead. */

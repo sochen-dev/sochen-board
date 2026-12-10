@@ -409,21 +409,32 @@ export async function applyPatch(wt, patch) {
  * Bring the task's work onto the branch checked out in the main repo, as
  * one commit. Refuses when the main checkout has uncommitted changes, and
  * backs out cleanly on a conflict, so the person's work is never mixed.
+ *
+ * With `into` (another task's worktree, in the same repo: a helper's work
+ * going to the task that started it) the commit lands on that task's
+ * branch instead. That folder is an agent's, so what it left is committed
+ * first, as a merge of it would, and none of the repo's hooks run there.
  */
-export async function mergeWorktree(wt, { message }) {
+export async function mergeWorktree(wt, { message, into = null }) {
   await snapshot(wt, message);
-  const dirty = await git(wt.repo, ["status", "--porcelain", "--untracked-files=no"]);
-  if (dirty) throw new Error("your checkout has uncommitted changes; commit or stash them, then merge");
-  const ahead = await git(wt.repo, ["rev-list", "--count", `HEAD..${wt.branch}`]);
+  if (into) {
+    if (into.repo !== wt.repo || into.path === wt.path) throw new Error("that task is not in the same repo");
+    await snapshot(into, `Work so far, before taking in ${wt.branch}`);
+  }
+  const target = into ? into.path : wt.repo;
+  const quiet = into ? noHooks() : [];
+  const dirty = await git(target, ["status", "--porcelain", "--untracked-files=no"]);
+  if (dirty) throw new Error(into ? "that task's folder has changes that could not be committed; nothing was merged" : "your checkout has uncommitted changes; commit or stash them, then merge");
+  const ahead = await git(target, ["rev-list", "--count", `HEAD..${wt.branch}`]);
   if (ahead === "0") throw new Error("this task changed nothing to merge");
   try {
-    await git(wt.repo, ["merge", "--squash", wt.branch]);
+    await git(target, [...quiet, "merge", "--squash", wt.branch]);
   } catch (err) {
-    await git(wt.repo, ["reset", "--merge"]).catch(() => {});
-    throw new Error(`the merge conflicts with your branch (${err.message}); nothing was changed`);
+    await git(target, ["reset", "--merge"]).catch(() => {});
+    throw new Error(`the merge conflicts with ${into ? "that task's branch" : "your branch"} (${err.message}); nothing was changed`);
   }
-  await git(wt.repo, ["commit", "-q", "-m", message]);
-  return git(wt.repo, ["rev-parse", "--short", "HEAD"]);
+  await git(target, [...quiet, "commit", "-q", ...(into ? ["--no-verify"] : []), "-m", message]);
+  return git(target, ["rev-parse", "--short", "HEAD"]);
 }
 
 /** Take the dependency links out before anything deletes the folder, so a

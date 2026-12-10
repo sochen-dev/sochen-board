@@ -5,8 +5,8 @@
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { mkdtemp, writeFile, mkdir, rm } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Fleet } from "../src/fleet.mjs";
@@ -104,4 +104,66 @@ test("Merge stops the task's running dev server first, so its worktree can go", 
   await s.merge();
   assert.equal(s.snapshot().run.status, "stopped");
   assert.equal(existsSync(path), false);
+});
+
+test("a helper's work merges into the worktree of the task it helped: one commit there, no hook run, the person's branch untouched", async () => {
+  const dir = await repo();
+  // A hook that would leave a mark, in the repo's own hooks folder and in one the repo names.
+  await mkdir(join(dir, ".husky"));
+  const mark = join(dir, "hook-ran");
+  const hook = `#!/bin/sh\necho "$0 $PWD" >> "${mark.replaceAll("\\", "/")}"\n`;
+  for (const name of ["pre-commit", "post-merge", "post-commit", "commit-msg", "pre-merge-commit"]) {
+    await writeFile(join(dir, ".git", "hooks", name), hook, { mode: 0o755 });
+    await writeFile(join(dir, ".husky", name), hook, { mode: 0o755 });
+  }
+  await git(dir, ["add", "-A"]);
+  await git(dir, ["commit", "-q", "--no-verify", "-m", "hooks"]);
+  await git(dir, ["config", "core.hooksPath", ".husky"]);
+  await rm(mark, { force: true }); // the commit just made ran one itself
+  const before = await git(dir, ["rev-parse", "HEAD"]);
+
+  const fleet = new Fleet({ defaults: { testTrust: { check: () => "approved" } } });
+  fleets.push(fleet);
+  const parentSnap = await fleet.launchTask({ agent: "claude", cwd: dir, worktree: true, prompt: "the parent task" });
+  const parent = fleet.get(parentSnap.id);
+  await until(() => parent.status === "done");
+  // What the parent's agent left, never committed.
+  await writeFile(join(parent.worktree.path, "parent.txt"), "from the parent\n");
+  const helperSnap = await fleet.launchTask({ agent: "claude", cwd: dir, worktree: true, base: await git(parent.worktree.path, ["rev-parse", "HEAD"]), prompt: "the helper task", helperOf: { id: parent.id, name: parent.name } });
+  const helper = fleet.get(helperSnap.id);
+  await until(() => helper.status === "done");
+  await writeFile(join(helper.worktree.path, "helper.txt"), "from the helper\n");
+
+  const sha = await helper.merge({ into: parent.worktree });
+  assert.equal(await git(parent.worktree.path, ["rev-parse", "--short", "HEAD"]), sha);
+  assert.match(await git(parent.worktree.path, ["log", "-1", "--format=%s"]), /^Claude Code: the helper task/);
+  assert.ok(existsSync(join(parent.worktree.path, "helper.txt")));
+  assert.equal(await git(parent.worktree.path, ["status", "--porcelain", "--untracked-files=no"]), "", "the parent's own work was committed first");
+  assert.match(await git(parent.worktree.path, ["log", "-2", "--format=%s"]), /Work so far, before taking in/);
+  assert.equal(helper.worktree, null, "the helper's worktree is gone, as after any merge");
+  // Nothing reached the person's branch, and no hook of the repo ran.
+  assert.equal(await git(dir, ["rev-parse", "HEAD"]), before);
+  assert.ok(!existsSync(join(dir, "helper.txt")));
+  assert.ok(!existsSync(mark), `a hook ran: ${existsSync(mark) ? readFileSync(mark, "utf8") : ""}`);
+
+  await parent.measure();
+  assert.ok(parent.changes.files >= 2);
+});
+
+test("merging into another task's worktree backs out on a conflict, and refuses a folder of another repo", async () => {
+  const dir = await repo();
+  const fleet = new Fleet({ defaults: { testTrust: { check: () => "approved" } } });
+  fleets.push(fleet);
+  const a = fleet.get((await fleet.launchTask({ agent: "claude", cwd: dir, worktree: true, prompt: "parent" })).id);
+  const b = fleet.get((await fleet.launchTask({ agent: "claude", cwd: dir, worktree: true, prompt: "helper" })).id);
+  await until(() => a.status === "done" && b.status === "done");
+  await writeFile(join(a.worktree.path, "same.txt"), "one\n");
+  await writeFile(join(b.worktree.path, "same.txt"), "two\n");
+  await assert.rejects(b.merge({ into: a.worktree }), /conflicts with that task's branch.*nothing was changed/s);
+  assert.equal(await git(a.worktree.path, ["status", "--porcelain"]), "");
+  assert.ok(b.worktree, "the helper keeps its worktree");
+
+  const other = await repo();
+  await assert.rejects(b.merge({ into: { repo: other, path: other, branch: "main" } }), /not in the same repo/);
+  await assert.rejects(b.merge({ into: b.worktree }), /not in the same repo/);
 });

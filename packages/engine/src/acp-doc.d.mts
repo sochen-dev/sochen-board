@@ -12,6 +12,8 @@ export declare class TranscriptBuilder {
       | { kind: "thinking"; text: string; at?: string }
       /** A message the person sent while this turn ran, taken into it. */
       | { kind: "steer"; text: string; at?: string }
+      /** A card the board put in the thread (card-part.mjs): the engine keeps it and does not read it. */
+      | { kind: "card"; card: { id: string; replaces?: string; [key: string]: unknown }; at?: string }
       | {
           kind: "tool";
           at?: string;

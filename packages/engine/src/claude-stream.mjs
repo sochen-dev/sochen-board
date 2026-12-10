@@ -1,4 +1,5 @@
 import { doing, relativeIn, toolAction } from "./activity.mjs";
+import { placeCard } from "./card-part.mjs";
 /**
  * From Claude Code's stream-json to a document.
  *
@@ -22,6 +23,8 @@ import { doing, relativeIn, toolAction } from "./activity.mjs";
  *        ends as stopped ("cancelled"), not as an error
  *        {type:"steer-returned", text}  a message sent mid-turn that the
  *        stop left untaken: its part is marked `unsent`
+ *        {type:"card", card}  a card the board put in the thread
+ *        (card-part.mjs)
  */
 
 /** The newest part for a message sent mid-turn with `text` that is not marked yet: it was not sent after all. */
@@ -120,6 +123,10 @@ export class ClaudeStreamBuilder {
       }
       if (msg.type === "steer-returned") {
         markUnsent(this.cells, msg.text);
+        return;
+      }
+      if (msg.type === "card") {
+        placeCard(this.cells, () => this.cell(at), msg.card, at);
         return;
       }
       // The turn under way was interrupted: it ends as stopped, not as an error.

@@ -1267,8 +1267,10 @@ export class AgentSession extends EventEmitter {
   }
 
   /** Bring this task's worktree onto the person's branch as one commit,
-      then remove it. Returns the new commit's short hash. */
-  async merge() {
+      then remove it. Returns the new commit's short hash. With `into`
+      (another task's worktree: the task this one helped) the commit lands
+      on that task's branch instead (worktree.mjs mergeWorktree). */
+  async merge({ into = null } = {}) {
     if (!this.worktree) throw new Error("this task works in your checkout directly; there is nothing to merge");
     if (["starting", "working", "blocked", "checking"].includes(this.status)) throw new Error("wait for the agent to finish first");
     // A running dev server writes into the worktree and, on Windows, holds it open.
@@ -1281,7 +1283,7 @@ export class AgentSession extends EventEmitter {
       prompts.length > 1 ? `Prompts:\n${prompts.map((p) => `- ${p.split(/\r?\n/)[0]}`).join("\n")}` : null,
       this.verified ? this.verified.verdict === "unapproved" ? `Sochen Board did not run the tests: ${this.verified.reason}.` : `Checked by Sochen Board: ${this.verified.line ?? "tests"} ${this.verified.verdict}, ${this.verified.reason}.` : null,
     ].filter(Boolean).join("\n\n");
-    const sha = await mergeWorktree(this.worktree, { message: body ? `${subject}\n\n${body}` : subject });
+    const sha = await mergeWorktree(this.worktree, { message: body ? `${subject}\n\n${body}` : subject, into });
     this.emit("event", { type: "merged", sha, ...(this.changes ?? {}) });
     this.merged = sha;
     // The agent goes first: on Windows its process holds the folder open.
@@ -1376,6 +1378,22 @@ export class AgentSession extends EventEmitter {
     this.driver.cancel({ pendingRequestId, then: Boolean(this.afterStop) });
     this.changed();
     return true;
+  }
+
+  /** Count the worktree's changes again: something other than a turn of this task changed it (a helper's work came in). */
+  async measure() {
+    if (this.worktree) this.changes = await worktreeChanges(this.worktree).catch(() => this.changes);
+    this.changed();
+  }
+
+  /**
+   * Put a card in this task's thread (card-part.mjs): a frame, so the
+   * recording holds it, and an event, so the journal does and a thread
+   * read back from the store shows it.
+   */
+  addCard(card) {
+    this.onFrame("c2a", { type: "card", card });
+    this.emit("event", { type: "card", card });
   }
 
   /**

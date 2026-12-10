@@ -1,4 +1,5 @@
 import { doing } from "./activity.mjs";
+import { placeCard } from "./card-part.mjs";
 
 /**
  * From ACP frames to a document.
@@ -81,6 +82,10 @@ export class TranscriptBuilder {
   fromClient(msg, at) {
     if (msg.type === "steer") {
       this.steer = msg.how ?? null;
+      return;
+    }
+    if (msg.type === "card") {
+      placeCard(this.cells, () => this.cell(at), msg.card, at);
       return;
     }
     if (msg.method === "session/prompt") {

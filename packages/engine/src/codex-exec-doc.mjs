@@ -1,4 +1,5 @@
 import { doing } from "./activity.mjs";
+import { placeCard } from "./card-part.mjs";
 
 /**
  * From `codex exec --json` events to a document.
@@ -6,6 +7,7 @@ import { doing } from "./activity.mjs";
  *   c2a  {type:"prompt", text}                       (drivers/codex-exec.mjs)
  *        {type:"stop"}  the run was stopped (its process ended)
  *        {type:"steer", how}  how the next prompt was sent (fleet.mjs)
+ *        {type:"card", card}  a card the board put in the thread (card-part.mjs)
  *   a2c  {type:"thread.started", thread_id}
  *        {type:"turn.started"} / {type:"turn.completed", usage}
  *        {type:"turn.failed", error} / {type:"error", message}
@@ -64,6 +66,10 @@ export class CodexExecBuilder {
     if (dir === "c2a") {
       if (msg.type === "steer") {
         this.steer = msg.how ?? null;
+        return;
+      }
+      if (msg.type === "card") {
+        placeCard(this.cells, () => this.cell(at), msg.card, at);
         return;
       }
       if (msg.type === "stop") {

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { verifyRepo } from "@sochen/engine/verify.mjs";
 import { NEEDS_OK } from "@sochen/engine/test-trust.mjs";
 import { Settings } from "../main/settings.mjs";
-import { TestTrust, askKey } from "../main/test-trust.mjs";
+import { TestTrust, askKey, recheckWaiting, repoKey } from "../main/test-trust.mjs";
 import { testCommandItem, taskItem } from "../main/needs.mjs";
 
 async function world() {
@@ -133,4 +133,14 @@ test("only the main window answers it, and settings:set cannot write an approval
   assert.match(main, /defaults: \{ verify: true, testTrust \}/);
   assert.match(main, /new ExternalSessions\(\{ log, testTrust \}\)/);
   assert.match(main, /new Orchestrator\(\{\s+store,\s+runner: workflowRunner,\s+testTrust,/);
+});
+
+test("Run gives the turns that waited their verdict: the live session is rechecked, not the snapshot", async () => {
+  const rechecked = [];
+  const live = (id, repo) => ({ id, worktree: { repo }, cwd: `/wt/${id}`, recheckTests: async () => rechecked.push(id) });
+  const sessions = new Map([["a", live("a", "/repos/demo")], ["b", live("b", "/repos/other")], ["c", live("c", "/repos/demo")]]);
+  // What fleet.list() really gives: snapshots, with no methods on them.
+  const fleet = { list: () => [...sessions.values()].map(({ id, worktree }) => ({ id, worktree })), get: (id) => sessions.get(id) ?? null };
+  await recheckWaiting(fleet, repoKey("/repos/demo"));
+  assert.deepEqual(rechecked, ["a", "c"]);
 });

@@ -29,7 +29,7 @@ export function Threads({ state, go }: { state: AppState; go: Navigate }) {
               <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
                 <b className="ellipsis">{s.name}</b>
                 <span className="muted ellipsis" style={{ fontSize: 12 }}>
-                  {stepLine(s.step) ?? s.agentLabel} · {folderName(repoOf(s))}{s.worktree ? ` · ${s.worktree.branch}` : ""}{s.external ? " · from your terminal" : ""}
+                  {s.helperOf ? `Helper for ${s.helperOf.name}` : (stepLine(s.step) ?? s.agentLabel)} · {folderName(repoOf(s))}{s.worktree ? ` · ${s.worktree.branch}` : ""}{s.external ? " · from your terminal" : ""}
                 </span>
               </span>
             </span>

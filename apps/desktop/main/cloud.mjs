@@ -23,7 +23,7 @@ import { createStreamFilter } from "./cloud-stream.mjs";
 
 const TOKENS = "sochen-cloud";
 const KEY = "sochen-cloud-key";
-export const SCOPES = ["cloud:computer", "cloud:browser", "credits:read", "offline_access"];
+export const SCOPES = ["cloud:computer", "cloud:browser", "credits:read", "profile", "email", "offline_access"];
 export const RECONNECT_FOR_BROWSER = "Reconnect Sochen Cloud in Settings to let agents use the cloud browser.";
 const API = "/api/v1/cloud";
 const SIGN_IN_WAIT_MS = 5 * 60_000;
@@ -76,8 +76,9 @@ class CloudError extends Error {
  * @param {(event: object) => void} [o.onTerminal]  what a window is sent: { type: "data", bytes } and { type: "state", ... }
  * @param {() => number} [o.now]
  * @param {(line: string) => void} [o.log]
+ * @param {(connected: boolean) => void} [o.onConnection]  the connection began (a sign-in finished) or ended (disconnect, or a refused refresh token)
  */
-export function createCloud({ secrets, config, getState, setState, openExternal, fetch = globalThis.fetch, WebSocketImpl = globalThis.WebSocket, onTerminal = () => {}, now = Date.now, log = () => {} }) {
+export function createCloud({ secrets, config, getState, setState, openExternal, fetch = globalThis.fetch, WebSocketImpl = globalThis.WebSocket, onTerminal = () => {}, now = Date.now, log = () => {}, onConnection = () => {} }) {
   const enabled = () => Boolean(config.clientId);
   const authBase = `${config.origin}/api/auth/oauth2`;
   const resource = `${config.origin}${API}`;
@@ -110,7 +111,9 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
     closeTerminal("disconnected");
     await secrets.delete(TOKENS);
     await secrets.delete(KEY);
-    await setState({ connected: false, connectedAt: null, keyRegistered: false });
+    // The name, email and picture Sochen gave (profile.mjs) go with the connection.
+    await setState({ connected: false, connectedAt: null, keyRegistered: false, profile: null });
+    onConnection(false);
   }
 
   // ── HTTP to Sochen ──
@@ -234,6 +237,7 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
           throw error;
         }
         await setState({ connected: true, connectedAt: new Date(now()).toISOString(), keyRegistered: true });
+        onConnection(true);
       } finally {
         close();
       }
@@ -285,6 +289,8 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
 
   // ── What the windows may ask ──
   const credits = () => api("GET", "/credits");
+  /** The person's Sochen profile (name, email, picture, plan); a 403 means this sign-in was made without the profile scope. */
+  const profile = () => api("GET", "/me");
   const computer = () => api("GET", "/computer/status");
   const startComputer = () => api("POST", "/computer/start", { headers: { "idempotency-key": randomUUID() } });
   const stopComputer = () => api("POST", "/computer/stop", { headers: { "idempotency-key": randomUUID() } });
@@ -455,7 +461,7 @@ export function createCloud({ secrets, config, getState, setState, openExternal,
     };
   }
 
-  return { enabled, view, sochenLink, browserStart, browserJob, connect, disconnect, credits, computer, startComputer, stopComputer, openTerminal, closeTerminal, terminalInput, terminalResize };
+  return { enabled, view, sochenLink, browserStart, browserJob, connect, disconnect, credits, profile, computer, startComputer, stopComputer, openTerminal, closeTerminal, terminalInput, terminalResize };
 }
 
 export { CloudError };

@@ -19,6 +19,8 @@ import { Switcher } from "./Switcher";
 import { StateMark } from "./ui";
 import { UpdateBanner } from "./Updates";
 import { CiMark } from "./Ci";
+import { Avatar } from "./SochenAccount";
+import { ChunkGuard } from "./ChunkGuard";
 import { LimitMeter } from "./pages/Limits";
 
 // Pages opened now and then load when first opened; the timeline, a task, Needs you and Threads come with the window.
@@ -97,7 +99,12 @@ function TitleBar({ state, nav, onJump, dock, onBrowser, agentsBrowsing = false 
       {state.settings.setupDone !== false && (
         <button className="icon-btn" aria-label={`Browser (Ctrl B)${agentsBrowsing ? ", an agent is browsing" : ""}`} aria-pressed={dock || nav.route === "browser"} title={agentsBrowsing ? "An agent is browsing. Browser beside your agents (Ctrl B)" : "Browser beside your agents (Ctrl B)"} onClick={onBrowser}><BrowserIcon />{agentsBrowsing && <span className="browser-dot agent" aria-hidden="true" />}</button>
       )}
-      {state.me.name && <span className="user ellipsis" title="Your name, as teammates see it. Change it in Settings.">{state.me.name}</span>}
+      {(state.me.name || state.me.sochenAccount.connected) && (
+        <span className="user ellipsis" title="Your name, as teammates see it. Change it in Settings.">
+          {state.me.sochenAccount.connected && <Avatar profile={state.me.sochen} name={state.me.name} />}
+          {state.me.name}
+        </span>
+      )}
       <div className="winctl">
         <button aria-label="Minimize" title="Minimize" onClick={() => api().minimize()}><Minimize /></button>
         <button aria-label={maximized ? "Restore" : "Maximize"} title={maximized ? "Restore" : "Maximize"} onClick={() => api().maximize()}>
@@ -123,7 +130,10 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
   const showTasks = nav.route === "task" || nav.route === "threads";
   const byRepo = useMemo(() => {
     const groups = new Map<string, AppState["sessions"]>();
-    for (const s of state.sessions) {
+    // A helper sits right under the task it belongs to.
+    const ids = new Set(state.sessions.map((s) => s.id));
+    const ordered = state.sessions.filter((s) => !s.helperOf || !ids.has(s.helperOf.id)).flatMap((s) => [s, ...state.sessions.filter((h) => h.helperOf?.id === s.id)]);
+    for (const s of ordered) {
       const repo = folderName(repoOf(s));
       groups.set(repo, [...(groups.get(repo) ?? []), s]);
     }
@@ -132,14 +142,14 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
   const u = state.usage;
   return (
     <nav className="sidebar" aria-label="Sidebar">
-      <button className="new-task" onClick={() => go({ route: "new" })}>
+      <button className="new-task" title="New task (Ctrl N)" onClick={() => go({ route: "new" })}>
         <Plus />
         <span className="grow">New task</span>
         <kbd className="muted">Ctrl N</kbd>
       </button>
       <div className="nav">
         {SECTIONS.map(({ route, label, icon: Icon }) => (
-          <button key={route} aria-current={nav.route === route || (route === "threads" && nav.route === "task") ? "page" : undefined} onClick={() => go({ route })}>
+          <button key={route} title={label} aria-current={nav.route === route || (route === "threads" && nav.route === "task") ? "page" : undefined} onClick={() => go({ route })}>
             <Icon />
             <span className="grow">{label}</span>
             {route === "needs" && state.counts.needs > 0 && <span className="badge" aria-label={`${state.counts.needs} need you`}>{state.counts.needs}</span>}
@@ -153,7 +163,7 @@ function Sidebar({ state, nav, go }: { state: AppState; nav: Nav; go: Navigate }
           <div key={repo} className="side-list" aria-label={`Tasks in ${repo}`}>
             <span className="nav-head mono">{repo}</span>
             {sessions.map((s) => (
-              <button key={s.id} aria-current={nav.taskId === s.id ? "true" : undefined} title={[s.name, stepLine(s.step)].filter(Boolean).join("\n")} onClick={() => go({ route: "task", taskId: s.id })}>
+              <button key={s.id} style={s.helperOf ? { paddingLeft: 22 } : undefined} aria-current={nav.taskId === s.id ? "true" : undefined} title={[s.name, s.helperOf ? `Helper for ${s.helperOf.name}` : null, stepLine(s.step)].filter(Boolean).join("\n")} onClick={() => go({ route: "task", taskId: s.id })}>
                 <StateMark s={s} />
                 <span className="grow ellipsis">{s.name}</span>
                 {state.ci?.tasks[s.id] && <CiMark state={state.ci.tasks[s.id].state} />}
@@ -336,17 +346,18 @@ export function Shell({ state }: { state: AppState }) {
         <UpdateBanner updates={state.updates} />
         {state.settings.setupDone === false ? (
           <div className="body">
-            <main className="content" id="main"><Suspense fallback={null}><Setup state={state} go={go} /></Suspense></main>
+            <main className="content" id="main"><ChunkGuard><Suspense fallback={null}><Setup state={state} go={go} /></Suspense></ChunkGuard></main>
           </div>
         ) : (
-          <div className="body">
+          // With the browser docked beside the page, the sidebar becomes a rail of icons so the page keeps its room.
+          <div className={`body${dock && browserView && nav.route !== "browser" ? " docked" : ""}`}>
             <Sidebar state={state} nav={nav} go={go} />
-            <main className="content" id="main"><Suspense fallback={null}>{page}</Suspense></main>
+            <main className="content" id="main"><ChunkGuard><Suspense fallback={null}>{page}</Suspense></ChunkGuard></main>
             {dock && browserView && nav.route !== "browser" && (
               <>
                 <div className="dock-resize" role="separator" aria-orientation="vertical" aria-label="Resize the browser (arrow keys)" tabIndex={0} onPointerDown={startResize} onKeyDown={nudgeResize} />
                 <aside className="browser-dock" style={{ width: dockWidth ?? browserView.settings.dockWidth }} aria-label="Browser">
-                  <Suspense fallback={null}><BrowserPane view={browserView} ui={browserUi} watch={browserWatch} layout="split" dragging={resizing} onClose={() => setDock(false)} /></Suspense>
+                  <ChunkGuard><Suspense fallback={null}><BrowserPane view={browserView} ui={browserUi} watch={browserWatch} layout="split" dragging={resizing} onClose={() => setDock(false)} /></Suspense></ChunkGuard>
                 </aside>
               </>
             )}

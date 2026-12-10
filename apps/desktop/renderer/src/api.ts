@@ -101,6 +101,8 @@ export interface Session {
   /** "interactive": every prompt comes from you; nothing is queued or sent on its own. */
   use?: AgentUse;
   worktree: { branch: string; repo: string } | null;
+  /** The task this one is a helper for, when another task's agent started it. */
+  helperOf?: { id: string; name: string } | null;
   ports: { base: number; last: number } | null;
   run: RunState | null;
   /** Whether the agent was given the inbox tools (send_message, list_inbox, ask_person). */
@@ -382,6 +384,7 @@ export interface Settings {
   teamSharedRepos: string[];
   teamPlainVault: boolean;
   displayName: string | null;
+  useSochenName: boolean;
   setupDone: boolean;
   checkForUpdates: boolean | null;
   lastUpdateCheck: string | null;
@@ -441,13 +444,15 @@ export type Tone = "pass" | "failed" | "plain" | "needs" | "working";
 /** One thing waiting on the person, with what can be done about it. */
 export interface NeedItem {
   key: string;
-  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "browserform" | "cloudjob" | "slack";
+  source: "task" | "run" | "stored" | "team" | "inbox" | "testcmd" | "browserform" | "cloudjob" | "slack" | "crew";
   id: string;
+  /** For a helper ask: the task whose agent wants it. */
+  taskId?: string;
   name: string;
   step?: string;
   /** For a limit hit: the agent to continue with (the one click opens the switch preview). */
   switch?: { kind: "out" | "back"; to: string; toLabel: string };
-  kind: "switch" | "testcmd" | "browserform" | "cloudjob" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start";
+  kind: "switch" | "testcmd" | "browserform" | "cloudjob" | "permission" | "question" | "held" | "red" | "stopped" | "ready" | "review" | "person" | "stored" | "team-request" | "team-result" | "team-handoff" | "inbox-held" | "inbox-outgoing" | "inbox-question" | "slack-start" | "crew-start";
   tier: number;
   since: string | null;
   title: string;
@@ -792,7 +797,15 @@ export interface AppState {
   /** Plans and limits, per agent (main/plan-limits.mjs). */
   limits?: LimitsState;
   /** The name the person chose (null until they do), and what setup suggests. */
-  me: { name: string | null; suggested: string };
+  me: {
+    name: string | null;
+    suggested: string;
+    /** The Sochen account's profile while signed in (main/profile.mjs); the picture is a small data: URL. */
+    sochen: SochenProfile | null;
+    useSochenName: boolean;
+    /** Whether Sochen sign-in is part of this build, whether the person is signed in, and whether Sochen refused the profile (an older sign-in). */
+    sochenAccount: { enabled: boolean; connected: boolean; notShared: boolean };
+  };
   passkeys: number;
   platform: string;
   /** This copy's version, from its package. */
@@ -1138,6 +1151,13 @@ export interface CloudTerminal {
   status: "connecting" | "open" | "cut" | "closed";
   note: string | null;
 }
+export interface SochenProfile {
+  name: string | null;
+  email: string | null;
+  image: string | null;
+  plan: string | null;
+  syncedAt: string | null;
+}
 export interface CloudView {
   enabled: boolean;
   connected: boolean;
@@ -1428,6 +1448,7 @@ export interface Bridge {
   cloud(): Result<{ cloud: CloudView }>;
   cloudConnect(): Result<{ cloud: CloudView }>;
   cloudDisconnect(): Result<{ cloud: CloudView }>;
+  cloudProfileSync(): Result<{ result: "ok" | "not-shared" | "offline" | "signed-out"; cloud: CloudView }>;
   cloudCredits(): Result<{ credits: CloudCredits }>;
   cloudComputer(): Result<{ computer: CloudComputer }>;
   cloudStart(): Result<{ computer: object }>;

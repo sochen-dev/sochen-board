@@ -195,7 +195,8 @@ select.field { padding-right: 6px; }
   border: 1px solid var(--control); background: var(--bg); color: var(--ink-3); text-align: left;
 }
 .jump:hover { color: var(--ink-2); }
-.user { font-size: 12px; color: var(--ink-3); }
+.user { font-size: 12px; color: var(--ink-3); display: inline-flex; align-items: center; gap: 6px; }
+.avatar { flex: none; border-radius: 50%; object-fit: cover; background: var(--raised); color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; font-weight: 600; }
 .winctl { display: flex; align-self: stretch; }
 .winctl button { width: 46px; border: 0; background: transparent; color: var(--ink-2); display: flex; align-items: center; justify-content: center; }
 .winctl button:hover { background: var(--hover); color: var(--ink); }
@@ -225,6 +226,13 @@ select.field { padding-right: 6px; }
 .side-list button[aria-current="true"] { background: var(--hover); }
 .usage { margin-top: auto; border-top: 1px solid var(--line); padding: 12px 8px 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--ink-3); }
 .usage .line { display: flex; justify-content: space-between; color: var(--ink-2); }
+/* The rail: the sidebar while the browser is docked. Labels stay for screen readers; a hover names each icon. */
+.body.docked .sidebar { width: 56px; flex-basis: 56px; padding: 14px 8px; align-items: stretch; }
+.body.docked .new-task, .body.docked .nav button { position: relative; justify-content: center; padding: 0; gap: 0; }
+.body.docked .new-task .grow, .body.docked .new-task kbd, .body.docked .nav .grow { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.body.docked .nav .count { display: none; }
+.body.docked .nav .badge { position: absolute; top: 1px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
+.body.docked .side-list, .body.docked .usage { display: none; }
 
 /* Plans and limits: windows as agents report them, pauses, the sidebar's meter. */
 .limit-card { display: flex; flex-direction: column; gap: 12px; }
@@ -744,29 +752,49 @@ button.fchip:hover { background: var(--hover); }
 .browser-dock { flex: 0 0 auto; display: flex; min-width: 0; border-left: 1px solid var(--line); background: var(--surface); }
 .dock-resize { flex: 0 0 6px; margin: 0 -3px; cursor: col-resize; z-index: 2; background: transparent; }
 .dock-resize:hover, .dock-resize:focus-visible { background: var(--line); }
-.browser-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; background: var(--surface); }
+.browser-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; background: var(--surface); container: browser / inline-size; }
 .browser-bar { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .browser-bar.warn { background: var(--signal-wash); }
 .browser-bar.ask { background: var(--raised); }
 .browser-bar.error-bar { background: var(--failed-wash); color: var(--failed); }
 .browser-bar.find .field { height: 28px; width: 220px; }
 .browser-url { word-break: break-all; max-height: 60px; overflow-y: auto; margin-top: 4px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
-.browser-tabs { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; padding: 6px 8px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.browser-tab { display: flex; align-items: center; min-width: 0; flex: 0 1 168px; height: 32px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: var(--ink-2); }
+/* The strip: the tabs scroll sideways and keep their titles; New tab and Close stay put at its end. */
+.browser-tabs { display: flex; align-items: flex-end; gap: 4px; flex: 0 0 auto; padding: 6px 8px 0; border-bottom: 1px solid var(--line); }
+.browser-tablist { display: flex; align-items: flex-end; gap: 2px; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding-inline: 8px; }
+.browser-newtab { flex: 0 0 auto; margin-bottom: 3px; }
+.browser-tab { display: flex; align-items: center; min-width: 112px; flex: 0 1 168px; height: 32px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: var(--ink-2); }
 .browser-tab:hover { background: var(--hover); }
 .browser-tab.on { background: var(--bg); border-color: var(--line); color: var(--ink); margin-bottom: -1px; }
-.browser-tab.pinned { flex: 0 0 auto; max-width: 112px; }
+.browser-tab.pinned { flex: 0 0 auto; min-width: 0; max-width: 112px; }
 .browser-tab.asleep .browser-tab-main { opacity: 0.62; }
 .browser-tab-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; height: 100%; padding: 0 8px; border: 0; background: transparent; color: inherit; text-align: left; font-size: 12px; }
 .browser-close { width: 22px; height: 22px; flex: 0 0 auto; margin-right: 4px; }
-.browser-hide { margin-left: auto; flex: 0 0 auto; }
+.browser-hide { margin: 0 0 3px auto; flex: 0 0 auto; flex-direction: row; gap: 6px; white-space: nowrap; }
 .browser-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--signal-fill); flex: 0 0 auto; }
 .browser-spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--ink-2); flex: 0 0 auto; animation: ci-spin 0.9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .browser-spin { animation: none; } }
-.browser-toolbar { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; flex-wrap: wrap; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.browser-toolbar { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.browser-toolbar .icon-btn { flex: 0 0 auto; }
+.browser-extras { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.browser-more { display: none; }
+.browser-extras-row { gap: 4px; padding: 6px 8px; }
+.browser-extras-row .btn { flex-direction: row; gap: 6px; }
+.browser-extras-row .btn[aria-pressed="true"] { background: var(--hover); }
+/* Narrow (docked beside a task): the less used buttons move to a row of their own behind More,
+   tabs get a little narrower, and only the tab you are on or point at shows its close button. */
+@container browser (max-width: 600px) {
+  .browser-extras { display: none; }
+  .browser-more { display: inline-flex; }
+  .browser-tab { min-width: 96px; flex-basis: 140px; }
+  .browser-tab:not(.on):not(:hover):not(:focus-within) .browser-close { display: none; }
+  .browser-address { min-width: 0; flex-basis: 120px; }
+}
+@container browser (min-width: 601px) { .browser-extras-row { display: none; } }
+@container browser (max-width: 440px) { .browser-hide kbd { display: none; } }
 .browser-toolbar .icon-btn:disabled { opacity: 0.4; cursor: default; }
 .browser-toolbar .icon-btn[aria-pressed="true"] { background: var(--hover); color: var(--ink); }
-.browser-address { flex: 1 1 220px; min-width: 160px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin: 0 4px; border-radius: 6px; border: 1px solid var(--control); background: var(--bg); cursor: text; }
+.browser-address { flex: 1 1 220px; min-width: 120px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin: 0 4px; border-radius: 6px; border: 1px solid var(--control); background: var(--bg); cursor: text; }
 .browser-address:focus-within { outline: 2px solid var(--ink); outline-offset: 1px; }
 .browser-sec { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; font-size: 12px; color: var(--ink-2); }
 .browser-sec.warn { color: var(--signal-ink); font-weight: 600; }

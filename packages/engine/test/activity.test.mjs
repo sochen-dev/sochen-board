@@ -88,3 +88,18 @@ test("every driver's live activity uses the same words", () => {
   acp.feed("a2c", { jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call", toolCallId: "c1", kind: "execute", title: "Bash", status: "in_progress", rawInput: { command: "cargo test" } } } }, "2026-10-14T09:00:01.000Z");
   assert.equal(acp.activity.text, "running cargo test");
 });
+
+test("the board's own browser tools say which site, never just the server's name", () => {
+  assert.deepEqual(toolAction("mcp__sochen-inbox__browser_open", { url: "https://sochen.dev/tools" }), { group: "web", now: "opening sochen.dev", past: "opened sochen.dev" });
+  assert.equal(toolAction("sochen-inbox.browser_read", { tab: 1 }).past, "read a page");
+  assert.equal(toolAction("ToolSearch", { query: "browser" }).past, "looked up its tools");
+  // Another server's tool is still told by its server.
+  assert.equal(toolAction("mcp__github__create_issue", {}).past, "used github");
+});
+
+test("the helper tools are told as a helper being started, waited on and read", () => {
+  assert.deepEqual(toolAction("mcp__sochen-inbox__start_helper", { agent: "codex" }), { group: "helper", now: "starting a Codex helper", past: "started a Codex helper" });
+  assert.equal(toolAction("sochen-inbox.helper_result", { helper: "task:a1", wait_seconds: 30 }).now, "waiting on a helper");
+  assert.equal(toolAction("sochen-inbox.helper_result", { helper: "task:a1" }).past, "read a helper's result");
+  assert.equal(toolAction("mcp__sochen-inbox__stop_helper", {}).now, "stopping a helper");
+});

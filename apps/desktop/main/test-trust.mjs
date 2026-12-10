@@ -95,3 +95,15 @@ export class TestTrust {
     return waiting;
   }
 }
+
+/**
+ * After the person answers a repo's test command: every task of that repo whose turn waited for the OK
+ * gets its verdict now. `fleet.list()` gives snapshots, which have no methods; the live session is
+ * `fleet.get`'s, so a waiting turn is never skipped for want of one.
+ */
+export async function recheckWaiting(fleet, key, log = () => {}) {
+  for (const { id } of fleet.list()) {
+    const live = fleet.get(id);
+    if (live && repoKey(live.worktree?.repo ?? live.cwd) === key) await live.recheckTests().catch((err) => log(`recheck: ${err.message}`));
+  }
+}

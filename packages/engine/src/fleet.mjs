@@ -904,6 +904,9 @@ export class AgentSession extends EventEmitter {
     if (this.status !== "checking") return true;
     this.status = "done";
     this.doneAt = now();
+    // The turn itself was journaled as "unapproved", which is not green. Its tests have a verdict now, so the log says so:
+    // a "recheck" counts toward the day's green (journal.mjs) but is not a second turn, and it happens once per held turn.
+    if (this.verified?.verdict === "green") this.emit("event", { type: "recheck", verdict: "green" });
     if (this.held && !this.held.limit) this.held = null;
     if (this.queue.length) {
       const gate = this.gate();
@@ -1458,6 +1461,8 @@ export class AgentSession extends EventEmitter {
       assistant: this.assistant,
       use: this.use,
       worktree: this.worktree ? { branch: this.worktree.branch, repo: this.worktree.repo } : null,
+      // The task this one is a helper for, when another task's agent started it.
+      helperOf: this.helperOf ?? null,
       // The repo the work is for, even when it runs in a workflow's own worktree.
       repo: this.step?.repo ?? this.worktree?.repo ?? this.cwd,
       step: this.step ?? null,
@@ -1563,7 +1568,7 @@ export class Fleet extends EventEmitter {
   /** Spawn a session; returns at once — the agent boots in the background.
       A `prompt` is sent as soon as it is up; `queue` lines up the ones after.
       `by` says who starts it: "person" for New task, else the automation. */
-  launch({ agent = "claude", cwd = process.cwd(), name, named = false, prompt, queue = [], fleetUrl, id: givenId, worktree = null, handoff = null, step = null, by = null, ...options } = {}) {
+  launch({ agent = "claude", cwd = process.cwd(), name, named = false, prompt, queue = [], fleetUrl, id: givenId, worktree = null, handoff = null, step = null, by = null, helperOf = null, shareCheckout = false, ...options } = {}) {
     const refusal = this.refusal({ agent, by, queue, handoff });
     if (refusal) throw new AgentUseError(refusal, { agent, by });
     const opts = { ...this.defaults, ...options };
@@ -1571,7 +1576,8 @@ export class Fleet extends EventEmitter {
     const capability = this.agents().find((entry) => entry.id === agent);
     if (capability && !capability.available) throw new Error(`${capability.label} is not ready: ${capability.reason}`);
     const key = checkoutKey(cwd);
-    const occupant = [...this.sessions.values()].find((session) =>
+    // A helper that shares its parent's checkout (read-only, set by the caller) is the one launch that may sit beside another writer.
+    const occupant = shareCheckout ? null : [...this.sessions.values()].find((session) =>
       WRITER_ACTIVE.has(session.status) && checkoutKey(session.cwd) === key);
     if (occupant) throw new Error(`workspace is busy with ${occupant.name || occupant.agent || "another agent"}`);
     const id = givenId ?? randomBytes(6).toString("hex");
@@ -1616,6 +1622,8 @@ export class Fleet extends EventEmitter {
       if (!client) parked.end();
     }
     s.handoffKey = handoff;
+    // A helper thread: the task that started it ({ id, name }), kept here so every view can say whose helper it is.
+    s.helperOf = helperOf ? { id: String(helperOf.id), name: String(helperOf.name ?? "") } : null;
     s.queue.push(...queue.map((q) => String(q).trim()).filter(Boolean));
     // The task's inbox token goes once: when its agent exits or fails, when the
     // driver lets go of the tools, or when the task closes, whichever comes first.
@@ -1648,7 +1656,7 @@ export class Fleet extends EventEmitter {
 
   /** Launch, in the task's own git worktree when asked and the folder is a
       repo, so several agents can work on one repo at once. */
-  async launchTask({ worktree = false, branch = null, cwd = process.cwd(), ...rest } = {}) {
+  async launchTask({ worktree = false, branch = null, base = null, cwd = process.cwd(), ...rest } = {}) {
     // Refused before a worktree is made for it.
     const refusal = this.refusal(rest);
     if (refusal) throw new AgentUseError(refusal, { agent: rest.agent, by: rest.by ?? null });
@@ -1656,7 +1664,7 @@ export class Fleet extends EventEmitter {
     await Promise.all([cwd, ...[...this.sessions.values()].map((x) => x.cwd)].map(checkoutKeyAsync));
     if (!worktree || !(await repoRoot(cwd))) return this.launch({ cwd, ...rest });
     const id = randomBytes(6).toString("hex");
-    const wt = await createWorktree({ cwd, id, branch });
+    const wt = await createWorktree({ cwd, id, branch, base });
     await checkoutKeyAsync(wt.path);
     try {
       return this.launch({ ...rest, cwd: wt.path, id, worktree: wt });

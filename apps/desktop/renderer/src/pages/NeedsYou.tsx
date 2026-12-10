@@ -15,7 +15,7 @@ import { requestSwitch } from "../Switch";
 
 /** Where an item opens: its run, Team, the inbox or its task. */
 const openOf = (item: NeedItem): Parameters<Navigate>[0] =>
-  item.source === "run" ? { route: "workflows", runId: item.id } : item.source === "team" ? { route: "team" } : item.source === "inbox" ? { route: "inbox" } : item.source === "testcmd" || item.source === "slack" ? { route: "needs" } : { route: "task", taskId: item.id };
+  item.source === "run" ? { route: "workflows", runId: item.id } : item.source === "team" ? { route: "team" } : item.source === "inbox" ? { route: "inbox" } : item.source === "crew" && item.taskId ? { route: "task", taskId: item.taskId } : item.source === "testcmd" || item.source === "slack" ? { route: "needs" } : { route: "task", taskId: item.id };
 
 function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; user: string | null; go: Navigate; replyRef: React.RefObject<HTMLInputElement | null>; acceptRef: React.RefObject<HTMLButtonElement | null> }) {
   const { act, error, busy } = useAct();
@@ -80,7 +80,7 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
           {item.failing.map((f) => <span key={f}><span className="x" aria-hidden="true">✗</span>{f}</span>)}
         </div>
       )}
-      {(item.kind === "permission" || item.kind === "testcmd" || item.kind === "browserform") && <div className="cmdline" style={{ whiteSpace: "pre-wrap" }}>{item.command}</div>}
+      {(item.kind === "permission" || item.kind === "testcmd" || item.kind === "browserform" || item.kind === "crew-start") && <div className="cmdline" style={{ whiteSpace: "pre-wrap" }}>{item.command}</div>}
       {item.detail && item.kind !== "held" && <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{item.detail}</p>}
       {item.queue.length > 0 && (
         <div className="label">
@@ -125,7 +125,7 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
           </button>
         ))}
         {item.source !== "testcmd" && item.source !== "slack" && item.source !== "browserform" && item.source !== "cloudjob" && <button className="btn quiet" onClick={open}>Open {item.source === "run" ? "the run" : item.source === "team" ? "Team" : item.source === "inbox" ? "the inbox" : "the thread"}</button>}
-        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "slack" || item.source === "browserform" || item.source === "cloudjob" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
+        <span className="acting">{user ? `${risky ? "Approving" : "Answering"} as ${user} · ` : ""}{risky ? "passkey or security key, checked by Sochen Board" : item.source === "team" || item.source === "inbox" || item.source === "testcmd" || item.source === "slack" || item.source === "browserform" || item.source === "cloudjob" || item.source === "crew" ? "nothing runs or is sent without you" : "one click, your own agent"}</span>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </section>

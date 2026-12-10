@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AgentSession } from "../src/fleet.mjs";
 import { attention } from "../src/attention.mjs";
+import { digest } from "../src/journal.mjs";
 
 /** A session whose driver records prompts and ends each turn at once. */
 function sessionWith({ verified = null, stopReason = "end_turn", assistant = false } = {}) {
@@ -131,4 +132,20 @@ test("once the person approves the command, the held turn is checked again and t
   s.status = "done";
   s.verified = { verdict: "green", reason: "1/1 passed", counts: { total: 1, passed: 1, failed: 0 } };
   assert.equal(await s.recheckTests(), false);
+});
+
+test("a turn that turns green on recheck is journaled once as green, and is not a second turn", async () => {
+  const { s } = sessionWith({ verified: { verdict: "unapproved", reason: "tests not run: the test command needs your OK", counts: null } });
+  const events = [];
+  s.on("event", (e) => events.push(e));
+  s.prompt("fix the bug");
+  await settle();
+  s.runVerify = async () => ({ verdict: "green", reason: "1/1 passed", counts: { total: 1, passed: 1, failed: 0 } });
+  await s.recheckTests();
+  await s.recheckTests(); // nothing waits any more: no second event
+  const log = events.filter((e) => e.type === "turn" || e.type === "recheck");
+  assert.deepEqual(log.map((e) => `${e.type}:${e.verdict}`), ["turn:unapproved", "recheck:green"]);
+  const d = digest(log.map((e) => ({ at: "2026-01-01", ...e })));
+  assert.equal(d.green, 1);
+  assert.equal(log.filter((e) => e.type === "turn").length, 1);
 });

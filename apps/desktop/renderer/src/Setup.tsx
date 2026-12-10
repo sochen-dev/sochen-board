@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { api, isError, type AgentInfo, type AppState } from "./api";
 import { Check, Folder, Mark } from "./icons";
 import type { Navigate } from "./Shell";
+import { SignInWithSochen } from "./SochenAccount";
 import { TourButton } from "./Tour";
 import { AgentChip, AgentUseNote, CopyLine, GitMissing, InstallHelp, useAction } from "./ui";
 
@@ -138,7 +139,7 @@ function Repo({ state }: { state: AppState }) {
   );
 }
 
-function Name({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function Name({ state, value, onChange }: { state: AppState; value: string; onChange: (v: string) => void }) {
   return (
     <>
       <h2 id="setup-step">Your name</h2>
@@ -147,6 +148,7 @@ function Name({ value, onChange }: { value: string; onChange: (v: string) => voi
         <span>Name</span>
         <input className="field" autoFocus maxLength={60} value={value} onChange={(e) => onChange(e.target.value)} />
       </label>
+      <SignInWithSochen state={state} />
     </>
   );
 }
@@ -255,7 +257,7 @@ export function Setup({ state, go }: { state: AppState; go: Navigate }) {
         >
           {step === 0 && <Agents />}
           {step === 1 && <Repo state={state} />}
-          {step === 2 && <Name value={name} onChange={setName} />}
+          {step === 2 && <Name state={state} value={name} onChange={setName} />}
           {step === 3 && <FirstTask state={state} prompt={prompt} setPrompt={setPrompt} />}
           {step === 4 && askUpdates && <Updates on={updatesOn} setOn={setUpdatesOn} />}
           <div className="setup-foot">

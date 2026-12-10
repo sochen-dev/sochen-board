@@ -12,6 +12,7 @@ import { TeamSharing } from "./TeamSharing";
 import { PlansAndLimits } from "./Limits";
 import { UpdatesRow } from "../Updates";
 import { TourButton } from "../Tour";
+import { SochenAccountCard } from "../SochenAccount";
 import { useAddPasskey } from "../Confirm";
 
 /** What the app read about how Antigravity is signed in. */
@@ -311,6 +312,7 @@ export function Accounts({ state, section, go }: { state: AppState; section: "ac
                 <button className="btn" onClick={() => set({ setupDone: false })}>Run setup again</button>
               </Row>
             </div>
+            <SochenAccountCard state={state} set={(patch) => set(patch)} />
             <div className="card card-pad">
               <h2>Notifications</h2>
               <Row label="Notifications" hint="Only your move interrupts: a permission, a question, a held step, red tests, a stopped agent, a workflow asking. The rest waits in the tray's digest.">

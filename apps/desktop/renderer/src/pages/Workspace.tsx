@@ -19,6 +19,7 @@ import type { Navigate } from "../Shell";
 import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAction } from "../ui";
 import { HandOffDialog } from "../Handoff";
 import { SwitchAgent, SwitchOffer } from "../Switch";
+import { CrewLines } from "../Crew";
 import { useBrowser } from "../useBrowser";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
@@ -27,8 +28,13 @@ type Tab = "diff" | "terminal" | "preview" | "ci" | "browser";
 /** Save a patch of this task's UI state (the main process coalesces writes). */
 const save = (id: string, patch: Partial<Record<keyof TaskUi, unknown>>) => api().uiSet(id, patch);
 
-/** One line for a run of tool calls: "Read 2 files, edited 1 file, ran 1 command". */
-function toolsSummary(tools: NonNullable<PartView["tool"]>[]) {
+/**
+ * One line for a run of tool calls: "Read 2 files, edited 1 file, ran 1 command". Only finished
+ * calls are told as done; one still running or waiting for your answer is "under way".
+ */
+function toolsSummary(all: NonNullable<PartView["tool"]>[]) {
+  const going = all.filter((t) => t.status === "in_progress" || t.status === "pending").length;
+  const tools = all.filter((t) => t.status !== "in_progress" && t.status !== "pending");
   const n = (group: string) => tools.filter((t) => (t.group ?? "other") === group).length;
   const count = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
   const parts: string[] = [];
@@ -40,6 +46,7 @@ function toolsSummary(tools: NonNullable<PartView["tool"]>[]) {
   if (n("helper")) parts.push(`asked ${count(n("helper"), "helper agent")}`);
   const other = n("other") + n("plan");
   if (other) parts.push(`${count(other, "other step")}`);
+  if (going) parts.push(`${count(going, "step")} under way`);
   const text = parts.join(", ");
   return text ? text[0].toUpperCase() + text.slice(1) : "Worked";
 }
@@ -162,7 +169,7 @@ const ToolsBlock = memo(
         <ul className="tool-list">
           {tools.map((t) => (
             <li key={t.id} className={t.isError ? "err" : undefined}>
-              <span>{t.isError ? "✗" : t.status === "in_progress" ? "…" : "✓"}</span>
+              <span>{t.isError ? "✗" : t.status === "in_progress" || t.status === "pending" ? "…" : "✓"}</span>
               <span className="t" title={t.label ?? "Used a tool"}>{t.label ?? "Used a tool"}</span>
             </li>
           ))}
@@ -535,7 +542,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
             </div>
           </div>
         )}
-        {working && s?.activity && <p className="muted" role="status">{agent} is {s.activity.text}…</p>}
+        {working && s?.status !== "blocked" && s?.activity && <p className="muted" role="status">{agent} is {s.activity.text}…</p>}
       </div>
       {s && (
         <div className="composer">
@@ -1164,6 +1171,7 @@ function Header({ s, state, go }: { s: Session; state: AppState; go: Navigate })
       </div>
       <Evidence s={s} />
       {!s.external && <SwitchOffer s={s} />}
+      <CrewLines s={s} state={state} go={go} />
       {state.conflicts[s.id]?.length ? <div className="ws-overlap"><OverlapNote overlaps={state.conflicts[s.id]} long /></div> : null}
       {error && <span className="error" role="alert">{error}</span>}
       {handingOff && <HandOffDialog s={s} state={state} onClose={() => setHandingOff(false)} />}

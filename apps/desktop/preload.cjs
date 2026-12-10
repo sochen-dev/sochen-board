@@ -107,6 +107,7 @@ contextBridge.exposeInMainWorld("sochen", {
   cloud: call("cloud:view"),
   cloudConnect: call("cloud:connect"),
   cloudDisconnect: call("cloud:disconnect"),
+  cloudProfileSync: call("cloud:profile:sync"),
   cloudCredits: call("cloud:credits"),
   cloudComputer: call("cloud:computer"),
   cloudStart: call("cloud:start"),

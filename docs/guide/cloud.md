@@ -1,15 +1,52 @@
-# Sochen Cloud
+# Sochen Cloud and your Sochen account
+
+Signing in with Sochen does two things: it connects the board to your Sochen account, so your name and picture show in the
+board, and it gives the board a terminal on your cloud computer. Both are **off until you click** Sign in with Sochen
+(Settings, Sochen account) or Connect (Integrations, Sochen Cloud): they are the same sign-in. A build without the
+feature hides both, and until you sign in, Sochen Board sends nothing to Sochen.
 
 Sochen Cloud gives Sochen Board a terminal on your own Sochen coding computer: a Linux machine in the
-cloud with a shell, kept between runs, paid from your Sochen credits. It is **off until you click
-Connect** (Integrations, Sochen Cloud). A build without the feature hides the card, and until you connect,
-Sochen Board sends nothing to Sochen.
+cloud with a shell, kept between runs, paid from your Sochen credits.
+
+## What the board asks for
+
+Connect opens your browser at sochen.dev to sign in and allow the app. It asks for these permissions, and Sochen shows
+them on its own page before you agree:
+
+- **Your cloud computer** (`cloud:computer`): open a terminal on it, start it and stop it.
+- **The cloud browser** (`cloud:browser`): run a job in your cloud browser, each one only after you say yes in the Sochen app.
+- **Your credits** (`credits:read`): read your balance and your daily limit.
+- **Your profile** (`profile`): your name and picture.
+- **Your email** (`email`): your email address.
+- **Staying signed in** (`offline_access`): so you don't sign in again every hour.
+
+## Your Sochen account in the board
+
+After you sign in, the board asks Sochen who you are and keeps four things: your **name**, your **email**, your **plan**
+and your **picture**. They are used in two places: your name and picture in the title bar, and the account line in
+Settings. Your name is also the name teammates see by default; turn off **Use my Sochen name in the board** in Settings
+to keep the name you typed under You instead.
+
+Where it is kept: on this computer only, in the board's settings file (not in the keyring: it isn't a secret), and nothing
+else is sent anywhere. The picture is fetched by the app itself, not by a window, only over https, at most 256 KB, only
+as PNG, JPEG or WebP, and kept as a small image inside that settings file. If the picture can't be fetched, the board
+shows your initials.
+
+It is read again after you sign in, when the app starts, when you come back to the window (at most every five minutes)
+and every half hour, and **Sync now** in Settings reads it at once. If Sochen can't be reached, the last profile stays.
+
+If you signed in before the board asked for your profile, Sochen refuses it. Settings says so: sign out and sign in again.
+
+## Signing out
+
+**Sign out** in Settings (or **Disconnect** in Integrations) removes your name, email, plan and picture from this
+computer, together with the sign-in and the board's key, and tells Sochen to forget the sign-in. The board goes back to the
+name you typed. To also remove the app on Sochen's side, use Connected apps in Sochen's Settings.
 
 ## Connect
 
 Connect opens your browser at sochen.dev to sign in and allow the app. The sign-in is the standard
-authorization-code flow with PKCE, for Sochen's cloud address only, with four permissions: a terminal on
-your computer, the cloud browser, reading your credits, and staying signed in. It does **not** get your chats, memory or
+authorization-code flow with PKCE, for Sochen's cloud address only, with the permissions listed above. It does **not** get your chats, memory or
 other connections, and it cannot raise your daily limit, buy credits, change your plan or approve
 anything: those exist only in the Sochen app.
 

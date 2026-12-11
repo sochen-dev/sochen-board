@@ -460,6 +460,7 @@ export class AgentSession extends EventEmitter {
     this.queue = []; // next prompts, sent one per green turn
     this.held = null; // { reason } when the queue is waiting on you
     this.verified = null; // the repo's own test run after the last turn
+    this.takingIn = null; // { was } while a helper's work is being merged into this task's worktree (holdForTakeIn)
     this.worktree = worktree; // { repo, path, branch, base } when the task has its own checkout
     this.changes = null; // { files, added, removed } in the worktree since it started
 
@@ -1381,9 +1382,61 @@ export class AgentSession extends EventEmitter {
     return true;
   }
 
-  /** Count the worktree's changes again: something other than a turn of this task changed it (a helper's work came in). */
-  async measure() {
-    if (this.worktree) this.changes = await worktreeChanges(this.worktree).catch(() => this.changes);
+  /**
+   * Work is about to land in this task's worktree from outside its own turns: a helper's, merged
+   * by the person ("Use this one"). The task holds still until tookIn(): it is "checking", so no
+   * prompt is sent to it (they queue), it cannot be merged, and a second helper's work waits.
+   */
+  holdForTakeIn() {
+    if (!this.worktree) throw new Error("this task works in your checkout directly");
+    if (this.takingIn || !["idle", "done", "failed", "stopped"].includes(this.status)) throw new Error(`wait for "${this.name}" to finish first: this changes its files`);
+    this.takingIn = { was: this.status };
+    this.status = "checking";
+    this.changed();
+  }
+
+  /**
+   * The work came in (`landed`), or did not. When it did, the last test verdict no longer says
+   * anything about these files: it is dropped, the changes are counted again, and the repo's tests
+   * run again as after a turn. A green verdict lets the next queued prompt go, as after a turn.
+   */
+  async tookIn({ landed = true } = {}) {
+    const was = this.takingIn?.was ?? "done";
+    if (!this.takingIn) return;
+    if (!landed) {
+      this.takingIn = null;
+      if (this.status === "checking") this.status = was;
+      this.changed();
+      return;
+    }
+    this.verified = null;
+    this.changes = await worktreeChanges(this.worktree).catch(() => this.changes);
+    this.changed();
+    let verdict = null;
+    if (this.verifyEnabled) {
+      try {
+        verdict = await this.runVerify();
+      } catch (err) {
+        this.log(`verify failed: ${err.message}`);
+      }
+    }
+    this.takingIn = null;
+    // Stopped or closed meanwhile: what the tests said is no longer this task's.
+    if (this.status !== "checking") return;
+    this.verified = verdict;
+    this.status = "done";
+    this.doneAt = now();
+    this.emit("event", { type: "took-in", verdict: verdict?.verdict ?? null });
+    if (this.queue.length && !this.held) {
+      const gate = this.gate();
+      if (gate.open) {
+        const next = this.queue.shift();
+        this.emit("event", { type: "queue-sent", reason: gate.reason });
+        this.prompt(next, { by: "queue" });
+        return;
+      }
+      this.hold(gate);
+    }
     this.changed();
   }
 

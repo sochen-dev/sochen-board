@@ -126,14 +126,21 @@ test("a helper's work merges into the worktree of the task it helped: one commit
   fleets.push(fleet);
   const parentSnap = await fleet.launchTask({ agent: "claude", cwd: dir, worktree: true, prompt: "the parent task" });
   const parent = fleet.get(parentSnap.id);
-  await until(() => parent.status === "done");
+  await until(() => parent.status === "done" && parent.verified?.verdict === "green");
   // What the parent's agent left, never committed.
   await writeFile(join(parent.worktree.path, "parent.txt"), "from the parent\n");
   const helperSnap = await fleet.launchTask({ agent: "claude", cwd: dir, worktree: true, base: await git(parent.worktree.path, ["rev-parse", "HEAD"]), prompt: "the helper task", helperOf: { id: parent.id, name: parent.name } });
   const helper = fleet.get(helperSnap.id);
   await until(() => helper.status === "done");
   await writeFile(join(helper.worktree.path, "helper.txt"), "from the helper\n");
+  // The helper's work breaks the tests the parent was green on (a nested node --test would report to this runner, so the script fails itself).
+  await writeFile(join(helper.worktree.path, "package.json"), JSON.stringify({ name: "m", private: true, type: "module", scripts: { test: "node -e \"process.exit(1)\"" } }));
 
+  // While it lands, the parent holds still: nothing is sent to it, and no other work comes in.
+  parent.holdForTakeIn();
+  assert.equal(parent.status, "checking");
+  assert.throws(() => parent.prompt("go on"), /session is checking/);
+  assert.throws(() => parent.holdForTakeIn(), /wait for/);
   const sha = await helper.merge({ into: parent.worktree });
   assert.equal(await git(parent.worktree.path, ["rev-parse", "--short", "HEAD"]), sha);
   assert.match(await git(parent.worktree.path, ["log", "-1", "--format=%s"]), /^Claude Code: the helper task/);
@@ -146,8 +153,15 @@ test("a helper's work merges into the worktree of the task it helped: one commit
   assert.ok(!existsSync(join(dir, "helper.txt")));
   assert.ok(!existsSync(mark), `a hook ran: ${existsSync(mark) ? readFileSync(mark, "utf8") : ""}`);
 
-  await parent.measure();
+  // Its green verdict was for other files: it is dropped, and the tests run again on what is there now.
+  await parent.tookIn();
   assert.ok(parent.changes.files >= 2);
+  assert.equal(parent.status, "done");
+  assert.equal(parent.verified?.verdict, "red", "the parent's tests ran again, on the helper's work");
+  parent.holdForTakeIn();
+  await parent.tookIn({ landed: false });
+  assert.equal(parent.status, "done", "work that did not land changes nothing");
+  assert.equal(parent.verified?.verdict, "red");
 });
 
 test("merging into another task's worktree backs out on a conflict, and refuses a folder of another repo", async () => {

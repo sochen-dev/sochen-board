@@ -1364,14 +1364,23 @@ async function merge(id, proof, { into = null } = {}) {
   if (!target?.worktree) await ciGateFor(s);
   passkeys.confirm(proof, purpose, { expected });
   const changes = s.snapshot().changes;
-  const sha = await s.merge(target?.worktree ? { into: target.worktree, title: s.name } : {});
+  // The task the work goes into holds still while it lands, then runs its tests again (fleet.mjs holdForTakeIn, tookIn):
+  // no prompt reaches it, it cannot be merged, and no other helper's work comes in meanwhile; its old verdict is dropped.
+  if (target?.worktree) target.parent.holdForTakeIn();
+  let sha;
+  try {
+    sha = await s.merge(target?.worktree ? { into: target.worktree, title: s.name } : {});
+  } catch (err) {
+    if (target?.worktree) target.parent.tookIn({ landed: false });
+    throw err;
+  }
   // The one record of this merge: the session's own "merged" event is not journaled again.
   journal.add({ type: "merged", id, sha, name: s.name, ...(changes ?? {}), confirmedBy: proof.kind === "typed" ? "typed" : "passkey", ...(target?.worktree ? { into: target.parent.id } : {}) });
   if (target) crew?.taken(id, sha);
   fleet.close(id);
   ci?.forgetTask(id);
-  // The task it went into has new files its own turns did not make.
-  if (target?.worktree) target.parent.measure().catch(() => {});
+  // The task it went into has new files its own turns did not make: counted again, and its tests run again.
+  if (target?.worktree) target.parent.tookIn().catch((err) => log(`[${target.parent.name}] after taking in a helper's work: ${err.message}`));
   return { sha, ...(target ? { into: target.parent.id } : {}) };
 }
 

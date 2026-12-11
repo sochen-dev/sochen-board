@@ -1479,10 +1479,11 @@ export interface Bridge {
   /** A tool call's MCP App view: where its sealed frame loads from, and the call's input and result to hand it. */
   mcpAppOpen(taskId: string, toolId: string): Result<McpAppView>;
   /** A view's tools/call, after the person clicked in it: only a tool its server marks for apps. */
-  mcpAppCall(view: string, name: string, args: unknown): Result<{ result: unknown }>;
+  /** `focusedAt`: when the focus went into the view's frame; main matches it with the window's real mouse press. */
+  mcpAppCall(view: string, name: string, args: unknown, focusedAt: number): Result<{ result: unknown }>;
   mcpAppClose(view: string): Result;
   /** A view's ui/open-link, after the person clicked in it: shown in full and confirmed first. */
-  mcpAppOpenLink(url: string): Result<{ opened: boolean }>;
+  mcpAppOpenLink(url: string, focusedAt: number): Result<{ opened: boolean }>;
   onCloudTerminal(fn: (event: CloudTerminalEvent) => void): () => void;
   slackApp(): Result<{ app: SlackApp }>;
   slackAppToken(token: string): Result<{ app: SlackApp }>;

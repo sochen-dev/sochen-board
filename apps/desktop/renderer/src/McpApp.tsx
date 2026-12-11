@@ -52,31 +52,29 @@ function AppFrame({ app, title }: { app: McpAppView; title: string }) {
     const frame = ref.current;
     if (!frame) return;
     let initialized = false;
-    let over = false;
-    let clickedAt = 0;
+    let focusedAt = 0;
     let burst: number[] = [];
     const post = (m: Rpc) => frame.contentWindow?.postMessage(m, "*");
     const reply = (id: Rpc["id"], result: unknown) => post({ jsonrpc: "2.0", id, result });
     const fail = (id: Rpc["id"], code: number, message: string) => post({ jsonrpc: "2.0", id, error: { code, message } });
-    // A click in a frame on another origin is seen from here as this window losing the focus to that frame while the
-    // pointer is over it. A script in the view cannot move the pointer, so it cannot make one.
-    const enter = () => (over = true);
-    const leave = () => (over = false);
+    // The view is a frame in another process: a click in it is seen from here only as this window losing the focus to
+    // it. When, goes with the request; main matches it with a real mouse press of the window (mcp-apps.mjs Presses).
     const blur = () => setTimeout(() => {
-      if (over && document.activeElement === frame) clickedAt = Date.now();
+      if (document.activeElement === frame) focusedAt = Date.now();
     }, 0);
-    frame.addEventListener("mouseenter", enter);
-    frame.addEventListener("mouseleave", leave);
     window.addEventListener("blur", blur);
-    /** Whether a request that needs the person's click has one; it uses it up, and the focus comes back here so the next click counts. */
+    /**
+     * When the focus last went into the view, if lately, or 0. Used up either way, and the focus comes back to this
+     * page, so that the person's next click in the view is seen again (a frame that keeps the focus hides it).
+     */
     const clicked = () => {
-      const ok = Date.now() - clickedAt < CLICK_MS;
-      clickedAt = 0;
-      if (ok) {
+      const at = Date.now() - focusedAt < CLICK_MS ? focusedAt : 0;
+      focusedAt = 0;
+      if (document.activeElement === frame) {
         frame.blur();
         window.focus();
       }
-      return ok;
+      return at;
     };
     const onMessage = async (e: MessageEvent) => {
       if (e.source !== frame.contentWindow) return;
@@ -131,18 +129,23 @@ function AppFrame({ app, title }: { app: McpAppView; title: string }) {
           return request ? reply(id, { mode: "inline" }) : undefined;
         case "ui/open-link": {
           if (!request) return;
-          if (!clicked()) return fail(id, -32000, "a link opens only from the person's click in the view");
-          const r = await api().mcpAppOpenLink(String(p.url ?? ""));
+          const at = clicked();
+          if (!at) return fail(id, -32000, "a link opens only from the person's click in the view");
+          const r = await api().mcpAppOpenLink(String(p.url ?? ""), at);
           return isError(r) ? fail(id, -32000, r.error) : reply(id, {});
         }
         case "tools/call": {
           if (!request) return;
-          if (!clicked()) {
+          const at = clicked();
+          if (!at) {
             setRefused("The view asked to call its server without your click: refused.");
             return fail(id, -32000, "a tool is called only from the person's click in the view");
           }
-          const r = await api().mcpAppCall(app.view, String(p.name ?? ""), p.arguments ?? {});
-          if (isError(r)) return fail(id, -32000, r.error);
+          const r = await api().mcpAppCall(app.view, String(p.name ?? ""), p.arguments ?? {}, at);
+          if (isError(r)) {
+            setRefused(`Refused: ${r.error}.`);
+            return fail(id, -32000, r.error);
+          }
           setRefused(null);
           return reply(id, r.result);
         }
@@ -160,8 +163,6 @@ function AppFrame({ app, title }: { app: McpAppView; title: string }) {
       if (initialized) post({ jsonrpc: "2.0", id: "teardown", method: "ui/resource-teardown", params: { reason: "the thread closed" } });
       window.removeEventListener("message", onMessage);
       window.removeEventListener("blur", blur);
-      frame.removeEventListener("mouseenter", enter);
-      frame.removeEventListener("mouseleave", leave);
       scheme.removeEventListener("change", themed);
     };
   }, [app]);

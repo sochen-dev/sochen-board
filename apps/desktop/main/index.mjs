@@ -52,7 +52,7 @@ import { startHookServer } from "./hook-server.mjs";
 import { buildHandoff, defaultSummary, exclusive, handoffPrompt, mergeCodeWarning, mergeFlags, patchStats, repoChoices, sealedSize, steeringFiles, steeringWarning, HANDOFF_LIMIT } from "./handoff.mjs";
 import { Inbox, fleetTasks, whoWrote } from "./inbox.mjs";
 import { TOOLS as INBOX_TOOLS, callTool, readResource, startInboxMcp, withViews } from "./inbox-mcp.mjs";
-import { McpAppHost, startAppServer } from "./mcp-apps.mjs";
+import { McpAppHost, Presses, startAppServer } from "./mcp-apps.mjs";
 import { Crew, helperPrompt } from "./crew.mjs";
 import { Cards } from "./cards.mjs";
 import { safeLink } from "../shared/genui.mjs";
@@ -183,6 +183,7 @@ let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inb
 let cards = null; // cards and forms agents put in their threads (cards.mjs)
 let appViews = null; // the loopback server MCP App views are framed from (mcp-apps.mjs)
 let mcpApps = null; // MCP Apps: a tool call's ui:// view in its thread, for the servers the board can read (mcp-apps.mjs)
+const presses = new Presses(); // the main window's real mouse presses: what lets a view's request through (mcp-apps.mjs)
 let updates = null; // the daily update check: on unless the person said no (updates.mjs)
 let askedAboutUpdates = false;
 let loginItem = { kind: null, reason: null }; // how this copy starts at login (autostart.mjs)
@@ -1107,6 +1108,10 @@ function showFull(go = null) {
       webPreferences: WEB_PREFERENCES,
     });
     guard(full);
+    // The person's own presses, from the OS: an MCP App view acts only on one (mcp-apps.mjs Presses).
+    full.webContents.on("before-mouse-event", (_event, mouse) => {
+      if (mouse.type === "mouseDown") presses.press();
+    });
     const sendWindow = () => {
       if (!full.isDestroyed()) full.webContents.send("window", { maximized: full.isMaximized(), focused: full.isFocused() });
     };
@@ -1747,7 +1752,7 @@ function handle(channel, fn) {
     // Sochen Cloud opens a shell on the person's computer and spends their credits. Its channels answer the
     // main window's own top-level page only: not a sub-frame (the terminal screen shares the page's address
     // but is a different frame), and not another app window. The address alone says nothing about which frame asks.
-    if ((channel.startsWith("cloud:") || channel.startsWith("handover:")) && !(event.senderFrame && event.senderFrame === event.sender.mainFrame && full && !full.isDestroyed() && event.sender === full.webContents)) return { error: "refused" };
+    if ((channel.startsWith("cloud:") || channel.startsWith("handover:") || channel.startsWith("mcpApp:")) && !(event.senderFrame && event.senderFrame === event.sender.mainFrame && full && !full.isDestroyed() && event.sender === full.webContents)) return { error: "refused" };
     try {
       const result = await fn(...args);
       return { ok: true, ...(result ?? {}) };
@@ -2173,7 +2178,10 @@ function registerIpc() {
   // The address is checked again here, whatever the page sends.
   handle("card:openLink", (url) => openAgentLink(url, "A link in a card an agent showed"));
   // An MCP App view's ui/open-link, after the person clicked in the view (McpApp.tsx): the same confirmation.
-  handle("mcpApp:openLink", (url) => openAgentLink(url, "A link in an app view in a task's thread"));
+  handle("mcpApp:openLink", (url, focusedAt) => {
+    if (!presses.take(focusedAt)) throw new Error("a link opens only from the person's click in the view");
+    return openAgentLink(url, "A link in an app view in a task's thread");
+  });
   // A tool call's MCP App view (mcp-apps.mjs): what the frame loads, and the call's input and result as the builder holds them.
   handle("mcpApp:open", async (taskId, toolId) => {
     if (!mcpApps) throw new Error("app views are not available");
@@ -2183,8 +2191,9 @@ function registerIpc() {
     if (!call) throw new Error("that tool call is not in this task's thread");
     return mcpApps.open(s.id, call);
   });
-  handle("mcpApp:call", async (view, name, args) => {
+  handle("mcpApp:call", async (view, name, args, focusedAt) => {
     if (!mcpApps) throw new Error("app views are not available");
+    if (!presses.take(focusedAt)) throw new Error("a tool is called only from the person's click in the view");
     return { result: await mcpApps.call(String(view), String(name ?? ""), args) };
   });
   handle("mcpApp:close", (view) => void mcpApps?.close(String(view)));

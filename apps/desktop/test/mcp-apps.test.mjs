@@ -10,7 +10,7 @@ import { request } from "node:http";
 import { openStore } from "@sochen/store";
 import { Inbox } from "../main/inbox.mjs";
 import { TOOLS, callTool, readResource, startInboxMcp, withViews } from "../main/inbox-mcp.mjs";
-import { APP_LIMITS, APP_MIME, McpAppHost, UI_EXTENSION, appCsp, splitToolName, startAppServer } from "../main/mcp-apps.mjs";
+import { APP_LIMITS, APP_MIME, CLICK_MS, McpAppHost, PRESS_MATCH_MS, Presses, UI_EXTENSION, appCsp, splitToolName, startAppServer } from "../main/mcp-apps.mjs";
 import { INBOX_APP_URI } from "../main/inbox-app.mjs";
 import { partView } from "../main/thread-feed.mjs";
 
@@ -189,9 +189,9 @@ test("the page frames a view sealed, and lets a link or a tool call through only
   assert.match(frame, /referrerPolicy="no-referrer"/);
   // Messages are taken from that frame's window only.
   assert.match(page, /if \(e\.source !== frame\.contentWindow\) return;/);
-  // Both actions use up a click first.
-  assert.match(page, /case "ui\/open-link": \{\s+if \(!request\) return;\s+if \(!clicked\(\)\) return fail/);
-  assert.match(page, /case "tools\/call": \{\s+if \(!request\) return;\s+if \(!clicked\(\)\) \{/);
+  // Both actions use up a click first, and say to main when the focus went into the frame.
+  assert.match(page, /case "ui\/open-link": \{\s+if \(!request\) return;\s+const at = clicked\(\);\s+if \(!at\) return fail[^\n]+\n\s+const r = await api\(\)\.mcpAppOpenLink\(String\(p\.url \?\? ""\), at\);/);
+  assert.match(page, /case "tools\/call": \{\s+if \(!request\) return;\s+const at = clicked\(\);\s+if \(!at\) \{[\s\S]*?api\(\)\.mcpAppCall\(app\.view, String\(p\.name \?\? ""\), p\.arguments \?\? \{\}, at\)/);
   // Nothing goes to the agent from a view.
   assert.doesNotMatch(page, /case "ui\/message"|case "ui\/update-model-context"|api\(\)\.(prompt|steer|enqueue|answer|act|merge)\(/);
   const calls = [...page.matchAll(/api\(\)\.(\w+)\(/g)].map((m) => m[1]).sort();
@@ -199,6 +199,11 @@ test("the page frames a view sealed, and lets a link or a tool call through only
 
   // main keeps a view's frame on its own address, and lets it load nothing but its own document.
   const main = read("../main/index.mjs");
+  // And main lets a view's request through only on a real press of the main window's mouse, matched with the focus.
+  assert.match(main, /full\.webContents\.on\("before-mouse-event", \(_event, mouse\) => \{\s+if \(mouse\.type === "mouseDown"\) presses\.press\(\);/);
+  assert.match(main, /handle\("mcpApp:openLink", \(url, focusedAt\) => \{\s+if \(!presses\.take\(focusedAt\)\) throw/);
+  assert.match(main, /handle\("mcpApp:call", async \(view, name, args, focusedAt\) => \{\s+if \(!mcpApps\)[^\n]+\n\s+if \(!presses\.take\(focusedAt\)\) throw/);
+  assert.match(main, /channel\.startsWith\("mcpApp:"\)\) && !\(event\.senderFrame && event\.senderFrame === event\.sender\.mainFrame/);
   assert.match(main, /if \(appViews\.owns\(from\) && !appViews\.owns\(event\.url\)\) \{\s+event\.preventDefault\(\);/);
   assert.match(main, /if \(appViews\.owns\(from\) && !\(details\.resourceType === "subFrame" && appViews\.owns\(details\.url\)\)\) \{/);
   // What the view is opened with is the builder's own record of the call, found by its id in that task: never the page's.
@@ -209,4 +214,22 @@ test("a view's tool call is the inbox's own call, as the task", async () => {
   const inbox = inboxFor();
   const r = await callTool(inbox, "t1", "list_inbox", {});
   assert.equal(JSON.parse(r.content[0].text).you, "task:t1");
+});
+
+test("a view's request goes through only with a real press of the window's mouse, as the focus went into it, once", () => {
+  let now = 1_000_000;
+  const p = new Presses({ now: () => now });
+  assert.equal(p.take(now), false, "no press, no request");
+  p.press();
+  const pressed = now;
+  now += 50;
+  assert.equal(p.take(pressed + 40), true);
+  assert.equal(p.take(pressed + 40), false, "one press, one request");
+  p.press();
+  assert.equal(p.take(now + PRESS_MATCH_MS + 1), false, "the focus went in long after the press: not that press");
+  p.press();
+  assert.equal(p.take("soon"), false);
+  p.press();
+  now += CLICK_MS + 1;
+  assert.equal(p.take(now - CLICK_MS - 1), false, "too long ago");
 });

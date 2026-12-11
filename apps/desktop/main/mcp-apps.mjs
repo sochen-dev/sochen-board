@@ -39,6 +39,36 @@ export const APP_MIME = "text/html;profile=mcp-app";
 export const UI_EXTENSION = "io.modelcontextprotocol/ui";
 export const APP_PROTOCOL = "2026-01-26";
 
+/**
+ * The person's clicks in a view, as main sees them. A view is a frame in another process, so the page
+ * cannot see a click in it; it sees only its own window lose the focus to the frame. main sees the
+ * window's real mouse presses (the OS's input, never a page's script). A request from a view needs
+ * both, at the same moment: a press, and the focus going into that frame within PRESS_MATCH_MS of it.
+ * One press lets one request through, within CLICK_MS.
+ */
+export const CLICK_MS = 8_000;
+export const PRESS_MATCH_MS = 500;
+
+export class Presses {
+  constructor({ now = () => Date.now() } = {}) {
+    this.now = now;
+    this.last = 0;
+  }
+
+  /** A mouse button went down in the main window. */
+  press() {
+    this.last = this.now();
+  }
+
+  /** Whether the focus that went into a view at `focusedAt` came with a press, lately; uses it up either way. */
+  take(focusedAt) {
+    const at = this.last;
+    this.last = 0;
+    const f = Number(focusedAt);
+    return at > 0 && Number.isFinite(f) && Math.abs(f - at) <= PRESS_MATCH_MS && this.now() - at <= CLICK_MS;
+  }
+}
+
 export const APP_LIMITS = {
   html: 512 * 1024, // characters of a view's HTML
   views: 24, // views served at once; the oldest goes first

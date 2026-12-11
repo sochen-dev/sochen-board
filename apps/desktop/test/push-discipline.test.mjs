@@ -29,6 +29,8 @@ const READS = new Set([
   "ci:task", "ci:repo", "ci:openLink", "slack:preview", "slack:confirm", "slack:task", "task:switchPreview", "slack:app", "slack:offer", "slack:status",
   // Sochen Cloud: reads, and a terminal that streams to its own channel (cloud-terminal), never the board's state.
   "cloud:view", "cloud:credits", "cloud:computer", "cloud:terminal:open", "cloud:terminal:input", "cloud:terminal:resize", "cloud:terminal:close", "cloud:openLink",
+  // A card's link, and an MCP App view's own channels: what they change is not what the windows are sent.
+  "card:openLink", "mcpApp:open", "mcpApp:call", "mcpApp:close", "mcpApp:openLink",
   // The browser pushes its own state to its own page (browser.mjs), never the board's.
   "browser:state", "browser:open", "browser:do", "browser:bounds", "browser:answer", "browser:settings", "browser:history",
   "agentbrowser:do", "agentbrowser:bounds", "agentbrowser:settings", "agentbrowser:record", "handover:record",

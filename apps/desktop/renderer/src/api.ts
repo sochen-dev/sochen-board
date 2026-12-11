@@ -1145,6 +1145,17 @@ export interface SlackStatusView {
   posted?: boolean;
 }
 
+/** What main gives for a tool call's MCP App view (main/mcp-apps.mjs McpAppHost.open). */
+export interface McpAppView {
+  view: string;
+  url: string;
+  server: string;
+  tool: { name: string; description?: string; inputSchema?: unknown };
+  prefersBorder?: boolean;
+  input: Record<string, unknown>;
+  result: { content: { type: "text"; text: string }[] };
+}
+
 export type Result<T = object> = Promise<({ ok: true } & T) | { error: string }>;
 
 /** Sochen Cloud (main/cloud.mjs): the connection, the cloud computer and the terminal. No token ever reaches a window. */
@@ -1465,6 +1476,13 @@ export interface Bridge {
   cloudOpenLink(url: string): Result<{ opened: boolean }>;
   /** A link in a card an agent showed: https only, shown in full and confirmed first, then your own browser. */
   cardOpenLink(url: string): Result<{ opened: boolean }>;
+  /** A tool call's MCP App view: where its sealed frame loads from, and the call's input and result to hand it. */
+  mcpAppOpen(taskId: string, toolId: string): Result<McpAppView>;
+  /** A view's tools/call, after the person clicked in it: only a tool its server marks for apps. */
+  mcpAppCall(view: string, name: string, args: unknown): Result<{ result: unknown }>;
+  mcpAppClose(view: string): Result;
+  /** A view's ui/open-link, after the person clicked in it: shown in full and confirmed first. */
+  mcpAppOpenLink(url: string): Result<{ opened: boolean }>;
   onCloudTerminal(fn: (event: CloudTerminalEvent) => void): () => void;
   slackApp(): Result<{ app: SlackApp }>;
   slackAppToken(token: string): Result<{ app: SlackApp }>;

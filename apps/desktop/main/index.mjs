@@ -51,7 +51,8 @@ import * as claudeHooks from "./claude-hooks.mjs";
 import { startHookServer } from "./hook-server.mjs";
 import { buildHandoff, defaultSummary, exclusive, handoffPrompt, mergeCodeWarning, mergeFlags, patchStats, repoChoices, sealedSize, steeringFiles, steeringWarning, HANDOFF_LIMIT } from "./handoff.mjs";
 import { Inbox, fleetTasks, whoWrote } from "./inbox.mjs";
-import { startInboxMcp } from "./inbox-mcp.mjs";
+import { TOOLS as INBOX_TOOLS, callTool, readResource, startInboxMcp, withViews } from "./inbox-mcp.mjs";
+import { McpAppHost, startAppServer } from "./mcp-apps.mjs";
 import { Crew, helperPrompt } from "./crew.mjs";
 import { Cards } from "./cards.mjs";
 import { safeLink } from "../shared/genui.mjs";
@@ -180,6 +181,8 @@ let inbox = null; // messages between the person, their agents and teammates (in
 let crew = null; // helper threads one task's agent starts, with the person's OK (crew.mjs)
 let inboxMcp = null; // the inbox's tools for launched agents, on 127.0.0.1 (inbox-mcp.mjs)
 let cards = null; // cards and forms agents put in their threads (cards.mjs)
+let appViews = null; // the loopback server MCP App views are framed from (mcp-apps.mjs)
+let mcpApps = null; // MCP Apps: a tool call's ui:// view in its thread, for the servers the board can read (mcp-apps.mjs)
 let updates = null; // the daily update check: on unless the person said no (updates.mjs)
 let askedAboutUpdates = false;
 let loginItem = { kind: null, reason: null }; // how this copy starts at login (autostart.mjs)
@@ -874,6 +877,20 @@ function guardAllContents(contents) {
   browserSessions?.audit(contents, log);
   // Each event carries the target (url) and whether it is the top frame (isMainFrame).
   const check = (event) => {
+    // An MCP App view's frame never leaves the views' server (mcp-apps.mjs): not to a task's server, not to the app's pages.
+    if (appViews && event.frame && !event.isMainFrame) {
+      let from = "";
+      try {
+        from = event.frame.url;
+      } catch {
+        // the frame is gone
+      }
+      if (appViews.owns(from) && !appViews.owns(event.url)) {
+        event.preventDefault();
+        log("blocked an app view leaving its frame");
+        return;
+      }
+    }
     // The browsers' own tabs are the one exception: main made them, they have their own allow-lists
     // (browser.mjs, agent-browser.mjs), and what marks them is their id in a Set main owns, not anything a page can set.
     if (browser?.owns(contents.id) || agentBrowser?.owns(contents.id)) return;
@@ -2145,7 +2162,24 @@ function registerIpc() {
   });
   // A link in a card an agent showed (Cards.tsx): https only, its full address shown and the person's yes first, then their own browser.
   // The address is checked again here, whatever the page sends.
-  handle("card:openLink", async (url) => {
+  handle("card:openLink", (url) => openAgentLink(url, "A link in a card an agent showed"));
+  // An MCP App view's ui/open-link, after the person clicked in the view (McpApp.tsx): the same confirmation.
+  handle("mcpApp:openLink", (url) => openAgentLink(url, "A link in an app view in a task's thread"));
+  // A tool call's MCP App view (mcp-apps.mjs): what the frame loads, and the call's input and result as the builder holds them.
+  handle("mcpApp:open", async (taskId, toolId) => {
+    if (!mcpApps) throw new Error("app views are not available");
+    const s = ownTask(String(taskId));
+    let call = null;
+    for (let i = s.builder.cells.length - 1; i >= 0 && !call; i--) call = s.builder.cells[i].parts.find((p) => p.kind === "tool" && p.tool?.id === String(toolId))?.tool ?? null;
+    if (!call) throw new Error("that tool call is not in this task's thread");
+    return mcpApps.open(s.id, call);
+  });
+  handle("mcpApp:call", async (view, name, args) => {
+    if (!mcpApps) throw new Error("app views are not available");
+    return { result: await mcpApps.call(String(view), String(name ?? ""), args) };
+  });
+  handle("mcpApp:close", (view) => void mcpApps?.close(String(view)));
+  async function openAgentLink(url, message) {
     const href = safeLink(url);
     if (!href) throw new Error("only https addresses open");
     const target = new URL(href);
@@ -2155,12 +2189,12 @@ function registerIpc() {
       defaultId: 1,
       cancelId: 1,
       title: "Open this link?",
-      message: "A link in a card an agent showed",
+      message,
       detail: `The site is:\n\n${target.host}\n\nThe full address is:\n\n${target.href}\n\nAn agent wrote it, so only open it if you expect it.`,
     });
     if (answer.response === 0) await shell.openExternal(target.href);
     return { opened: answer.response === 0 };
-  });
+  }
   // A link in the terminal: its full address is shown and the person says yes, then it opens in their own browser (never in the app).
   handle("cloud:openLink", async (url) => {
     let target;
@@ -2690,6 +2724,19 @@ function lockNetwork(ses) {
     /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(url) ||
     /^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url);
   ses.webRequest.onBeforeRequest((details, callback) => {
+    // An MCP App view's frame loads its own document and nothing else (its CSP says so too: mcp-apps.mjs).
+    if (appViews) {
+      let from = "";
+      try {
+        from = details.frame?.url ?? "";
+      } catch {
+        // the frame is gone
+      }
+      if (appViews.owns(from) && !(details.resourceType === "subFrame" && appViews.owns(details.url))) {
+        log(`blocked a request from an app view to ${details.url.slice(0, 80)}`);
+        return callback({ cancel: true });
+      }
+    }
     const ok = allowed(details.url);
     if (!ok) log(`blocked a request to ${details.url.slice(0, 80)}`);
     callback({ cancel: !ok });
@@ -2708,7 +2755,7 @@ function browserView() {
 
 /** Ports the board itself listens on: the browser refuses every one of them (browser-session.mjs). */
 function boardPorts() {
-  const ports = [pages?.port, relayPort, contextHelp?.port(), hookServer?.address?.()?.port];
+  const ports = [pages?.port, relayPort, contextHelp?.port(), hookServer?.address?.()?.port, appViews?.port];
   for (const url of [inboxMcp?.url, DEV_URL]) {
     try {
       if (url) ports.push(Number(new URL(url).port));
@@ -3011,7 +3058,14 @@ if (refusedSwitch) {
         });
         inboxMcp = await startInboxMcp({ inbox, crew, cards, browser: agentBrowser, sochen: cloud?.enabled() ? sochenBrowser : null, isMarked: (id) => Boolean(fleet.get(id)?.marked), peer: process.platform === "linux" ? createPeerCheck({ agentPid: (id) => fleet.get(id)?.agentPid ?? null }) : null, log });
         // A task's tokens, and everything its agent holds in the browser, end together.
-        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), reset: (id) => inboxMcp.reset(id), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); cards.forget(id); } };
+        fleet.defaults.mcp = { open: (id, opts) => inboxMcp.open(id, opts), reset: (id) => inboxMcp.reset(id), close: (id) => { inboxMcp.close(id); agentBrowser?.endTask(id); cards.forget(id); mcpApps?.forget(id); } };
+        // The board's own server is the one whose views it can read: through the same host any server would go through.
+        appViews = await startAppServer({ ancestors: () => pageOrigin(), log });
+        mcpApps = new McpAppHost({
+          servers: new Map([["sochen-inbox", { tools: () => withViews(INBOX_TOOLS), read: (uri) => readResource(uri), call: (taskId, name, args) => callTool(inbox, taskId, name, args, { crew, cards }) }]]),
+          serve: (html) => appViews.serve(html),
+          revoke: (token) => appViews.revoke(token),
+        });
       } catch (err) {
         log(`inbox tools: not started (${err.code ?? err.message})`);
       }

@@ -21,6 +21,7 @@ import { HandOffDialog } from "../Handoff";
 import { SwitchAgent, SwitchOffer } from "../Switch";
 import { CrewLines } from "../Crew";
 import { CardBlock, CardScopeContext, FinishedHelpers, comparedIn } from "../Cards";
+import { McpAppBlock } from "../McpApp";
 import { useBrowser } from "../useBrowser";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
@@ -139,7 +140,9 @@ type Block =
   | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] }
   | { kind: "steer"; text: string; at?: string; unsent?: boolean }
   /** A card the agent showed, or a form it asks with (Cards.tsx). */
-  | { kind: "card"; card: ThreadCard; agent: string };
+  | { kind: "card"; card: ThreadCard; agent: string }
+  /** A tool call's MCP App view, under the call (McpApp.tsx). */
+  | { kind: "app"; tool: NonNullable<PartView["tool"]> };
 
 /**
  * A message the person sent while the turn ran: it went into the turn, so
@@ -188,9 +191,9 @@ const ToolsBlock = memo(
 
 const GROUP = 20; // blocks per group
 const sameBlock = (a: Block, b: Block) =>
-  a.kind === "text" && b.kind === "text" ? sameItems(a.parts, b.parts) : a.kind === "tools" && b.kind === "tools" ? sameItems(a.tools, b.tools) : a.kind === "steer" && b.kind === "steer" ? a.text === b.text && a.unsent === b.unsent : a.kind === "card" && b.kind === "card" ? a.card === b.card && a.agent === b.agent : false;
+  a.kind === "text" && b.kind === "text" ? sameItems(a.parts, b.parts) : a.kind === "tools" && b.kind === "tools" ? sameItems(a.tools, b.tools) : a.kind === "steer" && b.kind === "steer" ? a.text === b.text && a.unsent === b.unsent : a.kind === "card" && b.kind === "card" ? a.card === b.card && a.agent === b.agent : a.kind === "app" && b.kind === "app" ? a.tool.id === b.tool.id : false;
 /** A block's height in px, near enough, before it is first drawn: 21 px a line (a reply shows at most 600), 34 px a tools line. */
-const blockGuess = (b: Block) => (b.kind === "text" ? Math.min(b.lines, FIRST_CHUNKS * CHUNK_LINES) * 21 : b.kind === "steer" ? 64 : b.kind === "card" ? 180 : 34);
+const blockGuess = (b: Block) => (b.kind === "text" ? Math.min(b.lines, FIRST_CHUNKS * CHUNK_LINES) * 21 : b.kind === "steer" ? 64 : b.kind === "card" ? 180 : b.kind === "app" ? 170 : 34);
 
 /**
  * Up to GROUP blocks of a turn, keyed by their place in the turn. A group off
@@ -205,7 +208,7 @@ const BlockGroup = memo(
     const guess = blocks.reduce((h, b) => h + blockGuess(b), 0) + (blocks.length - 1) * 12;
     return (
       <div className="block-group" style={{ containIntrinsicSize: `auto ${guess}px` }}>
-        {blocks.map((b, k) => (b.kind === "text" ? <TextBlock key={from + k} parts={b.parts} /> : b.kind === "steer" ? <SteerBlock key={from + k} text={b.text} at={b.at} unsent={b.unsent} /> : b.kind === "card" ? <CardBlock key={b.card.id} card={b.card} agent={b.agent} /> : <ToolsBlock key={from + k} tools={b.tools} />))}
+        {blocks.map((b, k) => (b.kind === "text" ? <TextBlock key={from + k} parts={b.parts} /> : b.kind === "steer" ? <SteerBlock key={from + k} text={b.text} at={b.at} unsent={b.unsent} /> : b.kind === "card" ? <CardBlock key={b.card.id} card={b.card} agent={b.agent} /> : b.kind === "app" ? <McpAppBlock key={b.tool.id} toolId={b.tool.id} label={b.tool.label ?? "Used a tool"} /> : <ToolsBlock key={from + k} tools={b.tools} />))}
       </div>
     );
   },
@@ -226,6 +229,8 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
     } else if (part.kind === "tool" && part.tool) {
       if (prev?.kind === "tools") prev.tools.push(part.tool);
       else blocks.push({ kind: "tools", tools: [part.tool] });
+      // A call with a view the board can show, once it finished well: the view follows the line it is folded into.
+      if (part.tool.app && part.tool.status === "completed" && !part.tool.isError) blocks.push({ kind: "app", tool: part.tool });
     } else if (part.kind === "text" && part.text?.trim()) {
       if (prev?.kind === "text") {
         prev.parts.push(part);

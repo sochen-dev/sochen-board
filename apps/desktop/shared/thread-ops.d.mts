@@ -17,6 +17,8 @@ export interface PartView {
     status?: string;
     label?: string;
     group?: "read" | "edit" | "run" | "search" | "web" | "plan" | "helper" | "other";
+    /** The tool names an MCP App view the board can show (main/mcp-apps.mjs): the thread draws it under the call. */
+    app?: boolean;
   };
 }
 

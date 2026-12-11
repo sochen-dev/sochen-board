@@ -105,7 +105,10 @@ test("it speaks MCP: initialize, a notification, tools/list with three tools, an
   const list = await rpc(server.url, token, "tools/list");
   assert.deepEqual(list.body.result.tools.map((x) => x.name), ["send_message", "list_inbox", "ask_person"]);
   assert.equal(TOOLS.length, 3);
-  const unknown = await rpc(server.url, token, "resources/list");
+  // Its one resource is the inbox's own app view (inbox-app.mjs; mcp-apps.test.mjs).
+  const resources = await rpc(server.url, token, "resources/list");
+  assert.deepEqual(resources.body.result.resources.map((r) => r.uri), ["ui://sochen-inbox/inbox.html"]);
+  const unknown = await rpc(server.url, token, "prompts/list");
   assert.equal(unknown.body.error.code, -32601);
   const bad = await call(server.url, { headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: null });
   assert.equal(bad.status, 400);

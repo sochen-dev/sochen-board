@@ -17,6 +17,14 @@
  * thread again on a gap.
  */
 import { toolAction } from "@sochen/engine/activity.mjs";
+import { splitToolName } from "./mcp-apps.mjs";
+import { INBOX_APP_TOOLS } from "./inbox-app.mjs";
+
+/** Whether a tool call has a view the board can show: one of its own server's tools that names one (mcp-apps.mjs). */
+const hasView = (name) => {
+  const p = splitToolName(name);
+  return Boolean(p && p.server === "sochen-inbox" && INBOX_APP_TOOLS[p.tool]);
+};
 
 const TAIL = 24; // characters of a text part kept to check that it only grew
 
@@ -45,7 +53,7 @@ export function toolLabel(tool, cwd = null) {
 export function partView(part, cwd = null) {
   if (part.kind === "tool" && part.tool) {
     const t = part.tool;
-    return { kind: "tool", at: part.at, tool: { id: t.id, name: t.name, isError: Boolean(t.isError), status: t.status, ...toolLabel(t, cwd) } };
+    return { kind: "tool", at: part.at, tool: { id: t.id, name: t.name, isError: Boolean(t.isError), status: t.status, ...toolLabel(t, cwd), ...(hasView(t.name) ? { app: true } : {}) } };
   }
   // Thinking is not shown; its words stay here.
   if (part.kind === "thinking") return { kind: "thinking", at: part.at };

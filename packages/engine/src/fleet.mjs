@@ -1270,12 +1270,13 @@ export class AgentSession extends EventEmitter {
       then remove it. Returns the new commit's short hash. With `into`
       (another task's worktree: the task this one helped) the commit lands
       on that task's branch instead (worktree.mjs mergeWorktree). */
-  async merge({ into = null } = {}) {
+  async merge({ into = null, title = null } = {}) {
     if (!this.worktree) throw new Error("this task works in your checkout directly; there is nothing to merge");
     if (["starting", "working", "blocked", "checking"].includes(this.status)) throw new Error("wait for the agent to finish first");
     // A running dev server writes into the worktree and, on Windows, holds it open.
     await this.stopRun();
-    const asked = this.earlier.prompts[0] ?? this.builder.cells[0]?.prompt ?? this.name;
+    // `title`: what the commit is named after, where the first prompt is not the person's words (a helper's is the board's brief).
+    const asked = title ?? this.earlier.prompts[0] ?? this.builder.cells[0]?.prompt ?? this.name;
     const subject = clip(`${this.label}: ${asked.split(/\r?\n/)[0].trim()}`, 72);
     // The body tells the whole story: every prompt sent, and the last check.
     const prompts = [...this.earlier.prompts, ...this.builder.cells.map((c) => c.prompt?.trim()).filter(Boolean)];

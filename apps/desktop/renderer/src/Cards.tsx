@@ -46,9 +46,10 @@ function LinkLine({ n }: { n: Node<"Link"> }) {
 }
 
 /** A task's tests as Sochen Board itself ran them: never the agent's own count. */
-function TestsChip({ s }: { s: Session }) {
+function TestsChip({ s, short = false }: { s: Session; short?: boolean }) {
   const v = s.verified;
-  if (v?.verdict === "green" || v?.verdict === "red") return <Chip tone={v.verdict === "green" ? "pass" : "failed"}>{v.verdict === "green" ? "✓ " : ""}{v.counts ? `${v.counts.passed}/${v.counts.total} tests` : `tests ${v.verdict}`} · checked by Sochen Board</Chip>;
+  // `short`: where the heading above already says whose record this is.
+  if (v?.verdict === "green" || v?.verdict === "red") return <Chip tone={v.verdict === "green" ? "pass" : "failed"}>{v.verdict === "green" ? "✓ " : ""}{v.counts ? `${v.counts.passed}/${v.counts.total} tests` : `tests ${v.verdict}`}{short ? "" : " · checked by Sochen Board"}</Chip>;
   if (v?.verdict === "unapproved") return <Chip>tests not run · needs your OK</Chip>;
   if (v) return <Chip>tests unclear · {v.reason}</Chip>;
   return <Chip>{s.status === "checking" ? "running the repo's tests…" : "no test run yet"}</Chip>;
@@ -103,7 +104,7 @@ export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string
   const scope = useContext(CardScopeContext);
   const confirm = useConfirm();
   const { run, error, busy } = useAction();
-  const [used, setUsed] = useState<{ name: string; sha: string } | null>(null);
+  const [used, setUsed] = useState<{ id: string; name: string; sha: string } | null>(null);
   const parent = scope?.sessions.find((x) => x.id === parentId) ?? null;
   const helpers = tasks.map((id) => scope?.sessions.find((x) => x.id === id && x.helperOf?.id === parentId) ?? null);
   const use = async (h: Session) => {
@@ -111,7 +112,7 @@ export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string
       const proof = await confirm({ action: "merge", id: h.id, into: parentId });
       if (!proof) return;
       const result = await run(api().merge(h.id, proof, { into: parentId }));
-      if (!isError(result)) setUsed({ name: h.name, sha: result.sha });
+      if (!isError(result)) setUsed({ id: h.id, name: h.name, sha: result.sha });
     } catch (err) {
       run(Promise.resolve({ error: (err as Error).message }));
     }
@@ -119,16 +120,16 @@ export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string
   const parentBusy = parent ? ["starting", "working", "blocked", "checking"].includes(parent.status) : true;
   return (
     <div className="label" role="group" aria-label="Helpers side by side">
-      <span className="hint">Helpers side by side · from Sochen Board's own record</span>
+      <span className="hint">Helpers side by side · from Sochen Board's own record, tests as it ran them</span>
       <div className="ftiles">
         {helpers.map((h, i) => {
-          if (!h) return <div key={tasks[i]} className="card ftile"><Gone what="This helper" /></div>;
+          if (!h) return <div key={tasks[i]} className="card ftile">{used?.id === tasks[i] ? <span className="hint">"{used.name}" is merged into this task as {used.sha}. Its thread is closed.</span> : <Gone what="This helper" />}</div>;
           const p = helperPhase(h);
           const done = p.text === "done";
           return (
             <div key={h.id} className="card ftile" role="group" aria-label={h.name}>
               <span className="row"><AgentChip label={h.agentLabel} /><strong className="ellipsis" title={h.name}>{h.name}</strong></span>
-              <span className="chips"><Chip tone={p.tone}>{p.text}</Chip><TestsChip s={h} /></span>
+              <span className="chips"><Chip tone={p.tone}>{p.text}</Chip><TestsChip s={h} short /></span>
               <span className="hint">{h.changes?.files ? `+${h.changes.added} −${h.changes.removed} · ${h.changes.files} file${h.changes.files === 1 ? "" : "s"} changed` : h.worktree ? "no files changed" : "shared this task's folder, read-only"}</span>
               {h.worktree && <span className="mono muted ellipsis" title={h.worktree.branch}>{h.worktree.branch}</span>}
               {h.lastReply && <span className="hint" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{h.agentLabel} says: {clip(h.lastReply, 320)}</span>}
@@ -144,7 +145,14 @@ export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string
           );
         })}
       </div>
-      {used ? <span className="hint" role="status">Merged "{used.name}" into this task as {used.sha}.</span> : <span className="hint">Use this one merges that helper's branch into this task's branch, as one commit, after your passkey or its typed name. Your own branch does not change.</span>}
+      {used ? (
+        <span className="hint" role="status">Merged "{used.name}" into this task as {used.sha}.</span>
+      ) : parent && !parent.worktree ? (
+        // This task works in the person's own checkout: its helper's work goes there, as any merge does.
+        <span className="hint">This task works in your checkout, so Use this one merges that helper's branch into your branch, as one commit, after your passkey or its typed name.</span>
+      ) : (
+        <span className="hint">Use this one merges that helper's branch into this task's branch, as one commit, after your passkey or its typed name. Your own branch does not change.</span>
+      )}
       {error && <span className="error" role="alert">{error}</span>}
     </div>
   );
@@ -154,16 +162,29 @@ export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string
  * In a task's own thread, once two or more of its helpers have finished: the board puts them side by side
  * itself, whether or not the agent asked for it. Nothing here comes from an agent's card.
  */
-export function FinishedHelpers() {
+export function FinishedHelpers({ shown = [] }: { shown?: string[] }) {
   const scope = useContext(CardScopeContext);
   const done = (scope?.sessions ?? []).filter((x) => x.helperOf?.id === scope!.taskId && helperPhase(x).text === "done");
-  if (!scope || done.length < 2) return null;
+  // Not a second time when a card in the thread already puts every one of them side by side.
+  if (!scope || done.length < 2 || done.every((x) => shown.includes(x.id))) return null;
   return (
     <div className="box" role="group" aria-label="Finished helpers">
       <span className="head">Sochen Board · {done.length} of this task's helpers have finished</span>
       <Compare tasks={done.slice(0, 4).map((x) => x.id)} parentId={scope.taskId} />
     </div>
   );
+}
+
+/** The helpers a card already puts side by side (its Compare components), to draw them once. */
+export function comparedIn(card: ThreadCard | undefined): string[] {
+  if (card?.kind !== "ui" || !card.root || card.root.t !== "Card") return [];
+  const out: string[] = [];
+  const walk = (n: CardNode) => {
+    if (n.t === "Compare") out.push(...n.tasks);
+    else if (n.t === "Card" || n.t === "Section") n.children.forEach(walk);
+  };
+  walk(card.root);
+  return out;
 }
 
 /** Stats in a row share one grid; everything else is its own line. */
@@ -344,7 +365,7 @@ const rule = (f: FormField) => {
  * A question's fields. What is sent is the values, by field name; the main process checks them against the form it
  * kept with the question, and they go to the agent as your message. `messageId` is the question's id in the inbox.
  */
-export function QuestionForm({ form, messageId, agent, onSent }: { form: FormSpec; messageId: string; agent: string; onSent?: () => void }) {
+export function QuestionForm({ form, messageId, agent, note = true, onSent }: { form: FormSpec; messageId: string; agent: string; note?: boolean; onSent?: () => void }) {
   const [values, setValues] = useState<Values>({});
   const { run, error, busy } = useAction();
   useEffect(() => setValues({}), [messageId]);
@@ -371,7 +392,7 @@ export function QuestionForm({ form, messageId, agent, onSent }: { form: FormSpe
       })}
       <div className="decide-row">
         <button type="submit" className="btn" disabled={busy || missing.length > 0}>Send answer</button>
-        <span className="acting">Goes to {agent} as your message, after its turn ends. It approves nothing.</span>
+        {note && <span className="acting">Goes to {agent} as your message, after its turn ends. It approves nothing.</span>}
       </div>
       {error && <span className="error" role="alert">{error}</span>}
     </form>

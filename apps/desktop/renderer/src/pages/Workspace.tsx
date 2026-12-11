@@ -20,7 +20,7 @@ import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAct
 import { HandOffDialog } from "../Handoff";
 import { SwitchAgent, SwitchOffer } from "../Switch";
 import { CrewLines } from "../Crew";
-import { CardBlock, CardScopeContext, FinishedHelpers } from "../Cards";
+import { CardBlock, CardScopeContext, FinishedHelpers, comparedIn } from "../Cards";
 import { useBrowser } from "../useBrowser";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
@@ -523,7 +523,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
           // Keyed by the cell's place in the whole task, so a cell keeps its element as the window moves.
           return <Cell key={thread.offset + i} cell={c} agent={agent} model={thread.model} last={last} s={last ? s : null} />;
         })}
-        {s && <FinishedHelpers />}
+        {s && <FinishedHelpers shown={thread?.cells.flatMap((c) => c.parts.flatMap((p) => comparedIn(p.card))) ?? []} />}
         {plan && plan.length > 0 && (
           <div className="box">
             <span className="head">Its plan · step {Math.min(done + 1, plan.length)} of {plan.length}</span>

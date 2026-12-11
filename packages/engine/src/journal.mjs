@@ -140,7 +140,8 @@ export function digest(events) {
     queueSent: events.filter((e) => e.type === "queue-sent").length,
     held: events.filter((e) => e.type === "held").length,
     // A merge is one commit: a task merged twice with the same commit counts once.
-    merged: new Set(events.filter((e) => e.type === "merged").map((e, i) => (e.id && e.sha ? `${e.id}:${e.sha}` : i))).size,
+    // A helper's work merged into the task it helped (`into`) has not reached the person's branch: that task's own merge counts.
+    merged: new Set(events.filter((e) => e.type === "merged" && !e.into).map((e, i) => (e.id && e.sha ? `${e.id}:${e.sha}` : i))).size,
     answeredFromNotifications: events.filter((e) => e.type === "answered" && e.from === "notification").length,
     agentMs: all.reduce((sum, e) => sum + (Number(e.ms) || 0), 0),
   };

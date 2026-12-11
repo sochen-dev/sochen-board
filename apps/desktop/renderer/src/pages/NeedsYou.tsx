@@ -117,7 +117,7 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
           <button type="submit" className="btn" disabled={!text.trim() || busy}>{needsText ? "Send" : "Reply"}</button>
         </form>
       )}
-      {formAction?.form && <QuestionForm form={formAction.form} messageId={item.id} agent={agent} />}
+      {formAction?.form && <QuestionForm form={formAction.form} messageId={item.id} agent={agent} note={false} />}
       <div className="decide-row">
         {item.kind === "switch" && item.switch && (
           <button className="btn primary" style={{ height: 34 }} onClick={() => { requestSwitch(item.id, item.switch!.to); open(); }}>Continue with {item.switch.toLabel}</button>

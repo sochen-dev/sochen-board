@@ -1347,7 +1347,7 @@ async function merge(id, proof, { into = null } = {}) {
   if (!target?.worktree) await ciGateFor(s);
   passkeys.confirm(proof, purpose, { expected });
   const changes = s.snapshot().changes;
-  const sha = await s.merge(target?.worktree ? { into: target.worktree } : {});
+  const sha = await s.merge(target?.worktree ? { into: target.worktree, title: s.name } : {});
   // The one record of this merge: the session's own "merged" event is not journaled again.
   journal.add({ type: "merged", id, sha, name: s.name, ...(changes ?? {}), confirmedBy: proof.kind === "typed" ? "typed" : "passkey", ...(target?.worktree ? { into: target.parent.id } : {}) });
   if (target) crew?.taken(id, sha);

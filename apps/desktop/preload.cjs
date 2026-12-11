@@ -117,6 +117,7 @@ contextBridge.exposeInMainWorld("sochen", {
   cloudTerminalResize: call("cloud:terminal:resize"),
   cloudTerminalClose: call("cloud:terminal:close"),
   cloudOpenLink: call("cloud:openLink"),
+  cardOpenLink: call("card:openLink"),
   onCloudTerminal: listen("cloud-terminal"),
   slackApp: call("slack:app"),
   slackAppToken: call("slack:app:token"),

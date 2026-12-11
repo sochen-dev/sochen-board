@@ -1424,7 +1424,10 @@ async function act(key, actionId, { text = null, proof = null, option = null, va
     if (actionId === "inboxDrop") return inbox.drop(id);
     if (actionId === "inboxAnswer") return void (await inbox.answer(id, String(text ?? "")));
     // A filled-in form is an answer like a typed one: a message to the task. Nothing in it reaches any other branch of act().
-    if (actionId === "inboxForm") return void (await inbox.answerForm(id, values));
+    if (actionId === "inboxForm") {
+      if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("fill in the form, then send it");
+      return void (await inbox.answerForm(id, values));
+    }
     throw new Error(`unknown action ${actionId}`);
   }
   if (source === "crew") {

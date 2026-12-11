@@ -2,6 +2,8 @@
 import type { ThreadLog, ThreadMessage } from "../../shared/thread-ops.mjs";
 
 export type { CellView, PartView, ThreadLog, ThreadMessage } from "../../shared/thread-ops.mjs";
+import type { FormSpec, FormValue } from "../../shared/genui.mjs";
+export type { CardNode, FormField, FormSpec, FormValue, ThreadCard } from "../../shared/genui.mjs";
 
 /** "unapproved": the repo's test command was not run, because the person has not OK'd it. Never green. */
 export type Verdict = "green" | "red" | "unknown" | "unapproved";
@@ -466,7 +468,8 @@ export interface NeedItem {
   agentLabel?: string;
   project: string | null;
   chips: { text: string; tone: Tone }[];
-  actions: { id: string; label: string; primary?: boolean; risky?: boolean; option?: string; needsText?: boolean }[];
+  /** `form`: a question's fields, filled in instead of typed (an answer like any other: never primary, never risky). */
+  actions: { id: string; label: string; primary?: boolean; risky?: boolean; option?: string; needsText?: boolean; form?: FormSpec }[];
   reply: boolean;
   note: string | null;
   failing: string[];
@@ -1359,7 +1362,8 @@ export interface Bridge {
   run(id: string): Result;
   stopRun(id: string): Result;
   openPreview(id: string): Result;
-  merge(id: string, proof: Proof): Result<{ sha: string }>;
+  /** `into`: the task this helper worked for ("Use this one"); its work then lands on that task's branch. */
+  merge(id: string, proof: Proof, options?: { into?: string }): Result<{ sha: string; into?: string }>;
   /** Push the task's branch with your own git; the first time for a repo it answers `confirm` instead. */
   push(id: string, confirmed?: boolean): Result<{ confirm?: PushConfirm; pushed?: { sha: string; branch: string; remote: string } }>;
   openPr(id: string): Result<{ pr: { number: number | null; url: string | null }; existed: boolean }>;
@@ -1376,10 +1380,10 @@ export interface Bridge {
   threadOpen(id: string): Result<{ thread: ThreadLog }>;
   threadClose(id: string): Promise<unknown>;
   diff(id: string): Result<{ base: string; files: DiffFile[]; truncated: boolean }>;
-  confirmBegin(request: { action: "merge" | "runApprove" | "handoverStart" | "handoverArm"; id: string; step?: string; url?: string }): Result<Challenge>;
+  confirmBegin(request: { action: "merge" | "runApprove" | "handoverStart" | "handoverArm"; id: string; step?: string; url?: string; into?: string }): Result<Challenge>;
   passkeyAddBegin(): Result<Challenge>;
   passkeyAdd(proof: Proof): Result<{ next?: Challenge; added?: string }>;
-  act(key: string, actionId: string, payload?: { text?: string; proof?: Proof; option?: string }): Result;
+  act(key: string, actionId: string, payload?: { text?: string; proof?: Proof; option?: string; values?: Record<string, FormValue> }): Result;
   timeline(zoom: Settings["zoom"]): Result<{ timeline: Timeline }>;
   switcher(request: { text?: string; current?: string | null }): Result<{ groups: { id: string; label: string; items: SwitchItem[] }[] }>;
   leftOff(id: string): Result<{ card: LeftOff }>;
@@ -1459,6 +1463,8 @@ export interface Bridge {
   cloudTerminalResize(cols: number, rows: number): Result<{ sent: boolean }>;
   cloudTerminalClose(): Result;
   cloudOpenLink(url: string): Result<{ opened: boolean }>;
+  /** A link in a card an agent showed: https only, shown in full and confirmed first, then your own browser. */
+  cardOpenLink(url: string): Result<{ opened: boolean }>;
   onCloudTerminal(fn: (event: CloudTerminalEvent) => void): () => void;
   slackApp(): Result<{ app: SlackApp }>;
   slackAppToken(token: string): Result<{ app: SlackApp }>;

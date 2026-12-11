@@ -9,6 +9,7 @@ import { ago, api, isError, type AppState, type NeedItem } from "../api";
 import { useAct } from "../act";
 import type { Navigate } from "../Shell";
 import { AgentChip, Chip } from "../ui";
+import { QuestionForm } from "../Cards";
 import { HandoffAccept } from "../Handoff";
 import { SlackStart, useSlackCheck } from "../SlackMentions";
 import { requestSwitch } from "../Switch";
@@ -32,6 +33,8 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
   const agent = item.agentLabel ?? item.meta.split(" · ")[0];
   const risky = item.actions.some((a) => a.risky);
   const needsText = item.actions.some((a) => a.needsText);
+  // A question asked with a form: its fields are filled in here, and sent as the answer (Cards.tsx).
+  const formAction = item.actions.find((a) => a.form) ?? null;
   const open = () => go(openOf(item));
   // A Slack message held for Deliver is looked at once in Slack, to say if it was edited since it came in.
   useSlackCheck(item.slack ? item.id : null);
@@ -114,11 +117,12 @@ function Decision({ item, user, go, replyRef, acceptRef }: { item: NeedItem; use
           <button type="submit" className="btn" disabled={!text.trim() || busy}>{needsText ? "Send" : "Reply"}</button>
         </form>
       )}
+      {formAction?.form && <QuestionForm form={formAction.form} messageId={item.id} agent={agent} />}
       <div className="decide-row">
         {item.kind === "switch" && item.switch && (
           <button className="btn primary" style={{ height: 34 }} onClick={() => { requestSwitch(item.id, item.switch!.to); open(); }}>Continue with {item.switch.toLabel}</button>
         )}
-        {item.actions.filter((a) => !a.needsText).map((a) => (
+        {item.actions.filter((a) => !a.needsText && !a.form).map((a) => (
           <button key={a.id} className={`btn ${a.primary ? "primary" : ""}`} style={{ height: 34 }} disabled={busy || !woke} tabIndex={item.guarded ? -1 : undefined} onClick={() => act(item, a)}>
             {a.label}
             {a.primary && !item.guarded && <kbd>A</kbd>}
@@ -172,10 +176,11 @@ export function NeedsYou({ state, go }: { state: AppState; go: Navigate }) {
       else if (guarded && (key === "a" || key === "d")) return;
       else if (key === "a" && (current?.kind === "team-handoff" || current?.kind === "slack-start")) acceptRef.current?.click();
       else if (key === "a" && current) {
-        const a = current.actions.find((x) => x.primary && !x.needsText);
+        const a = current.actions.find((x) => x.primary && !x.needsText && !x.form);
         if (a) act(current, a);
       } else if (key === "d" && current) {
-        const a = current.actions.find((x) => !x.primary && !x.needsText);
+        // A form is filled in, never sent by a key: D is the item's own Dismiss.
+        const a = current.actions.find((x) => !x.primary && !x.needsText && !x.form);
         if (a) act(current, a);
       } else if (key === "r") {
         e.preventDefault();

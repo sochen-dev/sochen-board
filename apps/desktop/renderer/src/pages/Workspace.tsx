@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { drawPacer } from "../../../shared/draw-pace.mjs";
 import { applyThread } from "../../../shared/thread-ops.mjs";
 import { HandoverPanel } from "../Handover";
-import { api, clock, folderName, isError, stepLine, type AgentRecord, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadLog, type ThreadMessage } from "../api";
+import { api, clock, folderName, isError, stepLine, type AgentRecord, type AppState, type CellView, type DiffFile, type PartView, type Session, type TaskUi, type ThreadCard, type ThreadLog, type ThreadMessage } from "../api";
 import { useConfirm } from "../Confirm";
 import { CI_LABEL, CiMark, CiPane } from "../Ci";
 import { Caret, Code, External, Merge, Play, Stop } from "../icons";
@@ -20,6 +20,7 @@ import { AgentChip, Chip, Evidence, ONLY_YOU, OverlapNote, forAutomation, useAct
 import { HandOffDialog } from "../Handoff";
 import { SwitchAgent, SwitchOffer } from "../Switch";
 import { CrewLines } from "../Crew";
+import { CardBlock, CardScopeContext, FinishedHelpers } from "../Cards";
 import { useBrowser } from "../useBrowser";
 import { LINE, diffRows, rowAt, rowTops, widest, type DiffRow } from "../../../shared/diff-rows.mjs";
 
@@ -133,7 +134,12 @@ const partLines = (p: PartView) => {
   return n;
 };
 
-type Block = { kind: "text"; parts: PartView[]; lines: number } | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] } | { kind: "steer"; text: string; at?: string; unsent?: boolean };
+type Block =
+  | { kind: "text"; parts: PartView[]; lines: number }
+  | { kind: "tools"; tools: NonNullable<PartView["tool"]>[] }
+  | { kind: "steer"; text: string; at?: string; unsent?: boolean }
+  /** A card the agent showed, or a form it asks with (Cards.tsx). */
+  | { kind: "card"; card: ThreadCard; agent: string };
 
 /**
  * A message the person sent while the turn ran: it went into the turn, so
@@ -182,9 +188,9 @@ const ToolsBlock = memo(
 
 const GROUP = 20; // blocks per group
 const sameBlock = (a: Block, b: Block) =>
-  a.kind === "text" && b.kind === "text" ? sameItems(a.parts, b.parts) : a.kind === "tools" && b.kind === "tools" ? sameItems(a.tools, b.tools) : a.kind === "steer" && b.kind === "steer" ? a.text === b.text && a.unsent === b.unsent : false;
+  a.kind === "text" && b.kind === "text" ? sameItems(a.parts, b.parts) : a.kind === "tools" && b.kind === "tools" ? sameItems(a.tools, b.tools) : a.kind === "steer" && b.kind === "steer" ? a.text === b.text && a.unsent === b.unsent : a.kind === "card" && b.kind === "card" ? a.card === b.card && a.agent === b.agent : false;
 /** A block's height in px, near enough, before it is first drawn: 21 px a line (a reply shows at most 600), 34 px a tools line. */
-const blockGuess = (b: Block) => (b.kind === "text" ? Math.min(b.lines, FIRST_CHUNKS * CHUNK_LINES) * 21 : b.kind === "steer" ? 64 : 34);
+const blockGuess = (b: Block) => (b.kind === "text" ? Math.min(b.lines, FIRST_CHUNKS * CHUNK_LINES) * 21 : b.kind === "steer" ? 64 : b.kind === "card" ? 180 : 34);
 
 /**
  * Up to GROUP blocks of a turn, keyed by their place in the turn. A group off
@@ -199,7 +205,7 @@ const BlockGroup = memo(
     const guess = blocks.reduce((h, b) => h + blockGuess(b), 0) + (blocks.length - 1) * 12;
     return (
       <div className="block-group" style={{ containIntrinsicSize: `auto ${guess}px` }}>
-        {blocks.map((b, k) => (b.kind === "text" ? <TextBlock key={from + k} parts={b.parts} /> : b.kind === "steer" ? <SteerBlock key={from + k} text={b.text} at={b.at} unsent={b.unsent} /> : <ToolsBlock key={from + k} tools={b.tools} />))}
+        {blocks.map((b, k) => (b.kind === "text" ? <TextBlock key={from + k} parts={b.parts} /> : b.kind === "steer" ? <SteerBlock key={from + k} text={b.text} at={b.at} unsent={b.unsent} /> : b.kind === "card" ? <CardBlock key={b.card.id} card={b.card} agent={b.agent} /> : <ToolsBlock key={from + k} tools={b.tools} />))}
       </div>
     );
   },
@@ -215,6 +221,8 @@ const Cell = memo(function Cell({ cell, agent, model, last, s }: { cell: CellVie
     const prev = blocks.at(-1);
     if (part.kind === "steer") {
       blocks.push({ kind: "steer", text: part.text ?? "", at: part.at, unsent: part.unsent });
+    } else if (part.kind === "card" && part.card) {
+      blocks.push({ kind: "card", card: part.card, agent: cell.agent ?? agent });
     } else if (part.kind === "tool" && part.tool) {
       if (prev?.kind === "tools") prev.tools.push(part.tool);
       else blocks.push({ kind: "tools", tools: [part.tool] });
@@ -515,6 +523,7 @@ function ThreadPane({ id, s, ui, live }: { id: string; s: Session | null; ui: Ta
           // Keyed by the cell's place in the whole task, so a cell keeps its element as the window moves.
           return <Cell key={thread.offset + i} cell={c} agent={agent} model={thread.model} last={last} s={last ? s : null} />;
         })}
+        {s && <FinishedHelpers />}
         {plan && plan.length > 0 && (
           <div className="box">
             <span className="head">Its plan · step {Math.min(done + 1, plan.length)} of {plan.length}</span>
@@ -1200,6 +1209,8 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
     setTab(t);
     save(taskId, { tab: t });
   };
+  // What the cards in the thread draw their live parts from (Cards.tsx): this task, and the board's tasks as they are now.
+  const scope = useMemo(() => ({ taskId, sessions: state.sessions, go }), [taskId, state.sessions, go]);
 
   if (!s) {
     return (
@@ -1214,7 +1225,9 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
           <span className="muted">{folderName(stored?.project)} · last active {stored ? clock(stored.updatedAt) : ""}</span>
         </header>
         <div className="ws-body" style={{ gridTemplateColumns: "1fr" }}>
-          <ThreadPane id={taskId} s={null} ui={ui} live={false} />
+          <CardScopeContext.Provider value={scope}>
+            <ThreadPane id={taskId} s={null} ui={ui} live={false} />
+          </CardScopeContext.Provider>
         </div>
       </div>
     );
@@ -1227,7 +1240,9 @@ export function Workspace({ state, taskId, go }: { state: AppState; taskId: stri
     <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: "1 1 auto" }}>
       <Header s={s} state={state} go={go} />
       <div className="ws-body">
-        <ThreadPane id={taskId} s={s} ui={ui} live />
+        <CardScopeContext.Provider value={scope}>
+          <ThreadPane id={taskId} s={s} ui={ui} live />
+        </CardScopeContext.Provider>
         <section style={{ display: "flex", flexDirection: "column", minHeight: 0 }} aria-label="Changes, output and preview">
           <div className="tabs" role="tablist" aria-label="Task views">
             {([

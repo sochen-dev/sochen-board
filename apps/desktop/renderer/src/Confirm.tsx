@@ -17,7 +17,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, isError, type Challenge, type Proof } from "./api";
 import { Fingerprint } from "./icons";
 
-type Request = { action: "merge" | "runApprove" | "handoverStart" | "handoverArm"; id: string; step?: string; url?: string };
+type Request = { action: "merge" | "runApprove" | "handoverStart" | "handoverArm"; id: string; step?: string; url?: string; into?: string };
 type Confirm = (request: Request) => Promise<Proof | null>;
 type AddKey = () => Promise<boolean>;
 

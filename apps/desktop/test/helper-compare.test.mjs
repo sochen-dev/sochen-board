@@ -39,6 +39,21 @@ test("a comparison in a card is the names of the helpers and nothing else: every
   const compare = between(page, "export function Compare(", "export function FinishedHelpers");
   assert.match(compare, /scope\?\.sessions\.find\(\(x\) => x\.id === id && x\.helperOf\?\.id === parentId\)/);
   assert.match(compare, /const proof = await confirm\(\{ action: "merge", id: h\.id, into: parentId \}\);\s+if \(!proof\) return;\s+const result = await run\(api\(\)\.merge\(h\.id, proof, \{ into: parentId \}\)\);/);
+  // The button is drawn only where the board placed the comparison itself, never inside an agent's card.
+  assert.match(compare, /\{board && h\.worktree && \(\s+<button/);
+  assert.match(page, /<Compare tasks=\{done\.slice\(0, 4\)\.map\(\(x\) => x\.id\)\} parentId=\{scope\.taskId\} board \/>/);
+  assert.match(page, /case "Compare":\s+return scope \? <Measured what="[^"]+"><Compare tasks=\{n\.tasks\} parentId=\{scope\.taskId\} \/><\/Measured>/);
+  assert.equal([...page.matchAll(/<Compare /g)].length, 2);
+});
+
+test("while a helper's work lands, its task holds still, and its tests run again after", () => {
+  const main = read("../main/index.mjs");
+  const merge = between(main, "async function merge(id, proof, { into = null } = {}) {", "function answerRun(");
+  const at = (s) => merge.indexOf(s);
+  assert.ok(at("passkeys.confirm(") < at("target.parent.holdForTakeIn()"), "held only once the person confirmed");
+  assert.ok(at("target.parent.holdForTakeIn()") < at("await s.merge("));
+  assert.match(merge, /catch \(err\) \{\s+if \(target\?\.worktree\) target\.parent\.tookIn\(\{ landed: false \}\);\s+throw err;/);
+  assert.match(merge, /if \(target\?\.worktree\) target\.parent\.tookIn\(\)/);
 });
 
 test("nothing a card or a form can do reaches an approval: the page's calls are a link, a form's answer and the confirmed merge", () => {

@@ -14,7 +14,7 @@
  * through the same confirmation as that action anywhere else.
  */
 import { randomBytes } from "node:crypto";
-import { CARD_HELP, FORM_HELP, LIMITS, readCard, summaryLine } from "../shared/genui.mjs";
+import { CARD_HELP, FORM_HELP, LIMITS, namesBoard, readCard, summaryLine } from "../shared/genui.mjs";
 
 /** show_ui calls one task's agent may make in a turn: a loop stops at the tool, with a reason it can read. */
 export const MAX_SHOWN_PER_TURN = 8;
@@ -59,6 +59,7 @@ export class Cards {
     const result = (text, isError = false, extra = {}) => ({ content: [{ type: "text", text }], ...(isError ? { isError: true } : {}), ...extra });
     const text = summaryLine(args.text);
     if (!text) return result("`text` is missing: one plain line that says what the card shows. It is what the person reads if the card cannot be drawn. Nothing was shown.", true);
+    if (namesBoard(text)) return result("`text` may not name Sochen Board: only the board's own parts speak for it. Nothing was shown.", true);
     const st = this.state(id);
     if (st.shown >= MAX_SHOWN_PER_TURN) return result(`This task showed ${st.shown} cards this turn, and ${MAX_SHOWN_PER_TURN} is the most. Say the rest in your reply.`, true);
     st.shown++;
@@ -69,7 +70,8 @@ export class Cards {
     st.fallback = read.ok ? null : card.id;
     if (!read.ok) return result(`The card could not be read, so the person sees only your summary line. ${read.error}\nSend show_ui again with it fixed: the card takes the summary's place.${this.help(id, "card")}`, true);
     const notes = read.notes.length ? ` ${read.notes.join(". ")}.` : "";
-    return result(`Shown in the thread.${notes}`, false, { structuredContent: { card: { id: card.id, text, root: read.root } } });
+    // The card's id only: the tree is the board's reading of what the agent sent, and the agent has no use for it back.
+    return result(`Shown in the thread.${notes}`, false, { structuredContent: { card: { id: card.id } } });
   }
 
   /** A question asked with a form: the form shows in the thread too, to be filled in there or in Needs you. */

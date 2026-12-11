@@ -65,15 +65,26 @@ function visible(scope: CardScope | null, id: string, { helper = false } = {}): 
 
 const Gone = ({ what }: { what: string }) => <span className="hint">{what} is not open any more.</span>;
 
+/**
+ * The board's own part inside an agent's card: a box of its own, headed Sochen Board. An agent's card has no
+ * way to draw a box (a Section is a heading and its lines), and its text may not name the board (shared/genui.mjs),
+ * so this chrome is the board's alone: what is in it was measured by the board, never written by the agent.
+ */
+const Measured = ({ what, children }: { what: string; children: React.ReactNode }) => (
+  <div className="box" role="group" aria-label={`Sochen Board: ${what}`}>
+    <span className="head">Sochen Board · {what}</span>
+    {children}
+  </div>
+);
+
 function TaskTests({ n }: { n: Node<"TaskTests"> }) {
   const scope = useContext(CardScopeContext);
   const s = visible(scope, n.task);
   if (!s) return <Gone what="That task" />;
   return (
-    <div className="row" style={{ flexWrap: "wrap" }}>
-      <span className="muted">{s.id === scope!.taskId ? "This task's tests" : `Tests of ${s.name}`}</span>
-      <TestsChip s={s} />
-    </div>
+    <Measured what={s.id === scope!.taskId ? "this task's tests, as it ran them" : `tests of ${s.name}, as it ran them`}>
+      <span className="chips"><TestsChip s={s} short /></span>
+    </Measured>
   );
 }
 
@@ -83,13 +94,15 @@ function HelperStatus({ n }: { n: Node<"HelperStatus"> }) {
   if (!s) return <Gone what="That helper" />;
   const p = helperPhase(s);
   return (
-    <div className="row" style={{ flexWrap: "wrap" }}>
-      <button type="button" className="btn small" title={`Open ${s.name}`} onClick={() => scope!.go({ route: "task", taskId: s.id })}>
-        <AgentChip label={s.agentLabel} /> <span className="ellipsis">{s.name}</span> <Chip tone={p.tone}>{p.text}</Chip>
-      </button>
-      {p.text === "working" && s.activity?.text && <span className="hint">{s.activity.text}</span>}
-      {p.text === "done" && <TestsChip s={s} />}
-    </div>
+    <Measured what="a helper, as it is now">
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        <button type="button" className="btn small" title={`Open ${s.name}`} onClick={() => scope!.go({ route: "task", taskId: s.id })}>
+          <AgentChip label={s.agentLabel} /> <span className="ellipsis">{s.name}</span> <Chip tone={p.tone}>{p.text}</Chip>
+        </button>
+        {p.text === "working" && s.activity?.text && <span className="hint">{s.activity.text}</span>}
+        {p.text === "done" && <TestsChip s={s} short />}
+      </div>
+    </Measured>
   );
 }
 
@@ -97,10 +110,11 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 
 /**
  * Helpers side by side, from the board's own state: who, where it is, the board's own test verdict, what it
- * changed, its branch, and its agent's last words (marked as that). "Use this one" starts the merge of that
- * helper's branch into this task, behind the same confirmation as any merge; nothing an agent wrote is on it.
+ * changed, its branch, and its agent's last words (marked as that). Where the board placed it itself (`board`:
+ * FinishedHelpers), "Use this one" starts the merge of that helper's branch into this task, behind the same
+ * confirmation as any merge. In an agent's card it only shows: no merge button sits among an agent's words.
  */
-export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string }) {
+export function Compare({ tasks, parentId, board = false }: { tasks: string[]; parentId: string; board?: boolean }) {
   const scope = useContext(CardScopeContext);
   const confirm = useConfirm();
   const { run, error, busy } = useAction();
@@ -120,7 +134,7 @@ export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string
   const parentBusy = parent ? ["starting", "working", "blocked", "checking"].includes(parent.status) : true;
   return (
     <div className="label" role="group" aria-label="Helpers side by side">
-      <span className="hint">Helpers side by side · from Sochen Board's own record, tests as it ran them</span>
+      {board && <span className="hint">From Sochen Board's own record, tests as it ran them</span>}
       <div className="ftiles">
         {helpers.map((h, i) => {
           if (!h) return <div key={tasks[i]} className="card ftile">{used?.id === tasks[i] ? <span className="hint">"{used.name}" is merged into this task as {used.sha}. Its thread is closed.</span> : <Gone what="This helper" />}</div>;
@@ -135,7 +149,7 @@ export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string
               {h.lastReply && <span className="hint" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{h.agentLabel} says: {clip(h.lastReply, 320)}</span>}
               <span className="row" style={{ flexWrap: "wrap", marginTop: "auto", paddingTop: 4 }}>
                 <button type="button" className="btn small" onClick={() => scope!.go({ route: "task", taskId: h.id })}>Open thread</button>
-                {h.worktree && (
+                {board && h.worktree && (
                   <button type="button" className="btn small" disabled={busy || !done || parentBusy} title={!done ? "Once this helper has finished" : parentBusy ? "Once this task's own turn has ended" : `Merge ${h.worktree.branch} into this task, after you confirm`} onClick={() => use(h)}>
                     Use this one
                   </button>
@@ -146,7 +160,9 @@ export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string
         })}
       </div>
       {used ? (
-        <span className="hint" role="status">Merged "{used.name}" into this task as {used.sha}.</span>
+        <span className="hint" role="status">Merged "{used.name}" into this task as {used.sha}. Its tests run again on what is there now.</span>
+      ) : !board ? (
+        <span className="hint">Once they finish, Sochen Board puts them side by side below this thread, where you can pick one.</span>
       ) : parent && !parent.worktree ? (
         // This task works in the person's own checkout: its helper's work goes there, as any merge does.
         <span className="hint">This task works in your checkout, so Use this one merges that helper's branch into your branch, as one commit, after your passkey or its typed name.</span>
@@ -160,31 +176,18 @@ export function Compare({ tasks, parentId }: { tasks: string[]; parentId: string
 
 /**
  * In a task's own thread, once two or more of its helpers have finished: the board puts them side by side
- * itself, whether or not the agent asked for it. Nothing here comes from an agent's card.
+ * itself, whether or not the agent asked for it, and this is the one place "Use this one" is offered. Nothing
+ * here comes from an agent's card.
  */
-export function FinishedHelpers({ shown = [] }: { shown?: string[] }) {
+export function FinishedHelpers() {
   const scope = useContext(CardScopeContext);
   const done = (scope?.sessions ?? []).filter((x) => x.helperOf?.id === scope!.taskId && helperPhase(x).text === "done");
-  // Not a second time when a card in the thread already puts every one of them side by side.
-  if (!scope || done.length < 2 || done.every((x) => shown.includes(x.id))) return null;
+  if (!scope || done.length < 2) return null;
   return (
-    <div className="box" role="group" aria-label="Finished helpers">
-      <span className="head">Sochen Board · {done.length} of this task's helpers have finished</span>
-      <Compare tasks={done.slice(0, 4).map((x) => x.id)} parentId={scope.taskId} />
-    </div>
+    <Measured what={`${done.length} of this task's helpers have finished`}>
+      <Compare tasks={done.slice(0, 4).map((x) => x.id)} parentId={scope.taskId} board />
+    </Measured>
   );
-}
-
-/** The helpers a card already puts side by side (its Compare components), to draw them once. */
-export function comparedIn(card: ThreadCard | undefined): string[] {
-  if (card?.kind !== "ui" || !card.root || card.root.t !== "Card") return [];
-  const out: string[] = [];
-  const walk = (n: CardNode) => {
-    if (n.t === "Compare") out.push(...n.tasks);
-    else if (n.t === "Card" || n.t === "Section") n.children.forEach(walk);
-  };
-  walk(card.root);
-  return out;
 }
 
 /** Stats in a row share one grid; everything else is its own line. */
@@ -295,7 +298,7 @@ function NodeView({ n }: { n: CardNode }) {
     case "HelperStatus":
       return <HelperStatus n={n} />;
     case "Compare":
-      return scope ? <Compare tasks={n.tasks} parentId={scope.taskId} /> : null;
+      return scope ? <Measured what="helpers side by side, from its own record"><Compare tasks={n.tasks} parentId={scope.taskId} /></Measured> : null;
     default:
       // A component this page does not know (an older page, a newer main): nothing of it is drawn.
       return null;
@@ -436,7 +439,7 @@ export function CardBlock({ card, agent }: { card: ThreadCard; agent: string }) 
   return (
     <Fallback summary={summary}>
       <div className="box" role="group" aria-label={`Card from ${agent}: ${card.root.title}`}>
-        <span className="head">Card from {agent} · its own words and figures, unless a line says Sochen Board</span>
+        <span className="head">Card from {agent} · its own words and figures; a box headed Sochen Board is the board's own</span>
         <strong style={{ overflowWrap: "anywhere" }}>{card.root.title}</strong>
         <Children nodes={card.root.children} />
       </div>

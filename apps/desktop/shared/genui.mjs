@@ -206,9 +206,18 @@ function parse(source) {
 
 const made = new WeakSet(); // the components this module built: an object an agent wrote is never one
 
-const clean = (text) => String(text).replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f‎‏‪-‮⁦-⁩]/g, "");
+// Zero-width characters too: "Sochen\u200bBoard" must read as what it looks like.
+const clean = (text) => String(text).replace(/\r\n?/g, "\n").replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f‎‏‪-‮⁦-⁩]/g, "");
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const oneLine = (text) => clean(text).replace(/\s+/g, " ").trim();
+
+/**
+ * Whether an agent's text speaks as the board. Only the board's own parts say Sochen Board, in chrome a card
+ * cannot draw (renderer Cards.tsx Measured); an agent's words and figures may not borrow its name.
+ */
+const BOARD_NAME = /sochen[\s_-]*board/i;
+export const namesBoard = (text) => BOARD_NAME.test(clean(String(text ?? "")).replace(/\s+/g, " "));
+const NAMES_BOARD = 'may not name Sochen Board: only the board\'s own parts speak for it (TaskTests("self") shows its check)';
 
 /** How a value reads in a refusal. */
 const kindOf = (v) => (v === null ? "null" : Array.isArray(v) ? "a list" : made.has(v) ? `a ${v.t}` : typeof v === "object" ? "an object" : typeof v === "string" ? "a string" : `a ${typeof v}`);
@@ -225,6 +234,7 @@ function reader(cx, where) {
       if (typeof v !== "string" && typeof v !== "boolean" && !(typeof v === "number" && Number.isFinite(v))) fail(`${what} is text, not ${kindOf(v)}`);
       const text = oneLine(v);
       if (!text && !optional) fail(`${what} is empty`);
+      if (namesBoard(text)) fail(`${what} ${NAMES_BOARD}`);
       return text ? clip(text, max) : null;
     },
     /** Text that keeps its line breaks. */
@@ -232,6 +242,7 @@ function reader(cx, where) {
       if (typeof v !== "string") fail(`${what} is text, not ${kindOf(v)}`);
       const text = clean(v).trim();
       if (!text) fail(`${what} is empty`);
+      if (namesBoard(text)) fail(`${what} ${NAMES_BOARD}`);
       if (text.length > max) cx.notes.push(`${where}: ${what} was cut to ${max.toLocaleString("en")} characters`);
       return clip(text, max);
     },

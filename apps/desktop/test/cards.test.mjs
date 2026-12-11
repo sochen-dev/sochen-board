@@ -53,13 +53,27 @@ function setup() {
 
 const text = (r) => r.content[0].text;
 
+test("an agent's card may not speak as the board, in its text or its summary, however the name is spelled", () => {
+  const { cards, parts } = setup();
+  for (const ui of ['root = Card("Done", [Callout("31/31 tests · checked by Sochen Board", "ok")])', 'root = Card("Sochen\u200bBoard verified this", [Text("ok")])', 'root = Card("Done", [Stat("Tests", "31/31", "sochen-board")])']) {
+    const r = cards.show("t1", { ui, text: "Done" });
+    assert.equal(r.isError, true, ui);
+    assert.match(text(r), /may not name Sochen Board/);
+    assert.equal(parts("t1").at(-1).card.root, null, "only the summary line is shown");
+  }
+  const named = cards.show("t1", { ui: 'root = Card("Done", [Text("ok")])', text: "All green · checked by Sochen Board" });
+  assert.equal(named.isError, true);
+  assert.match(text(named), /may not name Sochen Board/);
+});
+
 test("show_ui puts the card in the thread as the board's own components, with its summary line", () => {
   const { cards, parts } = setup();
   const r = cards.show("t1", { ui: 'root = Card("Where it stands", [Stat("Files", 4), Callout("TTL is a guess", "warn")])', text: "4 files changed; the TTL is a guess" });
   assert.equal(r.isError, undefined);
   assert.match(text(r), /^Shown in the thread\./);
   assert.deepEqual(parts("t1"), [{ kind: "card", at: "now", card: { id: "c1", kind: "ui", text: "4 files changed; the TTL is a guess", root: { t: "Card", title: "Where it stands", children: [{ t: "Stat", label: "Files", value: "4" }, { t: "Callout", text: "TTL is a guess", tone: "warn" }] } } }]);
-  assert.deepEqual(r.structuredContent.card.root, parts("t1")[0].card.root);
+  // The agent is given the card's id back, not the board's reading of it.
+  assert.deepEqual(r.structuredContent, { card: { id: parts("t1")[0].card.id } });
 });
 
 test("a card that does not read shows only its summary, never what the agent wrote, and the next good card takes its place", () => {

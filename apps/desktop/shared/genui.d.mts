@@ -52,3 +52,4 @@ export declare const FORM_SPEC: string;
 export declare const CARD_HELP: string;
 export declare const FORM_HELP: string;
 export declare function approxTokens(text: string): number;
+export declare function namesBoard(text: unknown): boolean;

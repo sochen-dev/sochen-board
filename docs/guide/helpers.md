@@ -58,6 +58,11 @@ agent can bring the branch into its own with git (`git merge <branch>`:
 it is the same repo), or tell you, and you can merge it yourself. Nothing
 a helper did reaches your own branch on its own.
 
+Once two or more helpers have finished, the task's thread puts them side
+by side, and **Use this one** merges the one you pick into the task's
+branch, behind your passkey like any merge: see
+[cards, forms and app views](generative-ui.md#helpers-side-by-side).
+
 ## Approvals stay with you
 
 A helper's permission prompts, the test command Sochen Board asks to run

@@ -95,7 +95,10 @@ Only on `127.0.0.1`, each with its own secret: the permission relay agents
 ask through, the window's own pages, the context help server once you turn it on,
 the inbox's tools (and, unless you turn it off, an agent's browser tools,
 which are served on the same port) for the agents the app starts, and, only
-if you turn on terminal sessions, a hook listener on a random port. No port
+if you turn on terminal sessions, a hook listener on a random port. App
+views in a thread ([MCP Apps](generative-ui.md#app-views-mcp-apps)) are
+framed from one more random port, each under an address that ends with the
+view, and a view may reach nothing at all. No port
 is opened for a browser, and none exposes the browser's developer protocol.
 
 The inbox's tools are a small MCP server (Streamable HTTP) on a random

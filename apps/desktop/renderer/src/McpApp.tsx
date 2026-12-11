@@ -208,7 +208,7 @@ export function McpAppBlock({ toolId, label }: { toolId: string; label: string }
   if (isError(app)) return <span className="hint">{label} · {app.error === "that task is gone" ? "its view shows while the task is open" : `its view could not be shown: ${app.error}`}</span>;
   return (
     <div className="box" role="group" aria-label={`${label}: app view`}>
-      <span className="head">{label} · a view from {app.server}, in a sealed frame: it cannot reach the network, and acts only when you click in it</span>
+      <span className="head">{label} · view from {app.server} · sealed: no network, acts only when you click in it</span>
       <AppFrame app={app} title={`${app.tool.name} view from ${app.server}`} />
     </div>
   );

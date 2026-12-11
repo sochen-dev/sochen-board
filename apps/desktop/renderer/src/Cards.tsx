@@ -134,7 +134,7 @@ export function Compare({ tasks, parentId, board = false }: { tasks: string[]; p
   const parentBusy = parent ? ["starting", "working", "blocked", "checking"].includes(parent.status) : true;
   return (
     <div className="label" role="group" aria-label="Helpers side by side">
-      {board && <span className="hint">From Sochen Board's own record, tests as it ran them</span>}
+      {board && <span className="hint">Its own record, and tests as it ran them</span>}
       <div className="ftiles">
         {helpers.map((h, i) => {
           if (!h) return <div key={tasks[i]} className="card ftile">{used?.id === tasks[i] ? <span className="hint">"{used.name}" is merged into this task as {used.sha}. Its thread is closed.</span> : <Gone what="This helper" />}</div>;

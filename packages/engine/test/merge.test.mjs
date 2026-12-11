@@ -137,8 +137,10 @@ test("a helper's work merges into the worktree of the task it helped: one commit
   await writeFile(join(helper.worktree.path, "package.json"), JSON.stringify({ name: "m", private: true, type: "module", scripts: { test: "node -e \"process.exit(1)\"" } }));
 
   // While it lands, the parent holds still: nothing is sent to it, and no other work comes in.
+  assert.equal(parent.verified?.verdict, "green");
   parent.holdForTakeIn();
   assert.equal(parent.status, "checking");
+  assert.equal(parent.verified, null, "no verdict shows for files that are changing");
   assert.throws(() => parent.prompt("go on"), /session is checking/);
   assert.throws(() => parent.holdForTakeIn(), /wait for/);
   const sha = await helper.merge({ into: parent.worktree });
@@ -159,9 +161,10 @@ test("a helper's work merges into the worktree of the task it helped: one commit
   assert.equal(parent.status, "done");
   assert.equal(parent.verified?.verdict, "red", "the parent's tests ran again, on the helper's work");
   parent.holdForTakeIn();
+  assert.equal(parent.verified, null);
   await parent.tookIn({ landed: false });
   assert.equal(parent.status, "done", "work that did not land changes nothing");
-  assert.equal(parent.verified?.verdict, "red");
+  assert.equal(parent.verified?.verdict, "red", "and its verdict is back");
 });
 
 test("merging into another task's worktree backs out on a conflict, and refuses a folder of another repo", async () => {

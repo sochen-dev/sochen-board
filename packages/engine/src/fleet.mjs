@@ -1390,8 +1390,10 @@ export class AgentSession extends EventEmitter {
   holdForTakeIn() {
     if (!this.worktree) throw new Error("this task works in your checkout directly");
     if (this.takingIn || !["idle", "done", "failed", "stopped"].includes(this.status)) throw new Error(`wait for "${this.name}" to finish first: this changes its files`);
-    this.takingIn = { was: this.status };
+    // The last verdict is about files about to change: it is not shown while they do.
+    this.takingIn = { was: this.status, verified: this.verified };
     this.status = "checking";
+    this.verified = null;
     this.changed();
   }
 
@@ -1401,15 +1403,17 @@ export class AgentSession extends EventEmitter {
    * run again as after a turn. A green verdict lets the next queued prompt go, as after a turn.
    */
   async tookIn({ landed = true } = {}) {
-    const was = this.takingIn?.was ?? "done";
     if (!this.takingIn) return;
+    const { was, verified } = this.takingIn;
     if (!landed) {
       this.takingIn = null;
-      if (this.status === "checking") this.status = was;
+      if (this.status === "checking") {
+        this.status = was;
+        this.verified = verified;
+      }
       this.changed();
       return;
     }
-    this.verified = null;
     this.changes = await worktreeChanges(this.worktree).catch(() => this.changes);
     this.changed();
     let verdict = null;

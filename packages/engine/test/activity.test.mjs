@@ -101,5 +101,9 @@ test("the helper tools are told as a helper being started, waited on and read", 
   assert.deepEqual(toolAction("mcp__sochen-inbox__start_helper", { agent: "codex" }), { group: "helper", now: "starting a Codex helper", past: "started a Codex helper" });
   assert.equal(toolAction("sochen-inbox.helper_result", { helper: "task:a1", wait_seconds: 30 }).now, "waiting on a helper");
   assert.equal(toolAction("sochen-inbox.helper_result", { helper: "task:a1" }).past, "read a helper's result");
+  // Codex names a tool after its config key: sochen_inbox (drivers/codex-exec.mjs).
+  assert.equal(toolAction("sochen_inbox.show_ui", { ui: "root = Card(\"x\", [])", text: "x" }).past, "showed you a card");
+  assert.equal(toolAction("mcp__sochen-inbox__ask_person", { question: "Which?", form: "root = Form([])" }).now, "asking you, with a form");
+  assert.equal(toolAction("mcp__sochen-inbox__ask_person", { question: "Which?" }).past, "asked you");
   assert.equal(toolAction("mcp__sochen-inbox__stop_helper", {}).now, "stopping a helper");
 });

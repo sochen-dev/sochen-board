@@ -251,10 +251,17 @@ test("the largest answer a form can give still fits one inbox message", () => {
 // ── What it costs to tell the agent ──────────────────────────────────
 
 test("the spec in the tool descriptions keeps to its budget, and names every component", () => {
-  assert.ok(approxTokens(CARD_SPEC) <= 250, `the card spec is about ${approxTokens(CARD_SPEC)} tokens`);
-  assert.ok(approxTokens(FORM_SPEC) <= 180, `the form spec is about ${approxTokens(FORM_SPEC)} tokens`);
-  for (const name of ["Card", "Section", "Text", "Stat", "Table", "Steps", "Callout", "Diff", "Tests", "Code", "Link", "TaskTests", "HelperStatus", "Compare"]) assert.ok(CARD_SPEC.includes(`${name}(`), name);
-  for (const name of ["Form", "TextField", "NumberField", "DateField", "Choice"]) assert.ok(FORM_SPEC.includes(`${name}(`), name);
+  assert.ok(approxTokens(CARD_SPEC) <= 140, `the card spec is about ${approxTokens(CARD_SPEC)} tokens`);
+  assert.ok(approxTokens(FORM_SPEC) <= 70, `the form spec is about ${approxTokens(FORM_SPEC)} tokens`);
+  // Every component is named with every request; all of their arguments come with the first refusal.
+  for (const name of ["Card", "Section", "Text", "Stat", "Table", "Steps", "Callout", "Diff", "Tests", "Code", "Link", "TaskTests", "HelperStatus", "Compare"]) {
+    assert.match(CARD_SPEC, new RegExp(`\\b${name}\\b`), name);
+    assert.ok(CARD_HELP.includes(`${name}(`), name);
+  }
+  for (const name of ["Form", "TextField", "NumberField", "DateField", "Choice"]) {
+    assert.match(FORM_SPEC, new RegExp(`\\b${name}\\b`), name);
+    assert.ok(FORM_HELP.includes(`${name}(`), name);
+  }
 });
 
 test("the examples the agent is given are themselves read", () => {

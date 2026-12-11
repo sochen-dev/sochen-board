@@ -104,7 +104,7 @@ const BOARD = {
   sochen_browser_status: () => say("web", "checking on Sochen's cloud browser", "checked on Sochen's cloud browser"),
   send_message: () => say("other", "sending a message", "sent a message"),
   list_inbox: () => say("other", "reading its inbox", "read its inbox"),
-  ask_person: () => say("other", "asking you", "asked you"),
+  ask_person: (i) => (first(i, "form") ? say("other", "asking you, with a form", "asked you, with a form") : say("other", "asking you", "asked you")),
   show_ui: () => say("other", "showing you a card", "showed you a card"),
 };
 
@@ -133,8 +133,9 @@ export function toolAction(name, input = {}, { cwd = null } = {}) {
   const files = Number.isInteger(i.files) ? i.files : Array.isArray(i.changes) ? i.changes.length : null;
   const target = files !== null && files !== 1 ? plural(files, "file") : file;
 
-  // The board's own tools, by Claude Code's name (mcp__sochen-inbox__browser_open) or Codex's (sochen-inbox.browser_open).
-  const own = raw.match(/^(?:mcp__sochen-inbox__|sochen-inbox\.)(\w+)$/);
+  // The board's own tools, by Claude Code's name (mcp__sochen-inbox__browser_open) or Codex's, which is its config key
+  // (sochen_inbox.browser_open: drivers/codex-exec.mjs), or the server's own name (sochen-inbox.browser_open).
+  const own = raw.match(/^(?:mcp__sochen-inbox__|sochen[-_]inbox\.)(\w+)$/);
   if (own && BOARD[own[1]]) return BOARD[own[1]](i);
 
   // A connected tool server: Claude Code's mcp__server__tool, Codex's server.tool.

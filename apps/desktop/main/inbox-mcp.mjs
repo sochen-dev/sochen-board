@@ -79,14 +79,11 @@ export const TOOLS = [
   },
   {
     name: "ask_person",
-    description:
-      `Ask the person you work for a question. It waits in their Needs you; their answer reaches you as your next prompt after this turn ends, so finish the turn after asking. A question, never an approval: it cannot allow, approve or merge anything.\n${FORM_SPEC}`,
+    // Kept short, like show_ui's: a form that does not read comes back with the whole spec (cards.mjs help).
+    description: `Ask the person; it waits in Needs you and the answer is your next prompt, so end your turn. Never an approval. ${FORM_SPEC}`,
     inputSchema: {
       type: "object",
-      properties: {
-        question: { type: "string", description: `The question, at most ${MAX_MESSAGE} characters.` },
-        form: { type: "string", description: "Fields for the answer, when it is more than a sentence." },
-      },
+      properties: { question: { type: "string" }, form: { type: "string" } },
       required: ["question"],
       additionalProperties: false,
     },
@@ -101,13 +98,10 @@ export const TOOLS = [
 export const CARD_TOOLS = [
   {
     name: "show_ui",
-    description: `Show the person a card in this task's thread: status, a table, test results, your helpers side by side. It only shows; to ask, use ask_person.\n${CARD_SPEC}`,
+    description: `A card in your thread; it only shows. ${CARD_SPEC}`,
     inputSchema: {
       type: "object",
-      properties: {
-        ui: { type: "string", description: `The card, at most ${LIMITS.source} characters.` },
-        text: { type: "string", description: "One plain line saying the same: shown if the card cannot be drawn." },
-      },
+      properties: { ui: { type: "string" }, text: { type: "string", description: "One plain line, shown if the card fails." } },
       required: ["ui", "text"],
       additionalProperties: false,
     },

@@ -651,20 +651,29 @@ export function answerText(form, values) {
 
 const SYNTAX = "OpenUI Lang: one `name = Component(…)` per line, positional arguments, strings in double quotes, lists in [ ]; another line's name can be used as a value.";
 
-/** In show_ui's description, sent with every request: every component, and no more words than that takes. */
+/** In show_ui's description, sent with every request: every component by name, the common ones with their arguments. */
 export const CARD_SPEC = [
-  `\`ui\` is ${SYNTAX} Start with \`root = Card(title, [children])\`.`,
+  'OpenUI Lang, a `name = X()` line each, from `root = Card("Title", [a, b])`.',
+  'Section(title, [..]) Text Stat(label, value, note?) Table([heads], [[cells]]) Steps([[text, "done"|"doing"|"todo"]]) Callout(text, "ok"|"warn"|"bad") Diff Tests Code Link.',
+  'Live: TaskTests("self") HelperStatus("task:id") Compare(["task:a", "task:b"]).',
+].join(" ");
+
+/** In ask_person's description. */
+export const FORM_SPEC = 'Optional `form`, OpenUI Lang: `root = Form([a, b])`, each TextField|NumberField|DateField(name, label, {required?}) or Choice(name, label, [choices], {multi?}). Answers come back by name.';
+
+/** Every component with all its arguments: given with the first refusal, not with every request. */
+const CARD_REFERENCE = [
+  `${SYNTAX} Start with \`root = Card(title, [children])\`.`,
   'Section(title, [children]) Text(text) Stat(label, value, note?) Table([headers], [[cells]]) Steps([[text, "done"|"doing"|"todo"]]) Callout(text, "info"|"ok"|"warn"|"bad") Diff([[path, added, removed]]) Tests([[name, "pass"|"fail"|"skip"]]) Code(text) Link(label, "https://…")',
   'Live, drawn by the board for this task ("self") or your helpers: TaskTests("task:id") HelperStatus("task:id") Compare(["task:a", "task:b"])',
 ].join("\n");
 
-/** In ask_person's description. */
-export const FORM_SPEC = `\`form\` (optional) is ${SYNTAX} \`root = Form([fields])\` with TextField(name, label, {required?, max?, long?}) NumberField(name, label, {required?, min?, max?, whole?}) DateField(name, label, {required?, min?, max?}) Choice(name, label, [choices], {required?, multi?, max?}). The answers come back by field name.`;
+const FORM_REFERENCE = `${SYNTAX} \`root = Form([fields])\` with TextField(name, label, {required?, max?, long?}) NumberField(name, label, {required?, min?, max?, whole?}) DateField(name, label, {required?, min?, max?}) Choice(name, label, [choices], {required?, multi?, max?}). The answers come back by field name.`;
 
 /** Given with the first refusal in a task, not with every request: the limits and one worked card. */
 export const CARD_HELP = [
   "How a card is written:",
-  CARD_SPEC,
+  CARD_REFERENCE,
   `Limits: ${LIMITS.source.toLocaleString("en")} characters, ${LIMITS.nodes} components, a Section only inside the Card, ${LIMITS.rows} table rows of ${LIMITS.columns} columns, ${LIMITS.codeLines} lines of code. Text is plain: no markdown, no HTML, no images. Diff and Tests show the figures you give, marked as yours; TaskTests shows the board's own check.`,
   "An example:",
   'root = Card("Cache layer: where it stands", [facts, steps, note])',
@@ -675,7 +684,7 @@ export const CARD_HELP = [
 
 export const FORM_HELP = [
   "How a form is written:",
-  FORM_SPEC,
+  FORM_REFERENCE,
   `Limits: ${LIMITS.fields} fields, ${LIMITS.options} choices each. A form asks; it cannot approve, allow or merge anything, and its choices may not be worded as if it did.`,
   "An example:",
   "root = Form([where, ttl, when])",

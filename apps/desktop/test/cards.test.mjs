@@ -282,8 +282,8 @@ test("what the tools cost every request stays inside its budget", () => {
   const show = CARD_TOOLS[0];
   const ask = TOOLS.find((x) => x.name === "ask_person");
   const cost = (tool) => approxTokens(JSON.stringify(tool));
-  assert.ok(cost(show) <= 350, `show_ui is about ${cost(show)} tokens`);
-  assert.ok(cost(ask) <= 350, `ask_person is about ${cost(ask)} tokens`);
+  // Both together: what every request of every task pays for cards and forms. The rest comes with the first refusal.
+  assert.ok(cost(show) + cost(ask) <= 350, `show_ui and ask_person are about ${cost(show)} + ${cost(ask)} tokens`);
   assert.equal(show.inputSchema.additionalProperties, false);
   assert.deepEqual(show.inputSchema.required, ["ui", "text"]);
 });
